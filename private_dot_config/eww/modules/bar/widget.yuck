@@ -49,7 +49,7 @@
              :orientation "h"
     ;; Left Slot: Box expands to take full left space
     (box :space-evenly false
-         :spacing 5
+         :spacing 10
          :hexpand true
       (workspace_switcher :mon_name mon_name)
       (active_clients :mon_name mon_name)

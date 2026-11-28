@@ -4,6 +4,10 @@
 ;; bar
 (include "./modules/bar/widget.yuck")
 
+;; context menu
+(include "./modules/context_menu/widget.yuck")
+
 ;; modules
 (include "./modules/lyrics/widget.yuck")
-;;(include "./modules/notifications/widget.yuck")
+;; launcher
+(include "./modules/launcher/widget.yuck")
