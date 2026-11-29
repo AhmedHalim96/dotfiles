@@ -8,11 +8,19 @@
 // command palette (cmd-shift-p / ctrl-shift-p)
 {
   "edit_predictions": {
+    "ollama": {
+      "prediction_debounce": 75,
+      "max_output_tokens": 128,
+      "prompt_format": "infer",
+      "model": "qwen2.5-coder:3b-base"
+    },
     "codestral": {
       "model": "codestral-latest"
     },
     "button": true,
     "open_ai_compatible_api": {
+      "model": "",
+      "max_output_tokens": 128,
       "api_url": ""
     },
     "provider": "ollama"
