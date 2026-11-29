@@ -8,11 +8,14 @@
 // command palette (cmd-shift-p / ctrl-shift-p)
 {
   "edit_predictions": {
-    "button": false,
+    "codestral": {
+      "model": "codestral-latest"
+    },
+    "button": true,
     "open_ai_compatible_api": {
       "api_url": ""
     },
-    "provider": "copilot"
+    "provider": "ollama"
   },
   "semantic_tokens": "combined",
   "languages": {
