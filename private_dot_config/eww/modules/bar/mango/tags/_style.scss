@@ -1,31 +1,26 @@
-
 .tags-box {
-  border-radius: 12px;
-  padding: 0 2px;
-  background-color: rgba($surface-lowest, 0.5);
+  @include bar-pill(0 2px, $bar-radius-lg);
 }
 
 .tag {
-  border: none;
-  transition: all 200ms ease-in-out;
   border: 4px double transparent;
-  border-radius: 8px;
+  border-radius: $bar-radius;
   padding: 0 7px;
-  color: $text-dim;
+  color: $bar-text-dim;
+  @include bar-motion(200ms);
 
   &.occupied {
     color: $fg;
   }
 
   &:hover {
-      border-color: $info;
-    }
+    border-color: $info;
+  }
 
   &.active {
     color: $fg;
     border-color: $primary;
-    background-color: $primary-container
-
+    background-color: $primary-container;
   }
 
   &.urgent {
@@ -37,5 +32,5 @@
 
 .tag-index {
   font-weight: 600;
-  font-size: 12px;
+  font-size: $bar-fs-md;
 }

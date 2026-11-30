@@ -1,31 +1,28 @@
 .keymode-box {
-      padding: 2px 8px;
-      border-radius: 6px;
-      background-color: rgba($primary, 0.25);
-      border: 1px solid $primary;
+  @include bar-badge($primary, 2px 8px, $bar-radius-sm, 0.25);
 
-      .keymode-icon {
-        font-size: 13px;
-        color: $primary;
-      }
+  .keymode-icon {
+    font-size: $bar-fs-lg;
+    color: $primary;
+  }
 
-      .keymode-text {
-        font-size: 10px;
-        font-weight: 800;
-        letter-spacing: 0.5px;
-        color: $fg;
-      }
+  .keymode-text {
+    font-size: $bar-fs-xs;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: $fg;
+  }
 
-      /* Per-mode color overrides */
-      &.media {
-        background-color: rgba($secondary, 0.2);
-        border-color: $secondary;
-        .keymode-icon { color: $secondary; }
-      }
+  /* Per-mode color overrides */
+  &.media {
+    @include bar-badge($secondary, 2px 8px, $bar-radius-sm, 0.2);
 
-      &.apps {
-        background-color: rgba($yellow, 0.2);
-        border-color: $yellow;
-        .keymode-icon { color: $yellow; }
-      }
-    }
+    .keymode-icon { color: $secondary; }
+  }
+
+  &.apps {
+    @include bar-badge($yellow, 2px 8px, $bar-radius-sm, 0.2);
+
+    .keymode-icon { color: $yellow; }
+  }
+}

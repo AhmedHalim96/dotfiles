@@ -9,8 +9,8 @@
 {
   "edit_predictions": {
     "ollama": {
-      "prediction_debounce": 40,
-      "max_output_tokens": 20,
+      "prediction_debounce": 50,
+      "max_output_tokens": 5,
       "prompt_format": "infer",
       "model": "qwen2.5-coder:3b-base"
     },

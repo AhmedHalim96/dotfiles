@@ -1,7 +1,5 @@
 .clock-box {
-background-color: rgba($surface-lowest, 0.5);
-  border-radius: 8px;
-  padding: 2px 10px;
+  @include bar-pill(2px 10px);
 
   .clock-icon {
     color: $secondary;
@@ -10,18 +8,18 @@ background-color: rgba($surface-lowest, 0.5);
   .clock-time {
     color: $fg;
     font-weight: 600;
-    font-size: 12px;
+    font-size: $bar-fs-md;
   }
 }
 
 .custom-calendar {
   color: $fg;
-  font-size: 13px;
+  font-size: $bar-fs-lg;
 
   /* Active day selection */
   &:selected {
     background-color: $primary;
-    border-radius: 6px;
+    border-radius: $bar-radius-sm;
     color: $fg;
   }
 }

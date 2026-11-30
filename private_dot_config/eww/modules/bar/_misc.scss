@@ -1,46 +1,42 @@
-
-
-/* System Indicators Container */
+/* System indicators / compact bar pills */
+.stat-box,
 .stats-box {
-  background-color: rgba($surface-lowest, 0.5);
-  border-radius: 8px;
-  padding: 2px 5px;
+  @include bar-pill(2px 5px);
 
   .stat-item {
-    font-size: 12px;
+    font-size: $bar-fs-md;
+  }
 
-    .stat-icon {
-      font-weight: bold;
-      font-size: 14px ;
+  .stat-icon {
+    font-weight: 700;
+    font-size: $bar-fs-lg;
 
-      &.cyan {
-        color: $secondary;
-      }
-      &.magenta {
-        color: $primary;
-      }
-    }
+    &.cyan { color: $secondary; }
+    &.magenta { color: $primary; }
+  }
 
-    .stat-text {
-      color: $fg;
-      font-weight: 500;
-    }
+  .stat-text {
+    color: $fg;
+    font-weight: 500;
   }
 }
 
-/* Clock Widget */
-
+/* Weather sits inside the stats pill; don't nest a second pill */
+.stats-box .stat-box {
+  background-color: transparent;
+  padding: 0;
+}
 
 /* ============================================================
    Popup Cards Base Container
    ============================================================ */
 .popup-card {
-  background-color: rgba($surface-lowest, 0.95);
-  border: 1px solid rgba($primary, 0.4);
-  border-radius: 12px;
+  @include bar-popup;
   padding: 12px;
 }
 
-/* ============================================================
-   Calendar Widget
-   ============================================================ */
+.popup-title {
+  color: $fg;
+  font-size: $bar-fs-md;
+  font-weight: 700;
+}

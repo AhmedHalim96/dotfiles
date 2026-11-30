@@ -1,43 +1,34 @@
 .clients-box {
   background-color: transparent;
-  border-radius: 12px;
+  border-radius: $bar-radius-lg;
   padding: 0;
   margin: 0;
 }
-.client-eventbox{
-  border-radius: 8px;
-  &:hover {
-    background-color: rgba($primary, 0.18);
-  }
 
+.client-eventbox {
+  border-radius: $bar-radius;
 }
+
 .client-item {
   background-color: transparent;
-  border-radius: 8px;
-  padding: 0px 5px;
   border: 2px solid transparent;
-  transition: all 0.2s ease-in-out;
-  font-size: 13px;
+  border-radius: $bar-radius;
+  padding: 0 5px;
   margin: 0 2px;
-
-  .client-title {
-  }
-
+  font-size: $bar-fs-lg;
+  @include bar-motion(0.2s);
 
   &:hover {
     background-color: rgba($primary, 0.18);
   }
-
-
 
   /* Style for the active/focused window */
   &.focused {
-    background-color: rgba($primary, 0.28);
-    border-color: rgba($primary, 0.6);
+    @include bar-accent($primary, 0.28, 0.6);
 
     .client-title {
       color: $fg;
-      font-weight: bold;
+      font-weight: 700;
     }
   }
 }

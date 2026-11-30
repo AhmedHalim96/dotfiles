@@ -1,12 +1,13 @@
 // bar
 .bar-container {
   background-color: rgba($background, 0.8);
-  border: 2px solid rgba($secondary, 0.1);
-  border-radius: 8px;
+  border: 2px solid $bar-border;
+  border-radius: $bar-radius;
   margin: 5px 5px 0 5px;
   padding: 2px;
-  box-shadow: 10px 15px 5px rgba(22,25,37,0.76);
+  box-shadow: $bar-shadow;
+
   & > * {
-    transition: all 0.2s ease-in-out;
+    @include bar-motion(0.2s);
   }
 }
