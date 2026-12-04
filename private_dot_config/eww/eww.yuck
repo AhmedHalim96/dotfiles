@@ -5,9 +5,7 @@
 (include "./modules/bar/widget.yuck")
 
 ;; context menu
-(include "./modules/context_menu/widget.yuck")
+(include "./modules/bar/mango/clients/context_menu/widget.yuck")
 
 ;; modules
 (include "./modules/lyrics/widget.yuck")
-;; launcher
-(include "./modules/launcher/widget.yuck")

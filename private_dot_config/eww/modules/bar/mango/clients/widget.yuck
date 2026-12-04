@@ -8,7 +8,7 @@
             :class "client-eventbox"
             :onclick "mmsg dispatch focusid \"client,${client.id}\""
             :onmiddleclick "mmsg dispatch focusid \"client,${client.id}\" && mmsg dispatch killclient"
-            :onrightclick "python3 modules/context_menu/spawn-context-menu ${client.id}"
+            :onrightclick "python3 modules/bar/mango/clients/context_menu/spawn-context-menu ${client.id}"
             :tooltip "${client.title}"
             :cursor "pointer"
             (box :hexpand true :class "client-item ${client.is_focused ? 'focused' : ''}"
