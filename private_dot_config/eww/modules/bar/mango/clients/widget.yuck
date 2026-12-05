@@ -1,5 +1,4 @@
 (deflisten mango_clients :initial "{\"clients\": {}}" "python3 modules/bar/mango/clients/get-mango-clients.py")
-
 (defwidget active_clients [mon_name]
   (scroll :hscroll true :vscroll false :hexpand true
     (box :class "clients-box" :space-evenly false :spacing 2
@@ -8,7 +7,7 @@
             :class "client-eventbox"
             :onclick "mmsg dispatch focusid \"client,${client.id}\""
             :onmiddleclick "mmsg dispatch focusid \"client,${client.id}\" && mmsg dispatch killclient"
-            :onrightclick "python3 modules/bar/mango/clients/context_menu/spawn-context-menu ${client.id}"
+            :onrightclick "mmsg dispatch focusid \"client,${client.id}\"  &&  python3 modules/bar/mango/clients/context_menu/spawn-context-menu ${client.id}"
             :tooltip "${client.title}"
             :cursor "pointer"
             (box :hexpand true :class "client-item ${client.is_focused ? 'focused' : ''}"

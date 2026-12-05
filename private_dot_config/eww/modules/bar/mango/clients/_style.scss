@@ -7,6 +7,9 @@
 
 .client-eventbox {
   border-radius: $bar-radius;
+  &:hover {
+      background-color: rgba($primary, 0.18);
+    }
 }
 
 .client-item {
