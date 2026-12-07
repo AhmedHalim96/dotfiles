@@ -24,7 +24,7 @@
       "max_output_tokens": 128,
       "api_url": ""
     },
-    "provider": "ollama"
+    "provider": "copilot"
   },
   "semantic_tokens": "combined",
   "languages": {
