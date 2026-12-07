@@ -5,6 +5,7 @@
          (for client in {mango_clients.clients[mon_name] ?: []}
            (eventbox
             :class "client-eventbox"
+            :timeout "2s"
             :onclick "mmsg dispatch focusid \"client,${client.id}\""
             :onmiddleclick "mmsg dispatch focusid \"client,${client.id}\" && mmsg dispatch killclient"
             :onrightclick "mmsg dispatch focusid \"client,${client.id}\"  &&  python3 modules/bar/mango/clients/context_menu/spawn-context-menu ${client.id}"

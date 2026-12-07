@@ -6,7 +6,8 @@
 ;; Bar Layout Indicator Widget
 ;; ------------------------------------------------------------
 (defwidget layout_indicator [mon_name mon_id]
-  (eventbox :onclick "eww open-many --toggle layout_popup_${mon_id} popup_closer_${mon_id}"
+  (eventbox :onclick "~/.config/eww/scripts/popup-at-cursor layout_popup"
+            :timeout "2s"
             :cursor "pointer"
     (box :class "layout-indicator-box"
          :space-evenly false
@@ -39,6 +40,7 @@
               (label :class "layout-item-sym" :text "${layout.symbol}"))))))))
 
 
+;; Fallback geometry; scripts/popup-at-cursor overrides it at open time.
 (defwindow layout_popup_0
   :monitor 0
   :geometry (geometry :x "100px" :y "0px" :width "220px" :anchor "top right")

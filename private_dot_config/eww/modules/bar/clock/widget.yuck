@@ -2,7 +2,8 @@
   `modules/bar/clock/get-time.sh`)
 
 (defwidget clock [mon_id]
-  (eventbox :onclick "eww open --toggle calendar_popup_${mon_id} && eww open --toggle popup_closer_${mon_id}"
+  (eventbox :onclick "~/.config/eww/scripts/popup-at-cursor calendar_popup"
+            :timeout "2s"
             :cursor "pointer"
             (box :class "clock-box"
                      :space-evenly false
@@ -21,6 +22,7 @@
               :show-day-names true)))
 
 
+;; Fallback geometry; scripts/popup-at-cursor overrides it at open time.
 (defwindow calendar_popup_0
   :monitor 0
   :geometry (geometry :x "8px"
