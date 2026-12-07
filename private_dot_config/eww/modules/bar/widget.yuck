@@ -8,7 +8,6 @@
 ;;(include "./modules/bar/battery/widget.yuck")
 ;;(include "./modules/bar/brightness/widget.yuck")
 (include "./modules/bar/mango/widgets.yuck")
-(include "./modules/bar/tray/tray.yuck")
 (include "./modules/bar/caps/caps.yuck")
 (include "./modules/bar/kblayout/widget.yuck")
 (include "./modules/bar/clock/widget.yuck")
@@ -97,8 +96,6 @@
         (clock :mon_id mon_id)
         (layout_indicator :mon_name mon_name :mon_id mon_id)
         (kbd_widget)
-        (tray_button :mon_id mon_id)
-        ;;(tray_widget :popup false)
         )
     ))
 
