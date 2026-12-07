@@ -34,6 +34,19 @@
       font-weight: 700;
     }
   }
+
+  /* Minimized windows stay listed on their original tag, dimmed */
+  &.minimized {
+    opacity: 0.55;
+
+    .client-title {
+      font-style: italic;
+    }
+
+    &:hover {
+      opacity: 1;
+    }
+  }
 }
 
 .client-title {

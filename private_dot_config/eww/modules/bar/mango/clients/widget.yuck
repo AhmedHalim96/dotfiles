@@ -6,12 +6,12 @@
            (eventbox
             :class "client-eventbox"
             :timeout "2s"
-            :onclick "mmsg dispatch focusid \"client,${client.id}\""
+            :onclick "python3 modules/bar/mango/clients/toggle-client ${client.id}"
             :onmiddleclick "mmsg dispatch focusid \"client,${client.id}\" && mmsg dispatch killclient"
-            :onrightclick "mmsg dispatch focusid \"client,${client.id}\"  &&  python3 modules/bar/mango/clients/context_menu/spawn-context-menu ${client.id}"
-            :tooltip "${client.title}"
+            :onrightclick "python3 modules/bar/mango/clients/restore-client ${client.id} && python3 modules/bar/mango/clients/context_menu/spawn-context-menu ${client.id}"
+            :tooltip "${client.title}${client.is_minimized ? ' (minimized)' : ''}"
             :cursor "pointer"
-            (box :hexpand true :class "client-item ${client.is_focused ? 'focused' : ''}"
+            (box :hexpand true :class "client-item ${client.is_focused ? 'focused' : ''} ${client.is_minimized ? 'minimized' : ''}"
                  (box :space-evenly false :hexpand true :spacing 6
                       (image :class "client-icon" :path "${client.icon}" :image-width 18 :image-height 18)
                       (label :class "client-title" :text "${client.title}" :limit-width 20)
