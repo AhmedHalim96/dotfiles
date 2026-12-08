@@ -1,5 +1,5 @@
 {
-  "dmenu_cmd": "fuzzel --placeholder '' --dmenu",
+  "dmenu_cmd": "rofi -dmenu",
   "editors": ["zeditor", "nvim", "windsurf", "code"],
   "excluded": [".git", "node_modules", "__pycache__"],
   "dirs": [

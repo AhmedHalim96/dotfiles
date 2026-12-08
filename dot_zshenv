@@ -1,1 +1,8 @@
 export ZDOTDIR=$HOME/.config/zsh
+
+# Ensure ~/.local/bin is on PATH for every zsh (login, interactive, script),
+# exactly once.
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$HOME/.local/bin:$PATH" ;;
+esac
