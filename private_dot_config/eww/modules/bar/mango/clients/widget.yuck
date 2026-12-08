@@ -8,7 +8,7 @@
             :timeout "2s"
             :onclick "python3 modules/bar/mango/clients/toggle-client ${client.id}"
             :onmiddleclick "mmsg dispatch focusid \"client,${client.id}\" && mmsg dispatch killclient"
-            :onrightclick "python3 modules/bar/mango/clients/restore-client ${client.id} && python3 modules/bar/mango/clients/context_menu/spawn-context-menu ${client.id}"
+            :onrightclick "python3 modules/bar/mango/clients/context_menu/spawn-context-menu ${client.id}"
             :tooltip "${client.title}${client.is_minimized ? ' (minimized)' : ''}"
             :cursor "pointer"
             (box :hexpand true :class "client-item ${client.is_focused ? 'focused' : ''} ${client.is_minimized ? 'minimized' : ''}"
