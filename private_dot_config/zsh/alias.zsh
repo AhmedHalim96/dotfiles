@@ -398,3 +398,71 @@ touchs () {
   echo "File $@ created && executable"
 
 }
+
+mkcompletion() {
+    local dir="${XDG_CONFIG_HOME:-$HOME/.config}/zsh/completions"
+    local name="${1:-}"
+
+    if [[ -z "$name" ]]; then
+        read -r "name?Completion name: "
+    fi
+
+    # Trim whitespace and normalize leading underscore
+    name="${name#"${name%%[![:space:]]*}"}"
+    name="${name%"${name##*[![:space:]]}"}"
+    name="${name#_}"
+
+    if [[ -z "$name" ]]; then
+        print -u2 "mkcompletion: completion name cannot be empty."
+        return 1
+    fi
+
+    mkdir -p "$dir" || return 1
+
+    local file="$dir/_$name"
+    local created=0
+
+    if [[ ! -e "$file" ]]; then
+        cat > "$file" <<EOF
+#compdef $name
+
+_${name}() {
+    _arguments \\
+        '(-h --help)'{-h,--help}'[Show help information]'
+}
+
+_${name} "\$@"
+EOF
+        created=1
+    fi
+
+    local -a editor_cmd
+    if [[ -n "${EDITOR:-}" ]]; then
+        editor_cmd=(${=EDITOR})
+    elif (( $+commands[nvim] )); then
+        editor_cmd=(nvim)
+    elif (( $+commands[vim] )); then
+        editor_cmd=(vim)
+    else
+        editor_cmd=(vi)
+    fi
+
+    "${editor_cmd[@]}" "$file" || return 1
+
+    # Remove empty/unused newly created file if left blank
+    if (( created )) && [[ ! -s "$file" ]]; then
+        rm -f "$file"
+        print -u2 "mkcompletion: removed empty file $file"
+        return 1
+    fi
+
+    # Ensure completion directory is in fpath before compinit
+    if (( ! ${fpath[(Ie)$dir]} )); then
+        fpath=("$dir" $fpath)
+    fi
+
+    autoload -Uz compinit
+    compinit -d "${ZDOTDIR:-$HOME}/.zcompdump"
+
+    exec zsh -l
+}
