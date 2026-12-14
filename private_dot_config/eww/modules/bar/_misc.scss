@@ -40,3 +40,12 @@
   font-size: $bar-fs-md;
   font-weight: 700;
 }
+
+/* System tray (registered once by the primary bar) */
+.bar-tray {
+  @include bar-pill(2px 6px);
+
+  .bar-tray-icons {
+    font-size: $bar-fs-md;
+  }
+}

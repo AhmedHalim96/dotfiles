@@ -1,23 +1,29 @@
 #!/bin/bash
-# Start the bar, then briefly show the control center so the embedded
-# systray registers the StatusNotifier host and tray apps latch on.
+# Open the bar windows. When invoked by eww-bar.service (EWW_SUPERVISED=1),
+# systemd owns the daemon; never spawn a second one from here.
 set -u
 
-# Make sure the eww daemon is up and reachable before touching any windows.
-if ! eww ping >/dev/null 2>&1; then
-    eww daemon >/dev/null 2>&1 || true
-    for _ in $(seq 1 50); do
-        eww ping >/dev/null 2>&1 && break
+wait_for_daemon() {
+    local tries="${1:-50}"
+    for _ in $(seq 1 "$tries"); do
+        eww ping >/dev/null 2>&1 && return 0
         sleep 0.1
     done
+    return 1
+}
+
+if [ "${EWW_SUPERVISED:-0}" = "1" ]; then
+    if ! wait_for_daemon 100; then
+        echo "eww daemon did not answer; supervised start is failing" >&2
+        exit 1
+    fi
+    exec eww open-many bar_0 bar_1
+fi
+
+# Standalone fallback (manual start or the old Mango path).
+if ! eww ping >/dev/null 2>&1; then
+    eww daemon >/dev/null 2>&1 || true
+    wait_for_daemon 50 || true
 fi
 
 eww open-many bar_0 bar_1
-
-# Show the control center on eDP-1 (monitor 0) so its systray widget
-# registers the DBus host, then dismiss it after 10 seconds. The host
-# registration persists for the lifetime of the eww daemon.
-eww update cc_page_index=0
-eww open cc_popup_0
-sleep 10
-eww close cc_popup_0 2>/dev/null || true

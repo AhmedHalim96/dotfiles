@@ -1,12 +1,5 @@
 
 ;; Bar Modules
-;;(include "./modules/bar/bluetooth/widget.yuck")
-;;(include "./modules/bar/wifi/widget.yuck")
-;;(include "./modules/bar/powermenu/widget.yuck")
-;;(include "./modules/bar/swaync/widget.yuck")
-;;(include "./modules/bar/audio/widget.yuck")
-;;(include "./modules/bar/battery/widget.yuck")
-;;(include "./modules/bar/brightness/widget.yuck")
 (include "./modules/bar/mango/widgets.yuck")
 (include "./modules/bar/caps/caps.yuck")
 (include "./modules/bar/kblayout/widget.yuck")
@@ -16,6 +9,9 @@
 (include "./modules/bar/weather/widget.yuck")
 (include "./modules/bar/timer/widget.yuck")
 (include "./modules/bar/control-center/widget.yuck")
+
+;; Module visibility flags (generated from ~/.config/peel-settings/settings.json)
+(include "./modules/bar/_settings.generated.yuck")
 
 
 (defwidget ram_usage []
@@ -36,11 +32,23 @@
        :space-evenly false
        :hexpand true
        :spacing 8
-       (ram_usage)
-       (cpu_usage)
-       (box  :spacing 0 :space-evenly false :visible {mon_name == 'eDP-1'}
-         (weather_widget)
+       (box :visible {show_ram}
+         (ram_usage))
+       (box :visible {show_cpu}
+         (cpu_usage))
+       (box :spacing 0 :space-evenly false :visible {mon_name == 'eDP-1'}
+         (box :visible {show_weather}
+           (weather_widget))
        )))
+
+
+(defwidget system_tray []
+  (box :class "bar-tray"
+    (systray :class "bar-tray-icons"
+             :orientation "h"
+             :space-evenly false
+             :icon-size 12
+             :spacing 2)))
 
 
 (defwidget bar_layout [mon_name mon_id]
@@ -50,17 +58,26 @@
     (box :space-evenly false
          :spacing 10
          :hexpand true
-      (workspace_switcher :mon_name mon_name)
-      (active_clients :mon_name mon_name)
+      (box :visible {show_workspaces}
+        (workspace_switcher :mon_name mon_name))
+      (box :visible {show_clients} :hexpand true
+        (active_clients :mon_name mon_name))
       )
 
     ;; Center Slot
     (box :space-evenly false
          :spacing 5
          :hexpand true
-      (keymode_widget)
-      (capslock_widget)
-      (timer)
+      ;; Keeps eww_config_revision in the scope graph so the settings app can
+      ;; verify that a reload actually loaded the generated config.
+      (box :visible {eww_config_revision < 0})
+      (box :visible {show_keymode}
+        (keymode_widget))
+      (box :visible {show_caps}
+        (capslock_widget))
+
+      (box :visible {show_clock}
+                (clock :mon_id mon_id))
       ;; center on HDMI-A-1
       (box :visible {mon_name == "HDMI-A-1"}
            :space-evenly false
@@ -88,46 +105,31 @@
         (box :visible {mon_name == "HDMI-A-1"}
              :space-evenly false
              :spacing 4
-             (network_widget)
+             (box :visible {show_network}
+               (network_widget))
              )
 
-        (sys_stats :mon_id mon_id :mon_name mon_name)
-        (control_center_button :mon_id mon_id)
-        (clock :mon_id mon_id)
-        (layout_indicator :mon_name mon_name :mon_id mon_id)
-        (kbd_widget)
+        (box :visible {show_timer}
+                (timer))
+
+        (box :visible {show_sys_stats}
+          (sys_stats :mon_id mon_id :mon_name mon_name))
+        (box :visible {show_control_center}
+          (control_center_button :mon_id mon_id))
+
+        (system_tray)
+
+
+        (box :visible {show_layout}
+          (layout_indicator :mon_name mon_name :mon_id mon_id))
+        (box :visible {show_kbd}
+          (kbd_widget))
         )
     ))
 
 
 ;; ============================================================
 ;; Main Bar Window Declarations
+;; Generated from settings.json; see modules/bar/_windows.generated.yuck
 ;; ============================================================
-
-;; Laptop Monitor (eDP-1)
-(defwindow bar_0
-    :monitor '["eDP-1",  0]'
-    :geometry (geometry :x "0%"
-                        :y "0%"
-                        :width "100%"
-                        :height "28px"
-                        :anchor "top center")
-    :stacking "fg"
-    :exclusive true
-    :focusable false
-    :namespace "eww"
-    (bar_layout :mon_name "eDP-1" :mon_id 0))
-
-;; HDMI Monitor (HDMI-A-1)
-(defwindow bar_1
-    :monitor '["HDMI-A-1",  1]'
-    :geometry (geometry :x "0%"
-                        :y "0%"
-                        :width "100%"
-                        :height "28px"
-                        :anchor "top center")
-    :stacking "fg"
-    :exclusive true
-    :focusable false
-    :namespace "eww"
-    (bar_layout :mon_name "HDMI-A-1" :mon_id 1))
+(include "./modules/bar/_windows.generated.yuck")

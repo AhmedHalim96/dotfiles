@@ -1,10 +1,10 @@
 // bar
 .bar-container {
-  background-color: rgba($background, 0.8);
-  border: 2px solid $bar-border;
+  background-color: rgba($background, $bar-opacity);
+  border: $bar-border-width solid $bar-border;
   border-radius: $bar-radius;
-  margin: 5px 5px 0 5px;
-  padding: 2px;
+  margin: $bar-margin;
+  padding: $bar-padding;
   box-shadow: $bar-shadow;
 
   & > * {

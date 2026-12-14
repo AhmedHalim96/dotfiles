@@ -9,7 +9,6 @@
                      :space-evenly false
                      :spacing 6
                      :tooltip "${clock.time} ${clock.date}"
-            (label :class "clock-icon" :text "")
             (label :class "clock-time" :text "${clock.time} ${clock.day} ${clock.date}"))))
 
 
