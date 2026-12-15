@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=DaVinci Control Panels Setup
+GenericName=DaVinci Control Panels Setup
+Path=/home/ahmed
+Exec=distrobox enter -n davincibox -- /usr/bin/run-davinci "/opt/resolve/DaVinci Control Panels Setup/DaVinci Control Panels Setup"
+Terminal=false
+Icon=/home/ahmed/.local/share/resolve/graphics/DV_Panels.png
+Name[en_US]=DaVinci Control Panels Setup
+StartupWMClass=DaVinci Control Panels Setup
