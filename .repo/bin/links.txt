@@ -1,4 +1,4 @@
-# Recreated by .chezmoiscripts/run_onchange_after_20-bin-links.sh
+# Recreated by .chezmoiscripts/run_onchange_after_30-bin-links.sh
 # Format: <link name>|<target>|<why>
 chrome|/usr/bin/chromium|browser alias
 codium|/usr/bin/codium|editor alias
@@ -15,5 +15,4 @@ throttnux|~/.local/share/pipx/venvs/throttnux/bin/throttnux|pipx
 tikorgzo|~/.local/share/uv/tools/tikorgzo/bin/tikorgzo|uv
 ytdl-helper|~/coding/yt-dlp-helper/.venv/bin/ytdlp-helper|repo venv
 cmd-center|~/.local/share/cmd-center/cmd-center.py|repo script
-ai-assistant|~/open-interpreter/launch.sh|repo script
 aifilesorter|~/.local/bin/run_aifilesorter.sh|local script
