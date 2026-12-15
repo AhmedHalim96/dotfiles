@@ -20,14 +20,14 @@ while IFS='|' read -r name target why; do
         skipped=$((skipped + 1))
         continue
     fi
-    if [ -L "$bin_dir/$name" ] && [ "$(readlink "$bin_dir/$name")" = "$target" ]; then
+    if [ -L "$bin_dir/$name" ] && [ "$(readlink "$bin_dir/$name")" = "$expanded" ]; then
         continue
     fi
     if [ -e "$bin_dir/$name" ] && [ ! -L "$bin_dir/$name" ]; then
         printf 'bin-links: keep %-14s (real file, not replacing)\n' "$name"
         continue
     fi
-    ln -sfn "$target" "$bin_dir/$name"
+    ln -sfn "$expanded" "$bin_dir/$name"
     created=$((created + 1))
 done < "$spec"
 
