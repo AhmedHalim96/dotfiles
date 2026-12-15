@@ -1,3 +1,4 @@
+age
 alsa-plugins
 alsa-utils
 amd-ucode
@@ -276,7 +277,14 @@ tor
 traceroute
 trash-cli
 tree
+ttf-cascadia-code-nerd
+ttf-firacode-nerd
+ttf-iosevka-nerd
+ttf-jetbrains-mono-nerd
 ttf-nerd-fonts-symbols-common
+ttf-ubuntu-font-family
+ttf-ubuntu-mono-nerd
+ttf-ubuntu-nerd
 ttyper
 tumbler
 udiskie
@@ -322,6 +330,8 @@ yad
 yazi
 ydotool
 yt-dlp
+zathura
+zathura-pdf-mupdf
 zed
 zellij
 zoxide
