@@ -34,6 +34,7 @@
 
 # Pre-edit backups written next to every target
 *.peel-backup
+**/*.peel-backup
 
 # TEMPORARY (Phase 6): remove this line, then `chezmoi add --encrypt` these.
 # They must never land in the repo as plaintext.
@@ -97,6 +98,11 @@
 .config/zsh/antidote/**
 .config/zsh/.zcompdump*
 .config/zsh/.zcompcache/**
+.config/zsh/.zsh_history
+.config/zsh/completions/_noctalia
+.config/zsh/completions/_peel
+.config/yazi/plugins/**
+.config/yazi/flavors/**
 .config/swaync/configSchema.json
 
 # --- Bytecode / editor junk ----------------------------------------------
