@@ -1,0 +1,15 @@
+[Desktop Entry]
+Version=1.0
+Name=Notion
+Comment=Web App
+Exec=sh -c 'XAPP_FORCE_GTKWINDOW_ICON=notion firefox --class WebApp-Notion6905 --profile /home/ahmed/.local/share/ice/firefox/Notion6905 --no-remote http://notion.so'
+Terminal=false
+X-MultipleArgs=false
+Type=Application
+Icon=notion
+Categories=GTK;Network;
+MimeType=text/html;text/xml;application/xhtml_xml;
+StartupWMClass=WebApp-Notion6905
+StartupNotify=true
+X-WebApp-URL=http://notion.so
+X-WebApp-Isolated=true
