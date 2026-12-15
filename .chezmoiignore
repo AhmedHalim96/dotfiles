@@ -59,9 +59,6 @@ README.md
 
 # --- Large downloads reproduced by scripts/packages ------------------------
 .fonts/**
-.local/share/fonts/CaskaydiaCoveNerdFont-Regular.ttf
-.local/share/fonts/Iosevka-Nerd-Font-Complete.ttf
-.local/share/fonts/JetBrains-Mono-Nerd-Font-Complete.ttf
 .local/bin/strata
 .local/bin/dragon
 .local/bin/launchit
