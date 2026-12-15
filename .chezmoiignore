@@ -115,3 +115,7 @@
 **/.DS_Store
 **/*~
 **/*.swp
+
+# --- Downloaded rofi script collection, not used by Mango -------------------
+.config/rofi/applets/**
+**/*-old
