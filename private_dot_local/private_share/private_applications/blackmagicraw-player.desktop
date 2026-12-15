@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Blackmagic RAW Player
+Icon=blackmagicraw-player
+Path=/home/ahmed
+Exec=distrobox enter -n davincibox -- /usr/bin/run-davinci /opt/resolve/BlackmagicRAWPlayer/BlackmagicRAWPlayer %f
+Terminal=false
+MimeType=application/x-braw-clip;application/x-braw-sidecar
+Categories=Video
+StartupWMClass=Blackmagic RAW Player
