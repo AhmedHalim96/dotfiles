@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=FFHelper (Video TUI)
+Comment=Interactive terminal UI for cropping, trimming, and processing videos
+Exec=kitty -- ffhelper %f
+Icon=applications-multimedia
+Terminal=false
+Categories=AudioVideo;Video;Utility;
+MimeType=video/mp4;video/x-matroska;video/avi;video/webm;video/quicktime;
