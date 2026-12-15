@@ -47,13 +47,20 @@ chmod 600 "$KEY_FILE"
 # --- 3. chezmoi config -----------------------------------------------------
 mkdir -p "$CONFIG_DIR"
 if [ ! -f "$CONFIG_FILE" ]; then
+    # The recipient is derived from the identity, so re-encrypting on sync
+    # works without extra setup.
+    recipient=$(age-keygen -y "$KEY_FILE" 2>/dev/null || true)
+    if [ -z "$recipient" ]; then
+        echo "bootstrap: could not derive an age recipient from $KEY_FILE" >&2
+        exit 1
+    fi
     say "writing $CONFIG_FILE"
     cat > "$CONFIG_FILE" <<EOF
 {
   "sourceDir": "$REPO_DIR",
   "destDir": "$HOME",
   "encryption": "age",
-  "age": { "identity": "$KEY_FILE" },
+  "age": { "identity": "$KEY_FILE", "recipient": "$recipient" },
   "git": { "autoadd": true, "autocommit": true, "autopush": true }
 }
 EOF
