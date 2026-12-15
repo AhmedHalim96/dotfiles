@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Lis
+Exec=/home/ahmed/.local/bin/launch-game "/mnt/Data/Games/Life is Strange Remastered/LiS.exe" "~/.wine/"
+Type=Application
+Terminal=false
+Categories=Game;
+Comment=Launched via custom python script
