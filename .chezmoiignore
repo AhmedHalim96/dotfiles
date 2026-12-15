@@ -126,3 +126,6 @@
 **/*.mkv
 **/venv/**
 **/node_modules/**
+
+# VCS metadata inside added project trees
+**/.git/**

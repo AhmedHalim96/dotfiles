@@ -12,8 +12,12 @@ for pkg in $packages; do
 done
 
 if [ -n "$missing" ]; then
-    echo "fonts: installing$missing"
-    sudo pacman -S --needed --noconfirm $missing || echo "fonts: install failed" >&2
+    if [ -t 0 ]; then
+        echo "fonts: installing$missing"
+        sudo pacman -S --needed --noconfirm $missing || echo "fonts: install failed" >&2
+    else
+        echo "fonts: missing$missing (no TTY, install manually)" >&2
+    fi
 fi
 
 if command -v fc-cache >/dev/null 2>&1; then
