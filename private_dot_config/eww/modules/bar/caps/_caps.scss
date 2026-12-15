@@ -1,0 +1,15 @@
+.capslock-box {
+  @include bar-badge($error, 2px 7px, $bar-radius-sm, 0.25);
+
+  .capslock-icon {
+    font-size: $bar-fs-lg;
+    color: $error;
+  }
+
+  .capslock-text {
+    font-size: $bar-fs-xs;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: $error;
+  }
+}

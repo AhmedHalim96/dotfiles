@@ -1,0 +1,28 @@
+.keymode-box {
+  @include bar-badge($primary, 2px 8px, $bar-radius-sm, 0.25);
+
+  .keymode-icon {
+    font-size: $bar-fs-lg;
+    color: $primary;
+  }
+
+  .keymode-text {
+    font-size: $bar-fs-xs;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    color: $fg;
+  }
+
+  /* Per-mode color overrides */
+  &.media {
+    @include bar-badge($secondary, 2px 8px, $bar-radius-sm, 0.2);
+
+    .keymode-icon { color: $secondary; }
+  }
+
+  &.apps {
+    @include bar-badge($yellow, 2px 8px, $bar-radius-sm, 0.2);
+
+    .keymode-icon { color: $yellow; }
+  }
+}

@@ -1,0 +1,11 @@
+.net-box {
+  @include bar-pill(5px);
+
+  .net-text {
+    font-size: $bar-fs-md;
+    font-weight: 600;
+
+    &.down { color: $secondary; }
+    &.up { color: $primary; }
+  }
+}

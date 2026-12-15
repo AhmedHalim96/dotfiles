@@ -1,0 +1,14 @@
+/* Base colors, radii, type scale and bar geometry are generated from
+   ~/.config/peel-settings/settings.json. Do not edit the generated file. */
+@import "modules/bar/generated_tokens";
+
+$surface-lowest: darken($background, 4%);
+$surface-low: darken($background, 2%);
+$surface: darken($background, 1%);
+$surface-high: darken($background, .5%);
+$surface-highest: darken($background, .25%);
+
+$secondary-container: rgba($secondary, .2);
+$primary-container: rgba($primary, .2);
+$error-container: rgba($error, .2);
+$warning-container: rgba($warning, .2);

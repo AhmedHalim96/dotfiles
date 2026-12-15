@@ -1,0 +1,752 @@
+/* ============================================================
+   Control Center - Android-style quick settings
+   ------------------------------------------------------------
+   Uses the shared bar theme tokens and mixins. Tiles/rows/lists
+   share the same surface, hover and accent treatment so states
+   stay visually consistent across the whole bar.
+   ============================================================ */
+
+/* Accent helper for control-center cards: tint the card and its contents. */
+@mixin cc-accent($color, $bg-alpha: 0.14, $border-alpha: 0.42) {
+  @include bar-accent($color, $bg-alpha, $border-alpha) {
+    .cc-tile-icon, .cc-tile-title,
+    .cc-row-icon, .cc-row-label,
+    .cc-list-icon, .cc-list-name, .cc-list-check,
+    .cc-power-icon, .cc-power-text {
+      color: $color;
+    }
+
+    .cc-tile-sub, .cc-row-sub, .cc-list-meta {
+      color: rgba($color, 0.72);
+    }
+  }
+}
+
+/* ------------------------------------------------------------
+   Bar indicator
+   ------------------------------------------------------------ */
+.cc-bar {
+  border-radius: $bar-radius-md;
+  background-color: rgba($surface-lowest, 0.55);
+  border: 1px solid rgba($surface-highest, 0.5);
+  @include bar-motion;
+
+  &:not(.active):hover {
+    background-color: rgba($surface-high, 0.75);
+    border-color: rgba($primary, 0.35);
+  }
+
+  .cc-bar-inner {
+    padding: 3px 8px;
+    font-size: $bar-fs-md;
+  }
+
+  .cc-bar-icon {
+    font-size: $bar-fs-title;
+    color: $text-dim;
+    transition: color $bar-ease;
+
+    $cc-bar-idle: (
+      "wifi": $secondary,
+      "bt": $bt-blue
+    );
+
+    @each $name, $color in $cc-bar-idle {
+      &.#{$name}.idle { color: mix($color, $text-dim, 55%); }
+    }
+
+    $cc-bar-states: (
+      "wifi.on": $secondary,
+      "bt.on": $bt-blue,
+      "vol": $primary,
+      "vol.muted": $error,
+      "notif": $blue,
+      "notif.unread": $primary,
+      "notif.muted": $text-dim
+    );
+
+    @each $state, $color in $cc-bar-states {
+      &.#{$state} { color: $color; }
+    }
+  }
+
+  .cc-bar-count {
+    font-size: $bar-fs-2xs;
+    font-weight: 800;
+    color: $primary;
+  }
+
+  .cc-bar-battery {
+    font-size: $bar-fs-md;
+    font-weight: 700;
+    color: $fg;
+
+    &.charging, &.full, &.connected { color: $green; }
+    &.discharging { color: $blue; }
+    &.low { color: $warning; }
+    &.critical { color: $error; }
+    &.unknown { color: $text-dim; }
+  }
+
+  .cc-bar-powerprofile {
+    font-size: $bar-fs-md;
+    font-weight: 700;
+    color: $fg;
+
+    &.performance { color: $warning; }
+    &.balanced { color: $primary; }
+    &.power-saver { color: $green; }
+  }
+
+  .cc-bar-chevron {
+    font-size: $bar-fs-sm;
+    color: $bar-text-soft;
+  }
+}
+
+/* ------------------------------------------------------------
+   Panel
+   ------------------------------------------------------------ */
+.cc-panel {
+  @include bar-panel;
+  padding: 14px;
+  min-width: 332px;
+}
+
+.cc-stack {
+  background-color: transparent;
+}
+
+.cc-page {
+  padding: 0;
+}
+
+/* ------------------------------------------------------------
+   Home page
+   ------------------------------------------------------------ */
+.cc-hero {
+  padding: 2px 2px 4px 2px;
+
+  .cc-hero-time {
+    font-size: $bar-fs-hero;
+    font-weight: 800;
+    color: $fg;
+  }
+
+  .cc-hero-date {
+    font-size: $bar-fs-sm;
+    font-weight: 600;
+    color: $bar-text-muted;
+  }
+
+  .cc-hero-net {
+    font-size: $bar-fs-xs;
+    font-weight: 700;
+
+    &.down { color: $secondary; }
+    &.up { color: $primary; }
+  }
+}
+
+/* Quick power action */
+.cc-header-buttons {
+  margin: 10px 0;
+}
+
+.cc-header-btn {
+  border-radius: $bar-radius-lg;
+  background-color: rgba($primary, 0.12);
+  border: 1px solid rgba($primary, 0.35);
+  @include bar-motion;
+
+  &-inner {
+    padding: 4px 6px;
+    margin: 0;
+  }
+
+  &:hover {
+    background-color: rgba($primary, 0.22);
+    border-color: rgba($primary, 0.55);
+  }
+
+  &-icon {
+    font-size: $bar-fs-title;
+    color: rgba($primary, 0.7);
+  }
+
+  &-text {
+    font-size: $bar-fs-xs;
+    font-weight: 700;
+    color: rgba($primary, 0.85);
+  }
+}
+
+.cc-grid-row {
+  @include bar-motion;
+}
+
+/* ------------------------------------------------------------
+   Tiles
+   ------------------------------------------------------------ */
+.cc-tile {
+  @include bar-card($bar-surface-faint, rgba($fg, 0.07), $bar-radius-xl);
+  @include bar-motion;
+
+  .cc-tile-body {
+    padding: 10px 12px;
+    min-width: 138px;
+  }
+
+  &:hover {
+    background-color: $bar-surface-hover;
+    border-color: $bar-border-strong;
+  }
+
+  .cc-tile-icon {
+    font-size: $bar-fs-xl;
+    color: rgba($fg, 0.78);
+  }
+
+  .cc-tile-arrow {
+    font-size: $bar-fs-xs;
+    color: $bar-text-faint;
+  }
+
+  .cc-tile-title {
+    font-size: $bar-fs-md;
+    font-weight: 700;
+    color: $fg;
+  }
+
+  .cc-tile-sub {
+    font-size: $bar-fs-xs;
+    font-weight: 500;
+    color: $bar-text-soft;
+  }
+
+  /* Active / enabled states, tinted per accent */
+  $cc-tile-states: (
+    "wifi.active": ($secondary, 0.14, 0.42),
+    "wifi.on": ($secondary, 0.14, 0.42),
+    "bt.active": ($bt-blue, 0.15, 0.45),
+    "bt.on": ($bt-blue, 0.15, 0.45),
+    "sound.on": ($primary, 0.15, 0.45),
+    "brightness.on": ($yellow, 0.10, 0.35),
+    "battery.charging": ($green, 0.10, 0.35),
+    "battery.full": ($green, 0.10, 0.35),
+    "battery.connected": ($green, 0.10, 0.35),
+    "battery.discharging": ($blue, 0.12, 0.38),
+    "battery.low": ($warning, 0.16, 0.50),
+    "battery.critical": ($error, 0.18, 0.55),
+    "battery.unknown": ($text-dim, 0.08, 0.25),
+    "notifications.active": ($primary, 0.16, 0.45),
+    "notifications.on": ($blue, 0.12, 0.38),
+    "power": ($error, 0.10, 0.30)
+  );
+
+  @each $state, $spec in $cc-tile-states {
+    &.#{$state} {
+      @include cc-accent(nth($spec, 1), nth($spec, 2), nth($spec, 3));
+    }
+  }
+
+  &.power:hover {
+    background-color: rgba($error, 0.2);
+    border-color: rgba($error, 0.55);
+  }
+}
+
+/* ------------------------------------------------------------
+   Detail page header
+   ------------------------------------------------------------ */
+.cc-page-header {
+  padding-bottom: 4px;
+
+  .cc-back {
+    border-radius: $bar-radius-md;
+    background-color: rgba($surface-high, 0.6);
+    @include bar-motion;
+
+    .cc-back-inner { padding: 5px 7px; }
+
+    &:hover { background-color: rgba($primary, 0.2); }
+  }
+
+  .cc-back-icon {
+    font-size: $bar-fs-title;
+    color: $fg;
+  }
+
+  .cc-page-icon {
+    font-size: $bar-fs-xl;
+    color: $primary;
+  }
+
+  .cc-page-title {
+    font-size: $bar-fs-title;
+    font-weight: 800;
+    color: $fg;
+  }
+
+  .cc-page-sub {
+    font-size: $bar-fs-xs;
+    font-weight: 500;
+    color: $bar-text-muted;
+  }
+}
+
+/* ------------------------------------------------------------
+   Rows / controls
+   ------------------------------------------------------------ */
+.cc-control {
+  padding: 9px 12px;
+  @include bar-card($bar-surface-faint, $bar-border-soft, $bar-radius-lg);
+
+  .cc-control-label {
+    font-size: $bar-fs-md;
+    font-weight: 600;
+    color: $fg;
+  }
+}
+
+.cc-toggle {
+  border-radius: 18px;
+  background-color: rgba($surface-highest, 0.9);
+  border: 1px solid rgba($fg, 0.12);
+  @include bar-motion;
+
+  .cc-toggle-inner { padding: 3px 12px; }
+
+  .cc-toggle-label {
+    font-size: $bar-fs-xs;
+    font-weight: 800;
+    color: $bar-text-muted;
+  }
+
+  &.on {
+    background-color: rgba($primary, 0.85);
+    border-color: $primary;
+
+    .cc-toggle-label { color: $background; }
+  }
+}
+
+.cc-row {
+  @include bar-card($bar-surface-faint, $bar-border-soft, $bar-radius-lg);
+  @include bar-motion;
+  @include bar-hover;
+
+  .cc-row-inner { padding: 9px 12px; }
+
+  &.active {
+    @include cc-accent($secondary, 0.12, 0.35);
+  }
+
+  .cc-row-icon {
+    font-size: $bar-fs-title;
+    color: rgba($fg, 0.7);
+  }
+
+  .cc-row-label {
+    font-size: $bar-fs-md;
+    font-weight: 600;
+    color: $fg;
+  }
+
+  .cc-row-sub {
+    font-size: $bar-fs-xs;
+    color: $bar-text-soft;
+  }
+
+  .cc-row-arrow {
+    font-size: $bar-fs-xs;
+    color: $bar-text-faint;
+  }
+}
+
+/* ------------------------------------------------------------
+   Detail cards / lists
+   ------------------------------------------------------------ */
+.cc-detail-card {
+  padding: 10px 12px;
+  @include bar-card($bar-surface-faint, $bar-border-soft, $bar-radius-lg);
+
+  .cc-k {
+    font-size: $bar-fs-sm;
+    font-weight: 500;
+    color: $bar-text-muted;
+  }
+
+  .cc-v {
+    font-size: $bar-fs-sm;
+    font-weight: 700;
+    color: $fg;
+  }
+
+  .cc-copy {
+    border-radius: 5px;
+    color: $primary;
+    font-size: $bar-fs-sm;
+
+    .cc-copy-inner { padding: 2px 5px; }
+
+    &:hover { background-color: rgba($primary, 0.15); }
+  }
+}
+
+.cc-stat-row {
+  .cc-stat-icon {
+    font-size: $bar-fs-md;
+    color: $primary;
+  }
+
+  .cc-k {
+    font-size: $bar-fs-sm;
+    color: $bar-text-muted;
+  }
+
+  .cc-v {
+    font-size: $bar-fs-sm;
+    font-weight: 700;
+    color: $fg;
+  }
+}
+
+.cc-section {
+  font-size: $bar-fs-xs;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  color: $bar-text-faint;
+  padding-left: 2px;
+}
+
+.cc-list-item {
+  @include bar-card($bar-surface-faint, transparent, $bar-radius-md);
+  @include bar-motion;
+  @include bar-hover($bar-surface-hover, transparent);
+
+  .cc-list-inner { padding: 8px 10px; }
+
+  &.active {
+    @include cc-accent($primary, 0.16, 0.45);
+  }
+
+  .cc-list-icon {
+    font-size: $bar-fs-title;
+    color: rgba($fg, 0.72);
+  }
+
+  .cc-list-name {
+    font-size: $bar-fs-sm;
+    font-weight: 600;
+    color: $fg;
+  }
+
+  .cc-list-meta {
+    font-size: $bar-fs-xs;
+    color: $bar-text-soft;
+  }
+
+  .cc-list-signal {
+    font-size: $bar-fs-xs;
+    font-weight: 700;
+    color: rgba($fg, 0.6);
+  }
+
+  .cc-list-check {
+    font-size: $bar-fs-md;
+    color: $primary;
+  }
+}
+
+.cc-empty {
+  padding: 14px 10px;
+  border-radius: $bar-radius-md;
+  background-color: rgba($fg, 0.035);
+
+  label {
+    font-size: $bar-fs-sm;
+    font-style: italic;
+    color: $bar-text-soft;
+  }
+}
+
+/* Bluetooth rows */
+.cc-bt-item {
+  padding: 6px 8px;
+  @include bar-card($bar-surface-faint, transparent, $bar-radius-md);
+  @include bar-motion;
+  @include bar-hover(rgba($fg, 0.07), transparent);
+
+  &.connected {
+    @include cc-accent($bt-blue, 0.12, 0.35);
+
+    .cc-list-name { font-weight: 700; }
+  }
+
+  .cc-bt-main {
+    border-radius: 8px;
+
+    .cc-bt-main-inner { padding: 2px; }
+
+    &:hover { background-color: rgba($fg, 0.05); }
+  }
+
+  /* BT rows reuse the generic list label classes, so style them here */
+  .cc-list-icon {
+    font-size: $bar-fs-title;
+    color: rgba($fg, 0.72);
+  }
+
+  .cc-list-name {
+    font-size: $bar-fs-sm;
+    font-weight: 600;
+    color: $fg;
+  }
+
+  .cc-list-meta {
+    font-size: $bar-fs-xs;
+    color: $bar-text-soft;
+  }
+
+  .cc-list-signal {
+    font-size: $bar-fs-xs;
+    font-weight: 700;
+    color: rgba($fg, 0.6);
+  }
+}
+
+.cc-mini-btn {
+  border-radius: 6px;
+  background-color: rgba($surface-highest, 0.5);
+  font-size: $bar-fs-sm;
+  color: $bar-text-muted;
+  @include bar-motion;
+
+  .cc-mini-inner { padding: 4px 6px; }
+
+  &:hover {
+    background-color: $bar-surface-hover;
+    color: $fg;
+  }
+
+  &.trusted { color: $green; }
+
+  &.connect:hover,
+  &.connect.connected { color: $bt-blue; }
+
+  &.remove:hover { color: $error; }
+}
+
+/* ------------------------------------------------------------
+   Sliders
+   ------------------------------------------------------------ */
+.cc-slider-block {
+  padding: 10px 12px;
+  @include bar-card($bar-surface-faint, $bar-border-soft, $bar-radius-lg);
+
+  .cc-slider-value {
+    font-size: $bar-fs-sm;
+    font-weight: 800;
+    color: $primary;
+  }
+
+  .cc-slider-foot {
+    font-size: $bar-fs-2xs;
+    font-weight: 600;
+    color: $bar-text-faint;
+  }
+}
+
+.cc-slider-icon {
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: 50%;
+  background-color: rgba($secondary, 0.12);
+  color: $secondary;
+  font-size: $bar-fs-md;
+}
+
+.cc-scale {
+  padding: 2px 0;
+
+  trough {
+    min-height: 6px;
+    border-radius: 6px;
+  }
+
+  highlight {
+    border-radius: 6px;
+    background-color: $primary;
+  }
+
+  slider {
+    min-width: 14px;
+    min-height: 14px;
+    margin: -4px 0;
+    border-radius: 50%;
+    background-color: $fg;
+    border: 2px solid $primary;
+  }
+}
+
+.cc-chip {
+  @include bar-card($bar-surface-soft, $bar-border-soft, $bar-radius-md);
+  @include bar-motion;
+
+  .cc-chip-inner { padding: 7px 10px; }
+
+  &:hover {
+    background-color: rgba($primary, 0.2);
+    border-color: rgba($primary, 0.45);
+  }
+
+  label {
+    font-size: $bar-fs-sm;
+    font-weight: 700;
+    color: $fg;
+  }
+}
+
+/* ------------------------------------------------------------
+   Battery page
+   ------------------------------------------------------------ */
+.cc-battery-hero {
+  padding: 12px 14px;
+  @include bar-card(rgba($green, 0.08), rgba($green, 0.25), $bar-radius-xl);
+
+  &.discharging {
+    @include bar-card(rgba($blue, 0.06), rgba($blue, 0.22), $bar-radius-xl);
+  }
+
+  &.low {
+    @include bar-card(rgba($warning, 0.08), rgba($warning, 0.28), $bar-radius-xl);
+  }
+
+  &.critical {
+    @include bar-card(rgba($error, 0.09), rgba($error, 0.32), $bar-radius-xl);
+  }
+
+  &.unknown {
+    @include bar-card(rgba($text-dim, 0.06), rgba($text-dim, 0.22), $bar-radius-xl);
+  }
+
+  .cc-battery-icon {
+    font-size: $bar-fs-display;
+    color: $green;
+
+    &.charging, &.full, &.connected { color: $green; }
+    &.discharging { color: $blue; }
+    &.low { color: $warning; }
+    &.critical { color: $error; }
+    &.unknown { color: $text-dim; }
+  }
+
+  .cc-battery-big {
+    font-size: $bar-fs-2xl;
+    font-weight: 800;
+    color: $fg;
+  }
+
+  .cc-battery-sub {
+    font-size: $bar-fs-xs;
+    font-weight: 600;
+    color: $bar-text-muted;
+  }
+
+
+}
+
+.cc-power-profiles {
+  .cc-list-item.active {
+    &.performance {
+      @include cc-accent($error, 0.16, 0.45);
+    }
+
+    &.power-saver {
+      @include cc-accent($green, 0.16, 0.45);
+    }
+
+    &.balanced {
+      @include cc-accent($yellow, 0.16, 0.45);
+    }
+  }
+}
+
+/* ------------------------------------------------------------
+   Notifications page
+   ------------------------------------------------------------ */
+.cc-notif-card {
+  padding: 14px;
+  @include bar-card(rgba($blue, 0.08), rgba($blue, 0.22), $bar-radius-xl);
+
+  .cc-notif-count {
+    font-size: $bar-fs-2xl;
+    font-weight: 800;
+    color: $blue;
+  }
+
+  .cc-notif-label {
+    font-size: $bar-fs-xs;
+    font-weight: 600;
+    color: $bar-text-muted;
+  }
+}
+
+/* ------------------------------------------------------------
+   Power page
+   ------------------------------------------------------------ */
+.cc-power-action {
+
+  .cc-power-inner {}
+
+
+  .cc-power-icon {
+    font-size: $bar-fs-xl;
+    color: rgba($fg, 0.8);
+  }
+
+  .cc-power-text {
+    font-size: 10px;
+    font-weight: 700;
+    color: $fg;
+  }
+
+  &.lock:hover {
+    @include cc-accent($green, 0.16, 0.45);
+  }
+
+  &.suspend:hover {
+    @include cc-accent($yellow, 0.16, 0.45);
+  }
+
+
+
+  &.logout:hover{
+    @include cc-accent($error, 0.16, 0.45);
+  }
+
+  &.reboot:hover {
+    @include cc-accent($secondary, 0.16, 0.45);
+  }
+
+  &.shutdown:hover {
+    @include cc-accent($error, 0.18, 0.50);
+  }
+}
+
+/* ------------------------------------------------------------
+   Reused widgets inside the panel
+   ------------------------------------------------------------ */
+.cc-panel {
+  .ios-toggle {
+    .ios-toggle-box {
+      padding: 4px 2px;
+    }
+
+    .ios-toggle-label {
+      font-size: $bar-fs-sm;
+      color: rgba($fg, 0.6);
+    }
+  }
+}

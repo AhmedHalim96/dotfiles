@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Restore/focus a client, preserving whether it was tiled or floating.
+
+Mango implements minimize by parking the window in the scratchpad state
+(``is_in_scratchpad = 1``).  Restoring through ``focusid`` therefore goes
+through ``show_scratchpad()``, which forces the window to float.  For windows
+that were tiled before being minimized we undo that with ``togglefloating``
+(which also clears the scratchpad flag).  Windows that were floating keep
+floating; the scratchpad flag is cleared with two ``toggleglobal`` calls so it
+does not linger as a scratchpad.
+"""
+
+import json
+import subprocess
+import sys
+
+
+def mmsg(*args):
+    proc = subprocess.run(["mmsg", *args], capture_output=True, text=True)
+    try:
+        return json.loads(proc.stdout)
+    except (json.JSONDecodeError, TypeError):
+        return None
+
+
+def main():
+    if len(sys.argv) < 2:
+        return 1
+
+    try:
+        client_id = int(sys.argv[1])
+    except ValueError:
+        return 1
+
+    client = mmsg("get", "client", str(client_id))
+    if not isinstance(client, dict):
+        return 1
+
+    if client.get("is_minimized"):
+        was_floating = bool(client.get("is_floating"))
+        mmsg("dispatch", "focusid", f"client,{client_id}")
+        if was_floating:
+            # Clear the scratchpad flag without changing the floating state.
+            mmsg("dispatch", "toggleglobal", f"client,{client_id}")
+        else:
+            # wait .1 second for the window to be restored and then toggle it back to tiled
+            subprocess.run(["sleep", ".05"])
+            # focusid restored it as a floating scratchpad; put it back in
+            mmsg("dispatch", "togglefloating", f"client,{client_id}")
+            return 1
+    else:
+        mmsg("dispatch", "focusid", f"client,{client_id}")
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

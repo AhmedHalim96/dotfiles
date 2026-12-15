@@ -1,0 +1,127 @@
+/* ============================================================
+   Context Menu
+   ============================================================ */
+
+@import "modules/bar/colors";
+@import "modules/bar/theme";
+
+.ctx-menu {
+  @include bar-popup;
+  padding: 10px;
+  color: $fg;
+  font-size: $bar-fs-md;
+  box-shadow: 0 8px 24px rgba($background, 0.55);
+}
+
+/* ---- header ------------------------------------------------ */
+.ctx-header {
+  padding: 0 2px;
+}
+
+.ctx-icon {
+  border-radius: $bar-radius-sm;
+}
+
+.ctx-title {
+  color: $fg;
+  font-size: $bar-fs-lg;
+  font-weight: 700;
+}
+
+.ctx-sub {
+  color: $bar-text-dim;
+  font-size: $bar-fs-xs;
+}
+
+/* ---- state chips ------------------------------------------- */
+.ctx-states,
+.ctx-actions {
+  padding: 0 2px;
+}
+
+.ctx-state-box {
+  background-color: rgba($surface-highest, 0.6);
+  border: 1px solid transparent;
+  border-radius: $bar-radius-sm;
+  @include bar-motion(0.12s);
+  .ctx-state {
+
+    padding: 2px 7px;
+  }
+
+  &:hover {
+    background-color: rgba($secondary, 0.1);
+    border-color: rgba($secondary, 0.2);
+
+    .ctx-state { color: $fg; }
+  }
+
+  &.on {
+    background-color: rgba($secondary, 0.15);
+    border-color: rgba($secondary, 0.35);
+
+    .ctx-state { color: $secondary; }
+  }
+
+  &.danger {
+    .ctx-state { color: rgba($error, 0.8); }
+
+    &:hover {
+      background-color: rgba($error, 0.18);
+      border-color: rgba($error, 0.5);
+
+      .ctx-state { color: $error; }
+    }
+  }
+}
+
+.ctx-state {
+  color: $bar-text-dim;
+  font-size: $bar-fs-xs;
+}
+
+/* ---- divider ----------------------------------------------- */
+.ctx-divider {
+  background-color: rgba($fg, 0.1);
+  min-height: 1px;
+}
+
+/* ---- sections / chips -------------------------------------- */
+.ctx-section {
+  padding: 0 2px;
+}
+
+.ctx-section-label {
+  color: $bar-text-dim;
+  font-size: $bar-fs-xs;
+}
+
+.ctx-chip {
+  background-color: rgba($surface-high, 0.7);
+  border: 1px solid rgba($fg, 0.08);
+  border-radius: $bar-radius-sm;
+  color: $bar-text-muted;
+  font-size: $bar-fs-xs;
+  padding: 3px 7px;
+  @include bar-motion(0.12s);
+
+  &-inner {
+    padding: 2px 6px;
+  }
+
+  &:hover {
+    background-color: rgba($primary, 0.2);
+    border-color: rgba($primary, 0.4);
+    color: $fg;
+  }
+
+  &.active {
+    background-color: rgba($primary, 0.3);
+    border-color: rgba($primary, 0.6);
+    color: $fg;
+  }
+}
+
+.ctx-monitor {
+  font-size: $bar-fs-xs;
+}

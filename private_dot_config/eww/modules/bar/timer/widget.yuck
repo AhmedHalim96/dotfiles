@@ -1,0 +1,14 @@
+(deflisten timer_data
+  :initial '{"text": "󰔟 25:00", "dots": "● ○ ○ ○", "class": "custom-timer work idle"}'
+  "tail -F -n 1 /tmp/timer_status.log")
+
+(defwidget timer []
+  (eventbox
+    :cursor "pointer"
+    :onclick "timerctl toggle"
+    :onrightclick "timerctl skip"
+    :onmiddleclick "timerctl reset"
+    :onscroll "if [ \"{}\" = \"up\" ]; then timerctl add 60; else timerctl sub 60; fi"
+    :tooltip "left click to toggle, right click to skip, middle click to reset, scroll to adjust"
+    (box :space-evenly false :spacing 8 :class "${timer_data.class}"
+      (label :class "timer-text" :text "${timer_data.text}"))))

@@ -1,0 +1,25 @@
+.clock-box {
+  @include bar-pill(2px 10px);
+
+  .clock-icon {
+    color: $secondary;
+  }
+
+  .clock-time {
+    color: $fg;
+    font-weight: 600;
+    font-size: $bar-fs-md;
+  }
+}
+
+.custom-calendar {
+  color: $fg;
+  font-size: $bar-fs-lg;
+
+  /* Active day selection */
+  &:selected {
+    background-color: $primary;
+    border-radius: $bar-radius-sm;
+    color: $fg;
+  }
+}

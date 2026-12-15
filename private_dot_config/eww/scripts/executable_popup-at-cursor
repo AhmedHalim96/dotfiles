@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Open an eww popup at the current cursor position.
+
+Usage:
+    popup-at-cursor <window-base> [options]
+
+The window is resolved as ``<window-base>_<monitor-index>`` when that window is
+defined, otherwise ``<window-base>``.  It is opened on the monitor under the
+cursor and placed next to the cursor, flipping toward the half of the screen
+that has more room.  A full-screen closer (``popup_closer_<index>`` by default)
+is opened on the same monitor.
+
+Geometry is computed by ``scripts/eww_popup.py``, which is shared with the
+client context menu so every popup follows the same rules.
+
+Options:
+    --size WxH          Force a size and use exact-fit anchoring.
+    --gap N             Space between cursor and popup (default: 6).
+    --margin N          Minimum space from monitor edges (default: 8).
+    --bar-height N      Top bar height for exclusive-zone compensation
+                        (default: 28).
+    --closer-base NAME  Closer window base; empty string disables it
+                        (default: popup_closer).
+    --no-toggle         Always open (close and reopen if already open).
+"""
+
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from eww_popup import (  # noqa: E402
+    MONITOR_FALLBACK,
+    active_ids,
+    compute_position,
+    eww_lines,
+    eww_retry,
+    find_monitor_at,
+    monitor_index,
+    mmsg,
+)
+
+
+class Options:
+    def __init__(self):
+        self.size = None
+        self.gap = 6
+        self.margin = 8
+        self.bar_height = 28
+        self.closer_base = "popup_closer"
+        self.no_toggle = False
+
+
+def defined_windows():
+    return set(eww_lines("list-windows"))
+
+
+def parse_options(argv):
+    opts = Options()
+    rest = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--size":
+            i += 1
+            if i >= len(argv):
+                raise SystemExit("popup-at-cursor: --size needs WxH")
+            try:
+                w, h = argv[i].lower().split("x", 1)
+                opts.size = (float(w), float(h))
+            except ValueError:
+                raise SystemExit("popup-at-cursor: --size must be WxH")
+        elif arg == "--gap":
+            i += 1
+            opts.gap = float(argv[i])
+        elif arg == "--margin":
+            i += 1
+            opts.margin = float(argv[i])
+        elif arg == "--bar-height":
+            i += 1
+            opts.bar_height = float(argv[i])
+        elif arg == "--closer-base":
+            i += 1
+            opts.closer_base = argv[i]
+        elif arg == "--no-toggle":
+            opts.no_toggle = True
+        elif arg.startswith("-"):
+            raise SystemExit(f"popup-at-cursor: unknown option {arg}")
+        else:
+            rest.append(arg)
+        i += 1
+    return rest, opts
+
+
+def pick_window(base, index, defined):
+    for name in (f"{base}_{index}", base):
+        if name in defined:
+            return name
+    return None
+
+
+def pick_closer(base, index, defined):
+    if not base:
+        return None
+    for name in (f"{base}_{index}", base):
+        if name in defined:
+            return name
+    return None
+
+
+def main():
+    rest, opts = parse_options(sys.argv[1:])
+    if not rest:
+        print("usage: popup-at-cursor <window-base> [options]", file=sys.stderr)
+        return 2
+    base = rest[0]
+
+    cursor = mmsg("get", "cursorpos")
+    if not cursor:
+        return 1
+
+    all_monitors = mmsg("get", "all-monitors") or {}
+    monitor_list = all_monitors.get("monitors", [])
+
+    monitor_name = cursor.get("monitor") or ""
+    monitor = mmsg("get", "monitor", monitor_name) if monitor_name else None
+    if not monitor or "error" in monitor:
+        monitor = find_monitor_at(cursor, monitor_list)
+    if not monitor:
+        return 1
+    monitor_name = monitor.get("name", monitor_name)
+
+    index = monitor_index(monitor, monitor_list)
+    if index is None:
+        index = MONITOR_FALLBACK.get(monitor_name, 0)
+
+    defined = defined_windows()
+    if not defined:
+        # eww was too busy to answer; assume the per-monitor naming.
+        defined = {f"{base}_{index}", base}
+    window = pick_window(base, index, defined)
+    if not window:
+        print(f"popup-at-cursor: no window named {base} or {base}_{index}", file=sys.stderr)
+        return 1
+
+    closer = pick_closer(opts.closer_base, index, defined)
+    active = active_ids()
+
+    if window in active:
+        if opts.no_toggle:
+            eww_retry("close", window)
+        else:
+            close = [window]
+            if closer:
+                close.append(closer)
+            eww_retry("close", *close)
+            return 0
+
+    # Close any sibling popup on the same monitor so only one is visible.
+    siblings = []
+    for wid in active:
+        if wid == window:
+            continue
+        if closer and wid == closer:
+            siblings.append(wid)
+        elif re.search(rf"_popup_{index}$", wid):
+            siblings.append(wid)
+    if siblings:
+        eww_retry("close", *siblings)
+
+    anchor, pos, size = compute_position(
+        cursor,
+        monitor,
+        size=opts.size,
+        gap=opts.gap,
+        margin=opts.margin,
+        bar_height=opts.bar_height,
+    )
+    open_args = [
+        "open",
+        window,
+        "--screen",
+        str(index),
+        "--pos",
+        pos,
+        "--anchor",
+        anchor,
+    ]
+    if size:
+        open_args += ["--size", size]
+
+    opened = eww_retry(*open_args)
+    if opened.returncode != 0:
+        message = opened.stderr.strip() or opened.stdout.strip()
+        if message:
+            print(message, file=sys.stderr)
+        return 1
+
+    if closer:
+        eww_retry("open", closer, "--screen", str(index))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

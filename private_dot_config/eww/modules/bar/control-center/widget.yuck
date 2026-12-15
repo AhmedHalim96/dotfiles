@@ -1,0 +1,525 @@
+;; ============================================================
+;; Control Center
+;; One window, one fixed position, multiple pages.
+;; ============================================================
+
+;; Data Streams:
+
+
+;; Battery Listener
+(deflisten battery :initial '{"capacity": 0, "status": "Unknown", "connected": false, "state": "unknown", "icon": "󰂑", "label": "Unknown"}'
+  `python3 modules/bar/control-center/scripts/get-battery.py`)
+
+;; Power profile
+(deflisten power_profile :initial '{"active": "balanced", "icon": "󰾅", "profiles": []}'
+  `python3 modules/bar/control-center/scripts/get-power-profile.py`)
+
+;; Wi-Fi Stream Listener
+(deflisten wifi :initial '{"enabled": true, "connected": false, "ssid": "Scanning...", "signal": 0, "icon": "󰤯", "ip": "N/A", "networks": []}'
+  `python3 modules/bar/control-center/scripts/get-wifi.py`)
+
+;; Audio Stream Listener
+(deflisten audio :initial '{"volume": 0, "is_muted": false, "active_sink": "Unknown", "sinks": []}'
+  `python3 modules/bar/control-center/scripts/get_audio.py`)
+
+;; Bluetooth Listener
+(deflisten bt :initial '{"enabled":false,"connected":false,"discovering":false,"icon":"󰂲","connected_name":"Disabled","connected_battery":"","devices":[]}'
+  `python3 modules/bar/control-center/scripts/get-bluetooth.py`)
+
+;; Swaync Listener
+(deflisten swaync :initial '{"icon": "", "alt": "none", "count": 0, "dnd": false, "tooltip": "0 Notifications"}'
+  `modules/bar/control-center/scripts/get-swaync.py`)
+
+;; Dynamic Brightness Listener
+(deflisten brightness :initial '{"pct": 100, "icon": "󰃠", "color": "#FFEA00"}'
+  `modules/bar/control-center/scripts/get-brightness.py`)
+
+;; Page index used by the stack:
+;; 0 home | 1 wifi | 2 bluetooth | 3 sound
+;; 4 brightness | 5 battery | 6 notifications | 7 power
+(defvar cc_page_index 0)
+
+;; ------------------------------------------------------------
+;; Reusable pieces
+;; ------------------------------------------------------------
+(defwidget cc_page_header [icon title ?sub]
+  (box :class "cc-page-header" :space-evenly false :spacing 10 :valign "center"
+    (eventbox :class "cc-back" :onclick "eww update cc_page_index=0" :cursor "pointer"
+      :tooltip "Back"
+      (box :class "cc-back-inner"
+        (label :class "cc-back-icon" :text "󰁍")))
+    (label :class "cc-page-icon" :text "${icon}")
+    (box :orientation "v" :space-evenly false :spacing 1 :halign "start" :hexpand true
+      (label :class "cc-page-title" :text "${title}" :halign "start")
+      (label :class "cc-page-sub" :text "${sub}" :halign "start" :limit-width 28
+             :visible {sub != ""}))))
+
+(defwidget cc_tile [icon title sub onclick ?active ?accent ?onright ?onscrollup ?onscrolldown]
+  (eventbox :class "cc-tile ${accent} ${active}"
+            :onclick "${onclick}"
+            :onrightclick "${onright}"
+            :cursor "pointer"
+            :onscroll "[ {} = 'up' ] && ${onscrollup} || ${onscrolldown}"
+            :tooltip "${onright != '' ? 'Click for details  •  Right-click to toggle' : 'Click for details'}"
+    (box :class "cc-tile-body" :orientation "h" :space-evenly false :spacing 6
+      (box :class "cc-tile-top" :space-evenly false :spacing 6
+        (label :class "cc-tile-icon" :text "${icon}")
+        )
+      (box :orientation "v" :space-evenly false :spacing 1 :halign "start" :hexpand true
+      (label :class "cc-tile-title" :text "${title}" :halign "start")
+      (label :class "cc-tile-sub" :text "${sub}" :halign "start" :limit-width 18)))))
+
+
+(defwidget cc_action_row [icon text onclick ?sub ?class]
+  (eventbox :class "cc-row ${class}" :onclick "${onclick}" :cursor "pointer"
+    (box :class "cc-row-inner" :space-evenly false :spacing 10 :valign "center"
+      (label :class "cc-row-icon" :text "${icon}")
+      (box :orientation "v" :space-evenly false :spacing 1 :halign "start" :hexpand true
+        (label :class "cc-row-label" :text "${text}" :halign "start")
+        (label :class "cc-row-sub" :text "${sub}" :halign "start" :limit-width 32
+               :visible {sub != ""}))
+      (label :class "cc-row-arrow" :text "󰅂"))))
+
+(defwidget cc_toggle [onclick ?active ?on_text ?off_text]
+  (eventbox :class "cc-toggle ${active}" :onclick "${onclick}" :cursor "pointer"
+    (box :class "cc-toggle-inner"
+      (label :class "cc-toggle-label"
+             :text "${active != '' ? (on_text != '' ? on_text : 'ON') : (off_text != '' ? off_text : 'OFF')}"))))
+
+(defwidget cc_chip [text onclick ?active]
+  (eventbox :class "cc-chip ${active}" :onclick "${onclick}" :cursor "pointer"
+    (box :class "cc-chip-inner"
+      (label :text "${text}"))))
+
+(defwidget cc_stat_row [key value ?icon]
+  (box :class "cc-stat-row" :space-evenly false :spacing 8 :valign "center"
+    (label :class "cc-stat-icon" :text "${icon}" :visible {icon != ""})
+    (label :class "cc-k" :text "${key}")
+    (box :hexpand true)
+    (label :class "cc-v" :text "${value}")))
+
+(defwidget cc_power_action [icon text onclick ?class]
+  (eventbox :width 50 :height 50 :class "cc-power-action ${class} rounded p-1" :onclick "${onclick}" :cursor "pointer"
+    (box :class "cc-power-inner" :orientation "v" :space-evenly false :spacing 4 :valign "center" :halign "center" :hexpand true
+      (label :class "cc-power-icon" :text "${icon}")
+      (label :class "cc-power-text" :text "${text}"))))
+
+(defwidget cc_header_button [icon onclick ?tooltip]
+       (eventbox :class "cc-header-btn" :onclick "${onclick}" :cursor "pointer"
+                (box :class "cc-header-btn-inner" :orientation "v" :space-evenly false :spacing 2 :halign "center"
+                (label :class "cc-header-btn-icon" :text "${icon}")
+
+                )))
+
+;; ------------------------------------------------------------
+;; Home / Quick Settings
+;; ------------------------------------------------------------
+(defwidget cc_home_page [mon_id]
+  (box :class "cc-page cc-home" :orientation "v" :space-evenly false :spacing 12
+
+    ;; Header: time + network throughput
+    (box :class "cc-hero" :space-evenly false :valign "center"
+      (box :orientation "v" :space-evenly false :spacing 1 :halign "start" :hexpand true
+        (label :class "cc-hero-time" :text "${clock.time}" :halign "start")
+        (label :class "cc-hero-date" :text "${clock.day}, ${clock.date}" :halign "start"))
+      ;; Header buttons
+      (box :orientation "h" :class "cc-header-buttons" :space-evenly false :spacing 6
+        (cc_header_button :icon "${swaync.icon}" :onclick "eww update cc_page_index=6" :tooltip "Notifications")
+        (cc_header_button :icon "" :onclick "code ~/.config/eww && eww close cc_popup_${mon_id} && eww close popup_closer_${mon_id}" :tooltip "Edit EWW Config")
+        (cc_header_button :icon "󰐥" :onclick "eww update cc_page_index=7" :tooltip "Exit Sway" )
+        )
+      )
+
+    ;; Tile grid
+    (box :class "cc-grid" :orientation "v" :space-evenly false :spacing 10
+      (box :class "cc-grid-row" :space-evenly false :spacing 10
+        (cc_tile :icon "${wifi.icon}" :title "Wi-Fi"
+                 :sub "${wifi.connected ? wifi.ssid : (wifi.enabled ? 'Not connected' : 'Off')}"
+                 :accent "wifi"
+                 :active "${wifi.enabled ? (wifi.connected ? 'active' : 'on') : ''}"
+                 :onclick "eww update cc_page_index=1"
+                 :onright "nmcli radio wifi ${wifi.enabled ? 'off' : 'on'}")
+
+        (cc_tile :icon "${bt.icon}" :title "Bluetooth"
+                 :sub "${bt.connected ? bt.connected_name : (bt.enabled ? (bt.discovering ? 'Scanning...' : 'On') : 'Off')}"
+                 :accent "bt"
+                 :active "${bt.enabled ? (bt.connected ? 'active' : 'on') : ''}"
+                 :onclick "eww update cc_page_index=2"
+                 :onright "bluetoothctl power ${bt.enabled ? 'off' : 'on'} &"))
+
+      (box :class "cc-grid-row" :space-evenly false :spacing 10
+        (cc_tile :icon "${audio.icon}"
+                 :title "Sound"
+                 :sub "${audio.is_muted ? 'Muted' : '${audio.volume}%'}  •  ${audio.active_sink}"
+                 :accent "sound"
+                 :active "${audio.is_muted ? '' : 'on'}"
+                 :onclick "eww update cc_page_index=3"
+                 :onright "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+                 :onscrollup "wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+"
+                 :onscrolldown "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
+                 )
+
+
+        (cc_tile :icon "${brightness.icon}" :title "Brightness"
+                 :sub "${brightness.pct}%"
+                 :accent "brightness"
+                 :active "on"
+                 :onclick "eww update cc_page_index=4"
+                 :onscrollup "brightnessctl set 5%+"
+                 :onscrolldown "brightnessctl set 5%-"
+                 ))
+
+      (box :class "cc-grid-row" :space-evenly false :spacing 10
+        (cc_tile :icon "${battery.icon}"
+                 :title "Battery"
+                 :sub "${battery.capacity}%  •  ${power_profile.active}"
+                 :accent "battery"
+                 :active "${battery.state}"
+                 :onclick "eww update cc_page_index=5")
+
+        (cc_tile :icon "${swaync.icon}" :title "Notifications"
+                 :sub "${swaync.dnd ? 'Do Not Disturb' : '${swaync.count} unread'}"
+                 :accent "notifications"
+                 :active "${swaync.dnd ? 'active' : swaync.count > 0 ? 'on' : ''}"
+                 :onclick "eww update cc_page_index=6"
+                 :onright "swaync-client -d -sw")))
+    ))
+
+(defwidget cc_wifi_page [mon_id]
+  (box :class "cc-page" :orientation "v" :space-evenly false :spacing 12
+    (cc_page_header :icon "${wifi.icon}" :title "Wi-Fi"
+                    :sub "${wifi.enabled ? (wifi.connected ? wifi.ssid : 'On') : 'Disabled'}")
+
+    (box :class "cc-control" :space-evenly false :spacing 8 :valign "center"
+      (label :class "cc-control-label" :text "Wireless" :hexpand true :halign "start")
+      (cc_toggle :onclick "nmcli radio wifi ${wifi.enabled ? 'off' : 'on'}"
+                 :active "${wifi.enabled ? 'on' : ''}"))
+
+    (box :class "cc-detail-card" :orientation "v" :space-evenly false :spacing 7
+         :visible {wifi.connected}
+      (box :class "cc-stat-row" :space-evenly false :spacing 8 :valign "center"
+        (label :class "cc-k" :text "Network")
+        (box :hexpand true)
+        (label :class "cc-v" :text "${wifi.ssid}" :limit-width 22))
+      (box :class "cc-stat-row" :space-evenly false :spacing 8 :valign "center"
+        (label :class "cc-k" :text "IP address")
+        (box :hexpand true)
+        (label :class "cc-v" :text "${wifi.ip}")
+        (eventbox :class "cc-copy" :onclick "echo ${wifi.ip} | clip-copy" :cursor "pointer"
+                  :tooltip "Copy IP address"
+          (box :class "cc-copy-inner"
+            (label :text "󰆏"))))
+      (box :class "cc-stat-row" :space-evenly false :spacing 8 :valign "center"
+        (label :class "cc-k" :text "Signal")
+        (box :hexpand true)
+        (label :class "cc-v" :text "${wifi.signal}%  •  ${wifi.icon}")))
+
+    (box :orientation "v" :space-evenly false :spacing 6 :visible {wifi.enabled}
+      (label :class "cc-section" :text "Nearby networks" :halign "start")
+      (for net in {wifi.networks}
+        (eventbox :class "cc-list-item ${net.active ? 'active' : ''}"
+                  :onclick "nmcli dev wifi connect \"${net.ssid}\" &"
+                  :cursor "pointer"
+          (box :class "cc-list-inner" :space-evenly false :spacing 8 :valign "center"
+            (label :class "cc-list-icon" :text "${net.icon}")
+            (label :class "cc-list-name" :text "${net.ssid}" :hexpand true :halign "start" :limit-width 22)
+            (label :class "cc-list-meta" :text "${net.security == 'Open' ? '󰿆' : '󰌾'}")
+            (label :class "cc-list-signal" :text "${net.signal}%"))))
+
+      (box :class "cc-empty" :visible {arraylength(wifi.networks) == 0}
+        (label :text "No networks found")))
+
+    (box :class "cc-empty" :visible {wifi.enabled == false}
+      (label :text "Wi-Fi is turned off"))))
+
+;; ------------------------------------------------------------
+;; Bluetooth page
+;; ------------------------------------------------------------
+(defwidget cc_bluetooth_page [mon_id]
+  (box :class "cc-page" :orientation "v" :space-evenly false :spacing 12
+    (cc_page_header :icon "${bt.icon}" :title "Bluetooth"
+                    :sub "${bt.connected ? bt.connected_name : (bt.enabled ? (bt.discovering ? 'Scanning...' : 'On') : 'Disabled')}")
+
+    (box :class "cc-control" :space-evenly false :spacing 8 :valign "center"
+      (label :class "cc-control-label" :text "Bluetooth" :hexpand true :halign "start")
+      (cc_toggle :onclick "bluetoothctl power ${bt.enabled ? 'off' : 'on'} &"
+                 :active "${bt.enabled ? 'on' : ''}"))
+
+    (box :orientation "h" :space-evenly false :spacing 6
+    (cc_action_row :icon "${bt.discovering ? '󰂰' : '󰂱'}"
+                   :text "Scan for devices"
+                   :sub "${bt.discovering ? 'Scanning...' : 'Tap to discover'}"
+                   :class "${bt.discovering ? 'active' : ''}"
+                   :onclick "bluetoothctl ${bt.discovering ? 'scan off' : '-t 60 -- scan on'} &")
+
+    (cc_action_row :icon "󰂳" :text "Bluetoothctl"
+                       :sub "open bluetoothctl       "
+                       :onclick "kitty --name float-term -e bluetoothctl &")
+
+    )
+
+    (box :orientation "v" :space-evenly false :spacing 6 :visible {bt.enabled}
+      (label :class "cc-section" :text "Paired devices" :halign "start")
+
+      (scroll :vscroll true :height 200
+        (box :orientation "v" :space-evenly false :spacing 4
+      (for dev in {bt.devices}
+        (box :class "cc-bt-item ${dev.connected ? 'connected' : ''}"
+             :space-evenly false :spacing 4 :valign "center"
+          (eventbox :class "cc-bt-main" :hexpand true :cursor "pointer"
+                    :onclick "bluetoothctl ${dev.connected ? 'disconnect' : 'connect'} \"${dev.mac}\" &"
+                    :tooltip "${dev.connected ? 'Disconnect' : 'Connect'}"
+            (box :class "cc-bt-main-inner" :space-evenly false :spacing 8 :valign "center"
+              (label :class "cc-list-icon" :text "${dev.icon}")
+              (box :orientation "v" :space-evenly false :spacing 1 :halign "start" :hexpand true
+                (label :class "cc-list-name" :text "${dev.name}" :halign "start" :limit-width 20)
+                (label :class "cc-list-meta" :text "${dev.mac}" :halign "start"))))
+
+          (label :class "cc-list-signal" :text "${dev.battery}" :visible {dev.battery != ""})
+
+          (eventbox :class "cc-mini-btn ${dev.trusted ? 'trusted' : ''}"
+                    :onclick "bluetoothctl ${dev.trusted ? 'untrust' : 'trust'} \"${dev.mac}\" &"
+                    :cursor "pointer"
+                    :tooltip "${dev.trusted ? 'Trusted (click to untrust)' : 'Untrusted (click to trust)'}"
+            (box :class "cc-mini-inner"
+              (label :text "${dev.trusted ? '󰌾' : '󰂺'}")))
+
+          (eventbox :class "cc-mini-btn remove"
+                    :onclick "bluetoothctl remove \"${dev.mac}\" &"
+                    :cursor "pointer" :tooltip "Remove device"
+            (box :class "cc-mini-inner"
+              (label :text "󰆴")))
+
+          (eventbox :class "cc-mini-btn connect ${dev.connected ? 'connected' : ''}"
+                    :onclick "bluetoothctl ${dev.connected ? 'disconnect' : 'connect'} \"${dev.mac}\" &"
+                    :cursor "pointer"
+                    :tooltip "${dev.connected ? 'Disconnect' : 'Connect'}"
+            (box :class "cc-mini-inner"
+              (label :text "${dev.connected ? '󰄬' : '󰌷'}")))))))
+
+      (box :class "cc-empty" :visible {arraylength(bt.devices) == 0}
+        (label :text "No paired devices")))
+
+    (box :class "cc-empty" :visible {bt.enabled == false}
+      (label :text "Bluetooth is turned off"))
+
+    ))
+
+;; ------------------------------------------------------------
+;; Sound page
+;; ------------------------------------------------------------
+(defwidget cc_sound_page [mon_id]
+  (box :class "cc-page" :orientation "v" :space-evenly false :spacing 12
+    (cc_page_header :icon "${audio.is_muted ? '󰝟' : '󰕾'}" :title "Sound"
+                    :sub "${audio.active_sink}")
+
+    (box :class "cc-slider-block" :orientation "v" :space-evenly false :spacing 6
+      (box :space-evenly false :spacing 8 :valign "center"
+        (label :class "cc-control-label" :text "Volume" :hexpand true :halign "start")
+        (label :class "cc-slider-value" :text "${audio.is_muted ? 'Muted' : '${audio.volume}%'}"))
+      (scale :class "cc-scale" :value {audio.volume} :min 0 :max 150
+             :onchange "wpctl set-volume @DEFAULT_AUDIO_SINK@ {}%")
+      (box :class "cc-slider-foot" :space-evenly false
+        (label :text "0%" :halign "start")
+        (box :hexpand true)
+        (label :text "150%" :halign "end")))
+
+    (cc_action_row :icon "${audio.is_muted ? '󰝟' : '󰕾'}"
+                   :text "${audio.is_muted ? 'Unmute' : 'Mute'}"
+                   :sub "Toggle output mute"
+                   :onclick "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle")
+
+    (box :orientation "v" :space-evenly false :spacing 6
+      (label :class "cc-section" :text "Output device" :halign "start")
+      (for sink in {audio.sinks}
+        (eventbox :class "cc-list-item ${sink.is_default ? 'active' : ''}"
+                  :onclick "pactl set-default-sink '${sink.id}'"
+                  :cursor "pointer"
+          (box :class "cc-list-inner" :space-evenly false :spacing 8 :valign "center"
+            (label :class "cc-list-icon" :text "${sink.is_default ? '󰋋' : '󰓃'}")
+            (label :class "cc-list-name" :text "${sink.description}" :hexpand true :halign "start" :limit-width 26)
+            (label :class "cc-list-check" :text "${sink.is_default ? '󰄬' : ''}")))))
+    ; (box :class "cc-section-line" :orientation "v" :space-evenly false :spacing 4
+    ;       (label :class "cc-section" :text "Extras" :halign "start")
+    ;       (show_lyrics_button))
+    ))
+
+;; ------------------------------------------------------------
+;; Brightness page
+;; ------------------------------------------------------------
+(defwidget cc_brightness_page [mon_id]
+  (box :class "cc-page" :orientation "v" :space-evenly false :spacing 12
+    (cc_page_header :icon "${brightness.icon}" :title "Brightness"
+                    :sub "Backlight level")
+
+    (box :class "cc-slider-block" :orientation "v" :space-evenly false :spacing 6
+      (box :space-evenly false :spacing 8 :valign "center"
+        (label :class "cc-control-label" :text "Screen" :hexpand true :halign "start")
+        (label :class "cc-slider-value" :text "${brightness.pct}%"))
+      (scale :class "cc-scale" :value {brightness.pct} :min 1 :max 100
+             :onchange "brightnessctl set {}%")
+      (box :class "cc-slider-foot" :space-evenly false
+        (label :text "1%" :halign "start")
+        (box :hexpand true)
+        (label :text "100%" :halign "end")))
+
+    (box :class "cc-chip-row" :space-evenly true :spacing 8
+      (cc_chip :text "25%" :onclick "brightnessctl set 25%")
+      (cc_chip :text "50%" :onclick "brightnessctl set 50%")
+      (cc_chip :text "75%" :onclick "brightnessctl set 75%")
+      (cc_chip :text "100%" :onclick "brightnessctl set 100%"))))
+
+;; ------------------------------------------------------------
+;; Battery page
+;; ------------------------------------------------------------
+(defwidget cc_battery_page [mon_id]
+  (box :class "cc-page" :orientation "v" :space-evenly false :spacing 12
+    (cc_page_header :icon "${power_profile.icon}" :title "Battery"
+                    :sub "${battery.label}  •  ${power_profile.active}")
+
+    (box :class "cc-battery-hero ${battery.state}" :space-evenly false :spacing 14 :valign "center"
+      (label :class "cc-battery-icon ${battery.state}"
+             :text "${battery.icon}")
+      (box :orientation "v" :space-evenly false :spacing 2 :halign "start" :hexpand true
+        (label :class "cc-battery-big" :text "${battery.capacity}%" :halign "start")
+        (label :class "cc-battery-sub" :text "${battery.label}" :halign "start")))
+
+    (box :orientation "v" :space-evenly false :spacing 6
+      (label :class "cc-section" :text "Power profile" :halign "start")
+      (box :class "cc-power-profiles" :orientation "h" :spacing 8
+      (for profile in {power_profile.profiles}
+        (eventbox
+          :class "cc-list-item ${power_profile.active == profile.id ? 'active' : ''} ${profile.id}"
+                  :onclick "powerprofilesctl set ${profile.id}"
+                  :cursor "pointer"
+          (box :class "cc-list-inner" :space-evenly false :spacing 6 :valign "center" :halign "center"
+            (label :class "cc-list-icon" :text "${profile.icon}")
+            (label :class "cc-list-name" :text "${profile.name}" :hexpand true :halign "start")
+            )))))))
+
+;; ------------------------------------------------------------
+;; Notifications page
+;; ------------------------------------------------------------
+(defwidget cc_notifications_page [mon_id]
+  (box :class "cc-page" :orientation "v" :space-evenly false :spacing 12
+    (cc_page_header :icon "${swaync.icon}" :title "Notifications"
+                    :sub "${swaync.tooltip}")
+
+    (box :class "cc-control" :space-evenly false :spacing 8 :valign "center"
+      (label :class "cc-control-label" :text "Do Not Disturb" :hexpand true :halign "start")
+      (cc_toggle :onclick "swaync-client -d -sw"
+                 :active "${swaync.dnd ? 'on' : ''}"))
+
+    (cc_action_row :icon "󰂚" :text "Notification center"
+                   :sub "Open the swaync panel"
+                   :onclick "swaync-client -t -sw && eww close cc_popup_${mon_id} popup_closer_${mon_id}")
+
+    (cc_action_row :icon "󰎟" :text "Clear all"
+                   :sub "Dismiss every notification"
+                   :onclick "swaync-client --close-all")
+
+    (box :class "cc-notif-card" :orientation "v" :space-evenly false :spacing 2
+      (label :class "cc-notif-count" :text "${swaync.count}")
+      (label :class "cc-notif-label" :text "unread notifications"))))
+
+;; ------------------------------------------------------------
+;; Power page
+;; ------------------------------------------------------------
+(defwidget cc_power_page [mon_id]
+  (box :class "cc-page" :orientation "v" :space-evenly false :spacing 12
+    (cc_page_header :icon "󰐥" :title "Power"
+                    :sub "Session controls")
+
+    (box :class "cc-grid-row" :orientation "h" :space-evenly true :spacing 10
+      (cc_power_action :icon "󰌾" :text "Lock" :class "lock"
+                       :onclick "loginctl lock-session && eww close cc_popup_${mon_id} popup_closer_${mon_id}")
+
+
+      (cc_power_action :icon "󰤄" :text "Suspend" :class "suspend"
+                       :onclick "systemctl suspend && eww close cc_popup_${mon_id} popup_closer_${mon_id}")
+      (cc_power_action :icon "󰑐" :text "Reboot" :class "reboot"
+                       :onclick "systemctl reboot && eww close cc_popup_${mon_id} popup_closer_${mon_id}")
+
+    (cc_power_action :icon "󰐥" :text "Power Off" :class "shutdown"
+                     :onclick "systemctl poweroff && eww close cc_popup_${mon_id} popup_closer_${mon_id}")
+    (cc_power_action :icon "󰍃" :text "Log Out" :class "logout"
+                           :onclick "mmsg dispatch quit && eww close cc_popup_${mon_id} popup_closer_${mon_id}")
+
+
+    )))
+
+
+;; ------------------------------------------------------------
+;; Root panel
+;; ------------------------------------------------------------
+(defwidget control_center_widget [mon_id]
+  (box :class "cc-panel" :orientation "v" :space-evenly false
+    (stack :class "cc-stack" :selected {cc_page_index} :transition "none" :same-size false
+      (cc_home_page :mon_id mon_id)
+      (cc_wifi_page :mon_id mon_id)
+      (cc_bluetooth_page :mon_id mon_id)
+      (cc_sound_page :mon_id mon_id)
+      (cc_brightness_page :mon_id mon_id)
+      (cc_battery_page :mon_id mon_id)
+      (cc_notifications_page :mon_id mon_id)
+      (cc_power_page :mon_id mon_id))))
+
+;; ------------------------------------------------------------
+;; Bar indicator
+;; ------------------------------------------------------------
+(defwidget control_center_button [mon_id]
+  (eventbox :class "cc-bar ${power_profile.active}" :cursor "pointer"
+            :timeout "2s"
+            :tooltip "Quick Settings"
+            :onclick "eww update cc_page_index=0; ~/.config/eww/scripts/popup-at-cursor cc_popup"
+            :onrightclick "eww update cc_page_index=0; ~/.config/eww/scripts/popup-at-cursor cc_popup --no-toggle"
+    (box :class "cc-bar-inner" :space-evenly false :spacing 6 :valign "center"
+      (label  :class "cc-bar-icon wifi ${wifi.enabled ? (wifi.connected ? 'on' : 'idle') : 'off'}"
+             :text "${wifi.icon}")
+
+      (label :tooltip "${bt.connected? bt.connected_name : 'Disconnected'}" :class "cc-bar-icon bt ${bt.enabled ? (bt.connected ? 'on' : 'idle') : 'off'}"
+             :text "${bt.icon}")
+      (eventbox
+        :tooltip "${audio.is_muted ? 'Muted' : '${audio.volume}%'}  •  ${audio.active_sink}"
+        :onscroll "[ {} = 'up' ] && wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+ || wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
+        :onmiddleclick "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+        (label :class "cc-bar-icon vol ${audio.is_muted ? 'muted' : ''}"
+               :text "${audio.icon}"))
+
+      ;; toggle performance profile on onmiddleclick
+      (eventbox
+        :tooltip "${battery.capacity}%  •  ${battery.label}  •  ${power_profile.active}"
+        :onmiddleclick "powerprofilesctl set ${power_profile.active == 'power-saver'  ? 'performance' : 'power-saver'}"
+
+        (box :class "cc-bar-battery-container" :space-evenly false :spacing 2
+      (label :class "cc-bar-battery ${battery.state}"
+             :text "${battery.icon}")
+         (label :class "cc-bar-powerprofile ${power_profile.active}" :text "${power_profile.icon}")
+        ))
+      (eventbox
+        :tooltip "${swaync.dnd ? 'Do Not Disturb' : '${swaync.count} unread notifications'}"
+        :onrightclick "swaync-client --toggle-panel"
+        :onmiddleclick "swaync-client -d -sw"
+
+      (label :class "cc-bar-icon notif ${swaync.dnd ? 'muted' : (swaync.count > 0 ? 'unread' : '')}"
+             :text "${swaync.icon}"))
+      (label :class "cc-bar-count" :visible {swaync.count > 0} :text "${swaync.count}")
+      (label :class "cc-bar-chevron" :text "󰅂"))))
+
+;; ------------------------------------------------------------
+;; Windows (fallback geometry; normally opened at the cursor by
+;; scripts/popup-at-cursor)
+;; ------------------------------------------------------------
+(defwindow cc_popup_0
+  :monitor 0
+  :geometry (geometry :x "150px" :y "0px" :width "360px" :anchor "top right")
+  :stacking "overlay"
+  :namespace "eww-popup"
+  (control_center_widget :mon_id 0))
+
+(defwindow cc_popup_1
+  :monitor 1
+  :geometry (geometry :x "150px" :y "0px" :width "360px" :anchor "top right")
+  :stacking "overlay"
+  :namespace "eww-popup"
+  (control_center_widget :mon_id 1))

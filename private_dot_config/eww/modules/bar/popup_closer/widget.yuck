@@ -1,0 +1,19 @@
+;; popup closer
+
+;; ============================================================
+;; Popup Window Definitions (Monitor Specific)
+;; ============================================================
+
+(defwindow popup_closer_0
+  :monitor 0
+  :geometry (geometry :width "100%" :height "100%")
+  :stacking "fg"
+  :namespace "eww-popup-closer"
+  (eventbox :onclick "eww close calendar_popup_0 layout_popup_0 cc_popup_0 popup_closer_0; eww update cc_page_index=0"))
+
+(defwindow popup_closer_1
+  :monitor 1
+  :geometry (geometry :width "100%" :height "100%")
+  :stacking "fg"
+  :namespace "eww-popup-closer"
+  (eventbox :onclick "eww close calendar_popup_1 layout_popup_1 cc_popup_1 popup_closer_1; eww update cc_page_index=0"))

@@ -1,0 +1,97 @@
+;; ============================================================
+;; Client context menu
+;; Opened at the cursor by modules/bar/mango/clients/context_menu/spawn-context-menu
+;; ============================================================
+
+(defvar ctx_data '{"id":0,"title":"","appid":"","icon":"","is_floating":false,"is_maximized":false,"is_fullscreen":false,"is_global":false,"is_minimized":false,"tags":[],"monitors":[]}')
+
+(defwidget ctx_state [label active ?onclick ?danger ?tooltip]
+  (eventbox :cursor "pointer"
+            :onclick "${onclick}"
+            :class "ctx-state-box ${active ? 'on' : ''} ${danger}"
+            :tooltip "${tooltip}"
+    (label :class "ctx-state" :text "${label}" :halign "center")))
+
+(defwidget context_menu_widget []
+  (box :class "ctx-menu" :orientation "v" :space-evenly false :spacing 8 :hexpand true :vexpand true
+
+    ;; ---- header -------------------------------------------------
+    (box :class "ctx-header" :space-evenly false :spacing 10 :valign "center"
+      (image :class "ctx-icon"
+             :path "${ctx_data.icon}"
+             :image-width 28
+             :image-height 28
+             :visible {ctx_data.icon != ""})
+      (box :orientation "v" :space-evenly false :spacing 1 :halign "start" :hexpand true
+        (label :class "ctx-title" :text "${ctx_data.title}" :halign "start" :limit-width 30
+               :tooltip "${ctx_data.title}")
+        (label :class "ctx-sub" :text "${ctx_data.appid}" :halign "start" :limit-width 30)))
+
+    ;; ---- window state -------------------------------------------
+    (box :class "ctx-states" :space-evenly false :spacing 4 :halign "start"
+      (ctx_state :label "max" :tooltip "Maximize" :active "${ctx_data.is_maximized}" :onclick "python3 modules/bar/mango/clients/context_menu/ctx-action ${ctx_data.id} maximize")
+      (ctx_state :label "full" :tooltip "Fullscreen" :active "${ctx_data.is_fullscreen}" :onclick "python3 modules/bar/mango/clients/context_menu/ctx-action ${ctx_data.id} fullscreen")
+      (ctx_state :label "global" :tooltip "Toggle global" :active "${ctx_data.is_global}" :onclick "python3 modules/bar/mango/clients/context_menu/ctx-action ${ctx_data.id} global")
+      (ctx_state :label "float" :tooltip "Toggle floating" :active "${ctx_data.is_floating}" :onclick "python3 modules/bar/mango/clients/context_menu/ctx-action ${ctx_data.id} float")
+      (ctx_state :label "min" :tooltip "Minimize" :active "${ctx_data.is_minimized}" :onclick "python3 modules/bar/mango/clients/context_menu/ctx-action ${ctx_data.id} minimize"))
+
+    ;; ---- window actions -----------------------------------------
+    (box :class "ctx-actions" :space-evenly false :spacing 4 :halign "start"
+      (ctx_state :label "copy" :tooltip "Copy window title" :active false :onclick "python3 modules/bar/mango/clients/context_menu/ctx-action ${ctx_data.id} copy")
+      (ctx_state :label "close" :tooltip "Close window" :active false :onclick "python3 modules/bar/mango/clients/context_menu/ctx-action ${ctx_data.id} close")
+      (ctx_state :label "kill" :tooltip "Force kill window" :active false :danger "danger" :onclick "python3 modules/bar/mango/clients/context_menu/ctx-action ${ctx_data.id} kill"))
+
+    (box :class "ctx-divider" :height 1)
+
+    ;; ---- move to tag --------------------------------------------
+    (box :class "ctx-section" :orientation "v" :space-evenly false :spacing 4
+             :visible {arraylength(ctx_data.tags) > 0}
+      (label :class "ctx-section-label" :text "Move to tag" :halign "start")
+      (box :class "ctx-chips" :space-evenly false :spacing 3
+        (for t in {ctx_data.tags}
+          (eventbox :class "ctx-chip ${t.active ? 'active' : ''}"
+                    :tooltip "Move to tag ${t.n}"
+                    :cursor "pointer"
+                    :onclick "python3 modules/bar/mango/clients/context_menu/ctx-action ${ctx_data.id} tag ${t.n}"
+            (box :class "ctx-chip-inner"
+              (label :text "${t.n}"))))))
+
+    ;; ---- move to monitor ----------------------------------------
+    (box :class "ctx-section" :orientation "v" :space-evenly false :spacing 4
+             :visible {arraylength(ctx_data.monitors) > 1}
+      (label :class "ctx-section-label" :text "Move to monitor" :halign "start")
+      (box :class "ctx-chips" :space-evenly false :spacing 4
+        (for m in {ctx_data.monitors}
+          (eventbox :class "ctx-chip ctx-monitor ${m.active ? 'active' : ''}"
+                    :tooltip "Move to ${m.name}"
+                    :cursor "pointer"
+                    :onclick "python3 modules/bar/mango/clients/context_menu/ctx-action ${ctx_data.id} monitor '${m.name}'"
+            (box :class "ctx-chip-inner"
+              (label :text "${m.name}" :limit-width 10))))))))
+
+;; ============================================================
+;; Windows
+;; The menu is positioned per-open with --pos/--anchor.
+;; The closer sits on the Top layer; the menu on Overlay.
+;; ============================================================
+
+(defwindow context_menu
+  :monitor 0
+  :geometry (geometry :x "0px" :y "0px" :width "300px" :height "236px" :anchor "top left")
+  :stacking "overlay"
+  :exclusive false
+  :focusable false
+  :resizable false
+  :namespace "eww-context-menu"
+  (context_menu_widget))
+
+(defwindow context_menu_closer
+  :monitor 0
+  :geometry (geometry :x "0px" :y "0px" :width "100%" :height "100%" :anchor "top left")
+  :stacking "fg"
+  :exclusive false
+  :focusable false
+  :namespace "eww-context-menu-closer"
+  (eventbox :onclick "eww close context_menu context_menu_closer"
+            :onrightclick "eww close context_menu context_menu_closer"
+            :onmiddleclick "eww close context_menu context_menu_closer"))

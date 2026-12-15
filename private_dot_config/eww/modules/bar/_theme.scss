@@ -1,0 +1,84 @@
+/* ============================================================
+   Bar theme
+   ------------------------------------------------------------
+   Shared surfaces, text, radii, type and motion for every bar
+   module. Keep widget-specific colors in the module itself.
+   ============================================================ */
+
+/* ---- Surfaces ------------------------------------------------ */
+$bar-surface: rgba($surface-lowest, 0.5);
+$bar-surface-raised: rgba($surface-lowest, 0.95);
+$bar-surface-faint: rgba($fg, 0.045);
+$bar-surface-soft: rgba($fg, 0.06);
+$bar-surface-hover: rgba($fg, 0.1);
+$bar-border: rgba($secondary, $bar-border-alpha);
+$bar-border-soft: rgba($fg, 0.08);
+$bar-border-strong: rgba($fg, 0.15);
+$bar-popup-border: rgba($primary, 0.4);
+$bar-shadow: 10px 15px 5px rgba($background, 0.76);
+
+/* Panels are the larger surfaces used by popups and the control center. */
+$bar-panel-bg: rgba($surface-lowest, 0.97);
+$bar-panel-border: rgba($primary, 0.28);
+$bar-panel-shadow: 0 10px 30px rgba(#000, 0.5);
+
+/* ---- Text ---------------------------------------------------- */
+$bar-text-muted: rgba($fg, 0.6);
+$bar-text-soft: rgba($fg, 0.42);
+$bar-text-dim: $text-dim;
+$bar-text-faint: rgba($fg, 0.28);
+
+/* Radii, type scale and bar geometry are generated into
+   modules/bar/_generated_tokens.scss (see ~/.config/peel-settings). */
+
+/* ---- Motion -------------------------------------------------- */
+$bar-ease: 0.15s ease-in-out;
+
+@mixin bar-motion($duration: $bar-ease) {
+  transition: background-color $duration, border-color $duration, color $duration;
+}
+
+@mixin bar-card($bg: $bar-surface, $border: $bar-border, $radius: $bar-radius) {
+  background-color: $bg;
+  border: 1px solid $border;
+  border-radius: $radius;
+}
+
+@mixin bar-hover($bg: $bar-surface-hover, $border: $bar-border-strong) {
+  &:hover {
+    background-color: $bg;
+    border-color: $border;
+  }
+}
+
+@mixin bar-panel($bg: $bar-panel-bg, $border: $bar-panel-border, $radius: $bar-radius-panel) {
+  background-color: $bg;
+  border: 1px solid $border;
+  border-radius: $radius;
+  box-shadow: $bar-panel-shadow;
+}
+
+@mixin bar-pill($padding: 2px 6px, $radius: $bar-radius) {
+  background-color: $bar-surface;
+  border-radius: $radius;
+  padding: $padding;
+}
+
+@mixin bar-badge($color, $padding: 2px 8px, $radius: $bar-radius-sm, $bg-alpha: 0.2) {
+  background-color: rgba($color, $bg-alpha);
+  border: 1px solid $color;
+  border-radius: $radius;
+  padding: $padding;
+}
+
+@mixin bar-accent($color, $bg-alpha: 0.2, $border-alpha: 0.6) {
+  background-color: rgba($color, $bg-alpha);
+  border-color: rgba($color, $border-alpha);
+  @content;
+}
+
+@mixin bar-popup($border: $bar-popup-border, $radius: $bar-radius-lg) {
+  background-color: $bar-surface-raised;
+  border: 1px solid $border;
+  border-radius: $radius;
+}

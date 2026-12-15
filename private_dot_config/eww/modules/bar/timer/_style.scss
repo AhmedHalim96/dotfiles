@@ -1,0 +1,17 @@
+.custom-timer {
+  @include bar-pill(0 10px);
+  margin: 0 4px;
+  color: $fg;
+  @include bar-motion;
+
+  .timer-text {
+    font-size: $bar-fs-md;
+    font-weight: 600;
+  }
+
+  /* Stage color coding */
+  &.work { color: $green; }
+  &.short-break { color: $secondary; }
+  &.long-break { color: $yellow; }
+  &.paused { opacity: 0.6; }
+}

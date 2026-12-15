@@ -1,0 +1,83 @@
+
+// Spacing scale (in px)
+$spacers: (
+  0: 0px,
+  1: 4px,
+  2: 8px,
+  3: 12px,
+  4: 16px,
+  5: 24px,
+  6: 32px
+);
+
+@each $key, $val in $spacers {
+  // Padding
+  .p-#{$key}  { padding: $val; }
+  .px-#{$key} { padding-left: $val; padding-right: $val; }
+  .py-#{$key} { padding-top: $val; padding-bottom: $val; }
+  .pt-#{$key} { padding-top: $val; }
+  .pb-#{$key} { padding-bottom: $val; }
+  .pl-#{$key} { padding-left: $val; }
+  .pr-#{$key} { padding-right: $val; }
+
+  // Margin
+  .m-#{$key}  { margin: $val; }
+  .mx-#{$key} { margin-left: $val; margin-right: $val; }
+  .my-#{$key} { margin-top: $val; margin-bottom: $val; }
+  .mt-#{$key} { margin-top: $val; }
+  .mb-#{$key} { margin-bottom: $val; }
+  .ml-#{$key} { margin-left: $val; }
+  .mr-#{$key} { margin-right: $val; }
+}
+
+// Font sizes
+$font-sizes: (
+  "xs": 10px,
+  "sm": 12px,
+  "base": 14px,
+  "lg": 16px,
+  "xl": 20px,
+  "2xl": 24px
+);
+
+@each $name, $size in $font-sizes {
+  .text-#{$name} { font-size: $size; }
+}
+
+// Font weights
+.font-normal { font-weight: 400; }
+.font-medium { font-weight: 500; }
+.font-bold   { font-weight: 700; }
+
+// Border radius
+.rounded-none { border-radius: 0; }
+.rounded-sm   { border-radius: $bar-radius-xs; }
+.rounded      { border-radius: $bar-radius; }
+.rounded-lg   { border-radius: $bar-radius-lg; }
+.rounded-full { border-radius: 9999px; }
+
+
+.color-primary{
+  color: $primary;
+
+}
+
+.color-secondary{
+  color: $secondary;
+
+}
+
+.color-fg{
+  color: $fg;
+
+}
+
+.bg-primary{
+  background-color: rgba($primary, 0.12);
+
+}
+
+.bg-secondary{
+  background-color: rgba($secondary, 0.12);
+
+}

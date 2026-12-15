@@ -1,0 +1,56 @@
+.layout-indicator-box {
+  @include bar-pill(2px 8px);
+
+  .layout-symbol {
+    font-size: $bar-fs-sm;
+    font-weight: 800;
+    color: $primary;
+    min-width: 24px;
+  }
+}
+
+/* Layout Chooser Popup */
+.layout-popup-box {
+  padding: 12px;
+  min-width: 210px;
+}
+
+.layout-item {
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: $bar-radius-sm;
+  background-color: rgba($surface-high, 0.3);
+  @include bar-motion(0.12s);
+
+  &:hover {
+    background-color: rgba($surface-highest, 0.8);
+  }
+
+  &.active {
+    background-color: rgba($primary, 0.2);
+    border-color: $primary;
+
+    .layout-item-icon,
+    .layout-item-name,
+    .layout-item-sym {
+      color: $primary;
+      font-weight: 700;
+    }
+  }
+
+  .layout-item-icon {
+    font-size: $bar-fs-lg;
+    color: $fg;
+  }
+
+  .layout-item-name {
+    font-size: $bar-fs-md;
+    color: $fg;
+  }
+
+  .layout-item-sym {
+    font-size: $bar-fs-xs;
+    font-weight: 700;
+    color: $bar-text-muted;
+  }
+}

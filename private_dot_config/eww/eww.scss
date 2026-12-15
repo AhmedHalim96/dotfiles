@@ -1,0 +1,17 @@
+@import "modules/bar/style";
+@import "modules/bar/mango/clients/context_menu/style";
+@import "modules/utils/style";
+@import "modules/lyrics/style";
+
+// @import "modules/notifications/style";
+
+* {
+  font-family:"Ubuntu Nerd Font", "Ubuntomono nerd font",  sans-serif;
+}
+
+/* ============================================================
+   Window Base
+   ============================================================ */
+window {
+  background-color: transparent;
+}
