@@ -10,6 +10,9 @@
 # Patterns are destination paths relative to $HOME.
 # ===========================================================================
 
+# --- Repo documentation, kept out of $HOME ---------------------------------
+README.md
+
 # --- Peel Settings generated outputs (fully owned by peel-settings) --------
 .config/eww/modules/bar/_generated_tokens.scss
 .config/eww/modules/bar/_settings.generated.yuck

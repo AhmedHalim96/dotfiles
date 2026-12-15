@@ -4,8 +4,15 @@ set -euo pipefail
 # 1. Update chezmoi tracked files from $HOME
 chezmoi re-add
 
-# 2. Check chezmoi source repository for changes
+# 2. Refresh the package inventories used by .chezmoiscripts/10-packages.sh
 SOURCE_DIR="$(chezmoi source-path)"
+PKG_DIR="$SOURCE_DIR/.repo/packages"
+if [[ -d $PKG_DIR ]]; then
+  pacman -Qqen | LC_ALL=C sort > "$PKG_DIR/native.txt"
+  pacman -Qqem | LC_ALL=C sort > "$PKG_DIR/foreign.txt"
+fi
+
+# 3. Check chezmoi source repository for changes
 cd "$SOURCE_DIR"
 
 if [[ -n $(git status --porcelain) ]]; then
