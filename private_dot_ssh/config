@@ -1,0 +1,5 @@
+Host toaster
+    HostName 100.80.115.46
+    Port 8022
+    User anyname
+    IdentityFile ~/.ssh/id_ed25519

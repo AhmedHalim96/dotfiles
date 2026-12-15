@@ -1,0 +1,12 @@
+[credential "https://github.com"]
+	helper = 
+	helper = !/usr/bin/gh auth git-credential
+[user]
+	name = Ahmed Halim
+	email = ahmedabdelhalim1996@gmail.com
+[safe]
+	directory = /mnt/Data/Programs/Linux/git_repos
+	directory = /mnt/Data/Programs/Linux/git_repos/xava
+	directory = /mnt/Data/Programs/Linux/git_repos/xava/lib/cubeb
+[pull]
+	rebase = false
