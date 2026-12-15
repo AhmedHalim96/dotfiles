@@ -1,0 +1,94 @@
+# ===========================================================================
+# chezmoi ownership boundary
+#
+# Rule: one owner per path.
+#   chezmoi        -> hand-written configs (this repo)
+#   Peel Settings  -> generated outputs (see below)
+#   root helper    -> /etc/sddm.conf, SDDM theme, Limine, system units
+#   age            -> secrets
+#
+# Patterns are destination paths relative to $HOME.
+# ===========================================================================
+
+# --- Peel Settings generated outputs (fully owned by peel-settings) --------
+.config/eww/modules/bar/_generated_tokens.scss
+.config/eww/modules/bar/_settings.generated.yuck
+.config/eww/modules/bar/_windows.generated.yuck
+.config/mango/conf.d/peel.conf
+.config/kitty/peel-theme.conf
+.config/fuzzel/peel-theme.ini
+.config/strata/themes/peel.toml
+.config/yazi/theme.toml
+.config/copyq/themes/peel.ini
+.config/nvim/colors/peel.lua
+.config/nvim/plugin/peel-theme.lua
+.config/gtklock/config.ini
+.config/gtklock/style.css
+.config/systemd/user/peel-lock.service
+.floorp/*/chrome/peel-theme.css
+
+# Runtime staging for the fixed-scope root helper
+.local/share/peel-settings/**
+
+# Pre-edit backups written next to every target
+*.peel-backup
+
+# --- Legacy window managers / shells: archive only, never managed ----------
+.config/hypr/**
+.config/niri/**
+.config/labwc/**
+.config/awesome/**
+.config/ags/**
+.config/qtile/**
+.config/waybar/**
+.config/DankMaterialShell/**
+.config/noctalia/**
+.config/eww-settings/**
+
+# --- Large downloads reproduced by scripts/packages ------------------------
+.fonts/**
+.local/share/fonts/CaskaydiaCoveNerdFont-Regular.ttf
+.local/share/fonts/Iosevka-Nerd-Font-Complete.ttf
+.local/share/fonts/JetBrains-Mono-Nerd-Font-Complete.ttf
+.local/bin/strata
+.local/bin/dragon
+.local/bin/launchit
+.local/bin/gdl-helper
+.local/bin/.strata-update-*
+
+# --- Machine-local state and caches ---------------------------------------
+.cache/**
+.local/state/**
+.config/**/Cache/**
+.config/**/GPUCache/**
+.config/**/Code Cache/**
+.config/**/CacheStorage/**
+.config/**/Service Worker/**
+.local/share/atuin/**
+.local/share/Trash/**
+.local/share/Steam/**
+.local/share/containers/**
+.local/share/flatpak/**
+.local/share/appimagekit/**
+.local/share/variety/**
+
+# --- Auto-generated desktop entries ---------------------------------------
+.local/share/applications/appimagekit_*
+.local/share/applications/userapp-*
+.local/share/applications/floorp-*
+.local/share/applications/waydroid.*
+.local/share/applications/wine/**
+.local/share/applications/*-Default.desktop
+.local/share/applications/defaults.list
+
+# --- Systemd runtime symlink farms ----------------------------------------
+.config/systemd/user/*.wants/**
+.config/systemd/user/**/*.wants/**
+
+# --- Bytecode / editor junk ----------------------------------------------
+**/__pycache__/**
+**/*.pyc
+**/*.pyo
+**/.DS_Store
+**/*~
+**/*.swp
