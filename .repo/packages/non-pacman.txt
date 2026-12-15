@@ -1,0 +1,5 @@
+pipx:peel
+pipx:bt-dualboot
+pipx:throttnux
+uv:tikorgzo
+npm:@google/gemini-cli

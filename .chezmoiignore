@@ -119,3 +119,10 @@
 # --- Downloaded rofi script collection, not used by Mango -------------------
 .config/rofi/applets/**
 **/*-old
+
+# --- Editable project sources: tracked, but not their build artifacts -------
+**/.venv/**
+**/*.egg-info/**
+**/*.mkv
+**/venv/**
+**/node_modules/**

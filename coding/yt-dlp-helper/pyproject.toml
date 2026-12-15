@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ytdlp-helper"
+version = "1.0.0"
+description = "An interactive curses TUI for yt-dlp"
+authors = [
+    { name = "Your Name", email = "you@example.com" }
+]
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = [
+    "yt-dlp>=2024.03.10",
+]
+
+# This is the magic! It registers a global terminal command.
+[project.scripts]
+ytdlp-helper = "ytdlp_helper.cli:main"

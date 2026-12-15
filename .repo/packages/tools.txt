@@ -1,0 +1,98 @@
+# CLI tools actually used from 2026-07-15 to 2026-12-15
+#
+# Source: atuin history.db, window restricted to 5 months, host archlinuxbtw.
+# 9,698 commands / 3,490 unique. Counts are first-token occurrences.
+#
+# Packages below are already in native.txt / foreign.txt; this file exists so a
+# fresh machine has the *why*, and so removals are deliberate.
+
+## Desktop / Wayland
+
+eww                 749   bar, control center, popups          (native)
+mmsg                249   mango IPC (workspaces, focus, kill)  (native, mangowm)
+mango                89   window manager                       (native, mangowm)
+fuzzel               71   launcher / dmenu                     (native)
+notify-send          70   notifications                        (native, libnotify)
+swaync-client        15   notification daemon control          (native, swaync)
+brightnessctl              backlight                            (native)
+playerctl                  media keys                           (native)
+wpctl / pactl        13   audio                                (native, pipewire)
+bluetoothctl               bluetooth                            (native, bluez-utils)
+nmcli                      wifi                                 (native, networkmanager)
+powerprofilesctl     20   power profiles                       (native)
+wf-recorder          25   screen recording                     (native)
+nethogs              28   per-process network                  (native)
+gocryptfs           167   vault mount/unmount                  (native)
+loginctl                   lock / session                       (native, systemd)
+ydotool                    synthetic input                      (native)
+wl-copy / wl-paste         clipboard                            (native, wl-clipboard)
+mpv                  33   playback                             (native)
+smplayer                   default video/audio app              (native)
+qimgv                      default image viewer                 (native, AUR)
+
+## Development / shell
+
+code                114   VSCodium via symlink                 (native, codium)
+python3/python       91/56 interpreters                      (native, python)
+pip                  69   python packages                      (native, python-pip)
+rg                   67   ripgrep                              (native)
+yay                  36   AUR helper                           (foreign, yay-bin)
+chezmoi              31   this repo                            (native)
+opencode             42   agent CLI                            (native)
+ollama               36   local models                         (native)
+uv                   21   python tool runner                   (native)
+curl                 32   HTTP                                 (native)
+ssh                  24   remote                               (native, openssh)
+git                  20   VCS                                  (native)
+make/gcc             17/13 build toolchain                    (native, base-devel)
+btop                 20   monitor                              (native)
+ncdu                 14   disk usage                           (native)
+tree                 12   listing                              (native)
+rsync                17   sync                                 (native)
+jq                         JSON                                 (native)
+fnm + pnpm           25   node toolchain                       (native fnm, pnpm via npm)
+nim/nimble           14   nim toolchain                        (native, nim)
+distrobox           18   davincibox                           (native)
+lutris              12   game launcher                        (native)
+adb                  19   android                              (native, android-tools)
+droidcam-cli         22   phone camera                         (AUR droidcam)
+wvkbd-mobintl        22   on-screen keyboard                   (native, wvkbd)
+zathura                    default PDF viewer                   (native)
+
+## Custom scripts in ~/.local/bin (tracked by chezmoi)
+
+gdl                 245   gallery-dl TUI wrapper
+gdlctl               65   gallery-dl manager daemon client
+peel                159   screenshot / settings front-end (pipx)
+py-ex               100   python exercise helper
+media-tool           86   media conversion
+screenshot           34   screenshot pipeline
+aur-check            48   AUR update check
+ffhelper             45   ffmpeg helper
+conf-editor          27   config editor
+zopen                27   open path/url
+pdb-check            27   python debugger check
+rofi-spotify         33   spotify search (credentials in env file)
+autovpn              23   VPN toggle
+ffcrop               21   ffmpeg crop
+sync-bt-devices      21   bluetooth dual-boot sync
+timer-daemon         34   pomodoro daemon
+timerctl              9   pomodoro control
+clip-copy/clip-paste 12   clipboard helpers used by eww
+run-cmd               6   fuzzel command runner
+polkit                6   polkit + keyring agent
+ytdl-part             4   partial downloads
+snippet-ctl           3   snippet manager
+fuzzel-pass           2   pass menu
+launch-game           0   wine launch (used by desktop entries)
+system-control        0   toggle powermenu
+run_aifilesorter.sh   9   AI file sorter launcher
+
+## Shell aliases that carry the counts
+j/lf -> yazi | v -> nvim | yi/yolo/yolon/yr -> yay | pk -> pkill | pg -> pgrep
+c -> clear | xx -> exit | rr -> exec zsh | f/fa -> fd | scu/sc/scr -> systemctl
+cz* -> chezmoi | pi -> pnpm install | lyrics -> lyricsmpris | mkex, touchs
+
+## Deliberately excluded (legacy, still in muscle memory)
+dms 81 | ags 70 | Hyprland 49 | walker 41 | noctalia 39 | waybar 24
+start-hyprland 15 | hyprpm 13 | pyenv 12 | river 11 | yolk 11
