@@ -1,0 +1,501 @@
+#!/usr/bin/env python3
+import curses
+import json
+import os
+import sys
+import subprocess
+from pathlib import Path
+from datetime import datetime
+import time
+import threading
+import signal
+import shlex
+
+CONFIG_DIR = Path.home() / ".config" / "gallery-dl-manager"
+CONFIG_FILE = CONFIG_DIR / "creators.json"
+LOG_DIR = CONFIG_DIR / "logs"
+SYSTEMD_SERVICE_PATH = Path.home() / ".config" / "systemd" / "user" / "gallery-manager.service"
+ABORT = 10  # Default abort level for sequential daemon runs
+
+# Thread-safe tracker mapping creator names to active process IDs (PIDs)
+ACTIVE_JOBS = {}
+active_lock = threading.Lock()
+
+def ensure_dirs():
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+
+def load_config():
+    ensure_dirs()
+    if CONFIG_FILE.exists():
+        with open(CONFIG_FILE, "r") as f:
+            return json.load(f)
+    return []
+
+def save_config(data):
+    ensure_dirs()
+    with open(CONFIG_FILE, "w") as f:
+        json.dump(data, f, indent=4)
+
+def sanitize_name(name):
+    return "".join(c if c.isalnum() else "_" for c in name).lower()
+
+def get_log_file(name):
+    return LOG_DIR / f"{sanitize_name(name)}.log"
+
+# --- DAEMON / BACKGROUND SCHEDULER LOGIC (SEQUENTIAL ONE-BY-ONE) ---
+def run_daemon_loop():
+    ensure_dirs()
+    print("Gallery-DL Manager Daemon started. Running jobs sequentially. Press Ctrl+C to exit.")
+
+    while True:
+        creators = load_config()
+        now = datetime.now()
+        ran_one = False
+
+        for creator in creators:
+            name = creator["name"]
+            if not creator.get("enabled", True):
+                continue
+
+            with active_lock:
+                if name in ACTIVE_JOBS:
+                    continue
+
+            runs_per_day = max(1, int(creator.get("runs_per_day", 1)))
+            interval_seconds = 86400 / runs_per_day
+
+            last_run_str = creator.get("last_run_time")
+            should_run = False
+
+            if not last_run_str:
+                should_run = True
+            else:
+                try:
+                    last_run = datetime.fromisoformat(last_run_str)
+                    if (now - last_run).total_seconds() >= interval_seconds:
+                        should_run = True
+                except ValueError:
+                    should_run = True
+
+            if should_run:
+                print(f"[{now.strftime('%Y-%m-%d %H:%M:%S')}] Running download sequentially for: {name}")
+
+                cmd = ["gallery-dl", "--abort", str(ABORT)]
+                if creator.get("cookies"):
+                    cmd.extend(["--cookies", creator["cookies"]])
+                cmd.append(creator["url"])
+
+                log_path = get_log_file(name)
+                start_time = datetime.now()
+
+                try:
+                    with open(log_path, "a") as log_file:
+                        log_file.write(f"\n--- Scheduled Run Started at {start_time.isoformat()} ---\n")
+                        log_file.flush()
+
+                        process = subprocess.Popen(cmd, stdout=log_file, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+                        with active_lock:
+                            ACTIVE_JOBS[name] = process.pid
+
+                        process.wait()
+                        exit_code = process.returncode
+
+                        log_file.write(f"--- Finished with Exit Code {exit_code} ---\n" + "="*40 + "\n")
+                except Exception as e:
+                    exit_code = -1
+                    with open(log_path, "a") as log_file:
+                        log_file.write(f"Error executing job: {str(e)}\n" + "="*40 + "\n")
+
+                with active_lock:
+                    ACTIVE_JOBS.pop(name, None)
+
+                current_config = load_config()
+                for c in current_config:
+                    if c["name"] == name:
+                        c["total_runs"] = c.get("total_runs", 0) + 1
+                        c["last_run_time"] = datetime.now().isoformat()
+                        c["last_status"] = "Success (0)" if exit_code == 0 else f"Failed ({exit_code})"
+                        break
+                save_config(current_config)
+
+                ran_one = True
+                break
+
+        time.sleep(15 if not ran_one else 2)
+
+def execute_detached_job(creator):
+    name = creator["name"]
+    with active_lock:
+        if name in ACTIVE_JOBS:
+            return
+
+    cmd = ["gallery-dl", "--abort", str(ABORT)]
+    if creator.get("cookies"):
+        cmd.extend(["--cookies", creator["cookies"]])
+    cmd.append(creator["url"])
+
+    log_path = get_log_file(name)
+    start_time = datetime.now()
+
+    try:
+        with open(log_path, "a") as log_file:
+            log_file.write(f"\n--- Manual Detached Run Started at {start_time.isoformat()} ---\n")
+            log_file.flush()
+
+            process = subprocess.Popen(
+                cmd,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                text=True,
+                start_new_session=True
+            )
+
+            with active_lock:
+                ACTIVE_JOBS[name] = process.pid
+
+            process.wait()
+            exit_code = process.returncode
+
+            log_file.write(f"--- Finished with Exit Code {exit_code} ---\n" + "="*40 + "\n")
+    except Exception as e:
+        exit_code = -1
+        with open(log_path, "a") as log_file:
+            log_file.write(f"Error executing job: {str(e)}\n" + "="*40 + "\n")
+
+    with active_lock:
+        ACTIVE_JOBS.pop(name, None)
+
+    config = load_config()
+    for c in config:
+        if c["name"] == name:
+            c["total_runs"] = c.get("total_runs", 0) + 1
+            c["last_run_time"] = datetime.now().isoformat()
+            c["last_status"] = "Success (0)" if exit_code == 0 else f"Failed ({exit_code})"
+            break
+    save_config(config)
+
+def stop_creator_job(creator):
+    name = creator["name"]
+    with active_lock:
+        pid = ACTIVE_JOBS.get(name)
+        if pid:
+            try:
+                os.kill(pid, signal.SIGTERM)
+                return f"Stopped running job for '{name}' (PID {pid})."
+            except ProcessLookupError:
+                return f"Job for '{name}' was not active."
+            except Exception as e:
+                return f"Error stopping job: {str(e)}"
+    return f"No active background process tracked for '{name}'."
+
+def setup_single_systemd_service():
+    SERVICE_DIR = Path.home() / ".config" / "systemd" / "user"
+    SERVICE_DIR.mkdir(parents=True, exist_ok=True)
+
+    script_path = os.path.abspath(__file__)
+    python_path = sys.executable
+
+    service_content = f"""[Unit]
+Description=Gallery-DL Centralized Manager Daemon
+After=network.target
+
+[Service]
+Type=simple
+ExecStart={python_path} {script_path} --daemon
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+"""
+    SYSTEMD_SERVICE_PATH.write_text(service_content)
+    subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+    subprocess.run(["systemctl", "--user", "enable", "--now", "gallery-manager.service"], capture_output=True)
+
+def remove_single_systemd_service():
+    if SYSTEMD_SERVICE_PATH.exists():
+        subprocess.run(["systemctl", "--user", "stop", "gallery-manager.service"], capture_output=True)
+        subprocess.run(["systemctl", "--user", "disable", "gallery-manager.service"], capture_output=True)
+        SYSTEMD_SERVICE_PATH.unlink()
+        subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+
+# --- CURSES TUI INTERFACE ---
+def test_creator(stdscr, creator):
+    stdscr.clear()
+    stdscr.addstr(0, 0, f"Testing download for: {creator['name']}...", curses.color_pair(3))
+    stdscr.addstr(1, 0, f"URL: {creator['url']}")
+    stdscr.addstr(3, 0, f"Running gallery-dl with --abort {ABORT}... Please wait (Press any key when done).")
+    stdscr.refresh()
+    curses.endwin()
+
+    cmd = ["gallery-dl", "--abort", str(ABORT)]
+    if creator.get("cookies"):
+        cmd.extend(["--cookies", creator["cookies"]])
+    cmd.append(creator["url"])
+
+    print(f"\nExecuting: {' '.join(cmd)}\n")
+    subprocess.run(cmd)
+    input("\nTest finished. Press Enter to return to menu...")
+
+def view_logs(stdscr, creator):
+    log_path = get_log_file(creator["name"])
+    stdscr.timeout(200)
+    scroll_pos = 0
+    last_content = None
+
+    while True:
+        raw_content = log_path.read_text() if log_path.exists() else "No logs recorded yet."
+
+        parts = raw_content.split("========================================")
+        blocks = [p.strip() for p in parts if p.strip()]
+        blocks.reverse()
+        log_content = "\n\n".join([f"{b}\n" + "=" * 40 for b in blocks]) if blocks else raw_content
+
+        lines = log_content.splitlines()
+        key = stdscr.getch()
+        redraw_needed = False
+
+        if log_content != last_content:
+            last_content = log_content
+            redraw_needed = True
+
+        if key != -1:
+            redraw_needed = True
+            if key == ord('q') or key == ord('Q'):
+                break
+            elif key == curses.KEY_UP:
+                if scroll_pos > 0:
+                    scroll_pos -= 1
+            elif key == curses.KEY_DOWN:
+                h, w = stdscr.getmaxyx()
+                visible_height = h - 4
+                max_scroll = max(0, len(lines) - visible_height)
+                if scroll_pos < max_scroll:
+                    scroll_pos += 1
+
+        if redraw_needed:
+            stdscr.clear()
+            h, w = stdscr.getmaxyx()
+
+            is_running = creator["name"] in ACTIVE_JOBS
+            run_status_badge = " [LIVE RUNNING 🔄]" if is_running else ""
+
+            stdscr.addstr(0, 0, f"=== Logs for {creator['name']}{run_status_badge} (Newest First) ===", curses.color_pair(4) | curses.A_BOLD)
+            stdscr.addstr(1, 0, "UP/DOWN: Scroll | [q]: Exit (Auto-refreshes live)", curses.color_pair(3))
+            stdscr.addstr(2, 0, "-" * min(w, 80), curses.color_pair(5))
+
+            visible_height = h - 4
+            max_scroll = max(0, len(lines) - visible_height)
+            if scroll_pos > max_scroll:
+                scroll_pos = max_scroll
+
+            for idx in range(visible_height):
+                line_idx = scroll_pos + idx
+                if line_idx < len(lines):
+                    try:
+                        stdscr.addstr(3 + idx, 0, lines[line_idx][:w-1])
+                    except curses.error:
+                        pass
+
+            stdscr.refresh()
+
+    stdscr.timeout(-1)
+
+def prompt_string(stdscr, prompt, default=""):
+    curses.echo()
+    stdscr.clear()
+    display_prompt = f"{prompt} [{default}]:" if default else prompt
+    stdscr.addstr(0, 0, display_prompt, curses.color_pair(3))
+    stdscr.refresh()
+    row, col = stdscr.getyx()
+    curses.curs_set(1)
+    stdscr.addstr(row + 1, 0, "> ", curses.color_pair(4))
+    stdscr.refresh()
+    str_val = stdscr.getstr(row + 1, 2).decode('utf-8').strip()
+    curses.curs_set(0)
+    curses.noecho()
+    return str_val if str_val else default
+
+def add_creator_wizard(stdscr):
+    name = prompt_string(stdscr, "Enter Creator Name/Identifier:")
+    if not name: return
+    url = prompt_string(stdscr, "Enter Creator URL:")
+    if not url: return
+    runs_str = prompt_string(stdscr, "Runs per day", "2")
+    runs_per_day = int(runs_str) if runs_str.isdigit() else 2
+    cookies = prompt_string(stdscr, "Path to cookies file (leave blank if none):")
+
+    new_creator = {
+        "name": name,
+        "url": url,
+        "runs_per_day": runs_per_day,
+        "cookies": cookies if cookies else None,
+        "enabled": True,
+        "total_runs": 0,
+        "last_run_time": None,
+        "last_status": "Never Run"
+    }
+
+    config = load_config()
+    config.append(new_creator)
+    save_config(config)
+
+def edit_creator_wizard(stdscr, creator):
+    name = prompt_string(stdscr, "Edit Creator Name:", creator["name"])
+    url = prompt_string(stdscr, "Edit Creator URL:", creator["url"])
+    runs_str = prompt_string(stdscr, "Edit Runs per day", str(creator.get("runs_per_day", 2)))
+    runs_per_day = int(runs_str) if runs_str.isdigit() else 2
+    cookies = prompt_string(stdscr, "Edit Cookies path (leave blank if none):", creator.get("cookies", "") or "")
+
+    creator["name"] = name
+    creator["url"] = url
+    creator["runs_per_day"] = runs_per_day
+    creator["cookies"] = cookies if cookies else None
+
+def main_tui(stdscr):
+    curses.start_color()
+    curses.use_default_colors()
+    curses.init_pair(1, curses.COLOR_GREEN, -1)
+    curses.init_pair(2, curses.COLOR_RED, -1)
+    curses.init_pair(3, curses.COLOR_YELLOW, -1)
+    curses.init_pair(4, curses.COLOR_CYAN, -1)
+    curses.init_pair(5, curses.COLOR_BLUE, -1)
+
+    curses.curs_set(0)
+    stdscr.keypad(True)
+    current_row = 0
+    status_message = ""
+    status_time = 0
+
+    while True:
+        # Dynamic Timeout: Block completely if idle (0% CPU / zero flicker), poll every 1s if jobs are running
+        with active_lock:
+            has_active_jobs = len(ACTIVE_JOBS) > 0
+        stdscr.timeout(1000 if has_active_jobs else -1)
+
+        creators = load_config()
+        stdscr.clear()
+        h, w = stdscr.getmaxyx()
+
+        daemon_active = SYSTEMD_SERVICE_PATH.exists()
+        daemon_status_str = "DAEMON ACTIVE" if daemon_active else "DAEMON STOPPED (Press 's' to install)"
+        daemon_color = curses.color_pair(1) if daemon_active else curses.color_pair(2)
+
+        stdscr.addstr(0, 0, "=== Gallery-DL Colorful Unified Manager ===", curses.color_pair(4) | curses.A_BOLD)
+        stdscr.addstr(0, 43, f"[{daemon_status_str}]", daemon_color | curses.A_BOLD)
+
+        stdscr.addstr(1, 0, "UP/DOWN: Nav | [ENTER]: Toggle | [r]: Run Detached | [k]: Stop Job | [t]: Test", curses.color_pair(3))
+        stdscr.addstr(2, 0, "[l]: Logs | [a]: Add | [e]: Edit | [d]: Del | [s]: Service | [q]: Quit", curses.color_pair(3))
+        stdscr.addstr(3, 0, "-" * min(w, 90), curses.color_pair(5))
+
+        list_height = h - 14
+        if list_height < 3: list_height = 3
+
+        if not creators:
+            stdscr.addstr(5, 0, "No creators configured yet. Press 'a' to add one.", curses.color_pair(2))
+        else:
+            start_idx = max(0, current_row - list_height // 2)
+            end_idx = min(len(creators), start_idx + list_height)
+
+            for idx in range(start_idx, end_idx):
+                creator = creators[idx]
+                y = 5 + (idx - start_idx)
+
+                name = creator["name"]
+                is_running = name in ACTIVE_JOBS
+                is_enabled = creator.get("enabled", True)
+
+                if is_running:
+                    status = "[RUNNING]"
+                    status_color = curses.color_pair(3) | curses.A_BLINK
+                elif is_enabled:
+                    status = "[ACTIVE] "
+                    status_color = curses.color_pair(1)
+                else:
+                    status = "[DISABLED]"
+                    status_color = curses.color_pair(2)
+
+                attr = curses.A_REVERSE if idx == current_row else curses.A_NORMAL
+
+                try:
+                    stdscr.addstr(y, 0, status, status_color | curses.A_BOLD)
+                    text = f" {name} ({creator.get('runs_per_day', 2)}x/day | Runs: {creator.get('total_runs', 0)})"
+                    stdscr.addstr(y, 11, text[:w-12], attr)
+                except curses.error:
+                    pass
+
+            if 0 <= current_row < len(creators):
+                selected = creators[current_row]
+                panel_y = h - 8
+                if panel_y > 5:
+                    stdscr.addstr(panel_y, 0, "-" * min(w, 90), curses.color_pair(4))
+                    stdscr.addstr(panel_y + 1, 0, f" Details: {selected['name']}", curses.color_pair(3) | curses.A_BOLD)
+                    stdscr.addstr(panel_y + 2, 0, f" URL:     {selected['url'][:w-10]}")
+                    stdscr.addstr(panel_y + 3, 0, f" Cookies: {selected['cookies'] if selected['cookies'] else 'None'}")
+                    stdscr.addstr(panel_y + 4, 0, f" Last Run: {selected.get('last_run_time', 'Never')} | Status: ")
+
+                    last_status = selected.get('last_status', 'N/A')
+                    stat_color = curses.color_pair(1) if "Success" in last_status else curses.color_pair(2)
+                    stdscr.addstr(panel_y + 4, len(" Last Run: ... | Status: "), last_status, stat_color)
+
+                    stdscr.addstr(panel_y + 5, 0, f" Total Runs Completed: {selected.get('total_runs', 0)}")
+
+        if status_message and (time.time() - status_time < 3):
+            stdscr.addstr(h - 1, 0, f">> {status_message}", curses.color_pair(1) | curses.A_BOLD)
+
+        stdscr.refresh()
+        key = stdscr.getch()
+
+        if key == ord('q') or key == ord('Q'):
+            break
+        elif key == curses.KEY_UP and current_row > 0:
+            current_row -= 1
+        elif key == curses.KEY_DOWN and creators and current_row < len(creators) - 1:
+            current_row += 1
+        elif key == ord('a') or key == ord('A'):
+            add_creator_wizard(stdscr)
+            current_row = max(0, len(load_config()) - 1)
+        elif key == ord('e') or key == ord('E'):
+            if creators:
+                edit_creator_wizard(stdscr, creators[current_row])
+                save_config(creators)
+        elif key == ord('d') or key == ord('D'):
+            if creators:
+                creators.pop(current_row)
+                save_config(creators)
+                current_row = max(0, current_row - 1)
+        elif key == ord('t') or key == ord('T'):
+            if creators:
+                test_creator(stdscr, creators[current_row])
+        elif key == ord('r') or key == ord('R'):
+            if creators:
+                threading.Thread(target=execute_detached_job, args=(creators[current_row],), daemon=True).start()
+                status_message = f"Launched detached job for '{creators[current_row]['name']}'!"
+                status_time = time.time()
+        elif key == ord('k') or key == ord('K'):
+            if creators:
+                msg = stop_creator_job(creators[current_row])
+                status_message = msg
+                status_time = time.time()
+        elif key == ord('l') or key == ord('L'):
+            if creators:
+                view_logs(stdscr, creators[current_row])
+        elif key == ord('s') or key == ord('S'):
+            if SYSTEMD_SERVICE_PATH.exists():
+                remove_single_systemd_service()
+                status_message = "Background service stopped."
+            else:
+                setup_single_systemd_service()
+                status_message = "Background service installed & started!"
+            status_time = time.time()
+        elif key == ord('\n') or key == ord(' '):
+            if creators:
+                creators[current_row]["enabled"] = not creators[current_row].get("enabled", True)
+                save_config(creators)
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--daemon":
+        run_daemon_loop()
+    else:
+        curses.wrapper(main_tui)

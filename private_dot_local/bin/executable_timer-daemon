@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+import json
+import os
+import select
+import signal
+import subprocess
+import sys
+import time
+
+FIFO_PATH = "/tmp/timer_cmd.fifo"
+STATUS_LOG = "/tmp/timer_status.log"
+CONFIG_PATH = os.path.expanduser("~/.config/timer.json")
+
+DEFAULT_CONFIG = {
+    "work_duration": 1500,
+    "break_duration": 300,
+    "long_break_duration": 900,
+    "cycles_before_long_break": 4,
+    "auto_start": True,
+    "notify_enabled": True,
+    "sound_enabled": True,
+    "sound": "/usr/share/sounds/freedesktop/stereo/complete.oga",
+    "icon_work": "dialog-information",
+    "icon_break": "preferences-system-notifications",
+    "urgency": "critical",
+    "cmd_on_work_start": "",
+    "cmd_on_break_start": "",
+    "cmd_on_long_break_start": "",
+}
+
+
+class PomodoroTimer:
+
+    def __init__(self):
+        self.config = DEFAULT_CONFIG.copy()
+        self.load_config()
+
+        self.status = "idle"  # "idle", "running", "paused"
+        self.stage = "work"  # "work", "short-break", "long-break"
+        self.current_cycle = 0  # Completed work sessions in current loop
+        self.remaining = self.config["work_duration"]
+        self.end_time = 0.0
+
+    def load_config(self):
+        if os.path.exists(CONFIG_PATH):
+            try:
+                with open(CONFIG_PATH, "r") as f:
+                    user_cfg = json.load(f)
+                    self.config.update(user_cfg)
+            except Exception as e:
+                sys.stderr.write(f"Error loading config: {e}\n")
+
+    def run_cmd(self, cmd):
+        if cmd and cmd.strip():
+            subprocess.Popen(
+                cmd,
+                shell=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+    def send_notify(self, title, body, icon):
+        if self.config.get("notify_enabled"):
+            urgency = self.config.get("urgency", "normal")
+            subprocess.Popen(
+                ["notify-send", "-u", urgency, "-i", icon, title, body],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+        if self.config.get("sound_enabled"):
+            sound_path = self.config.get("sound", "")
+            if sound_path and os.access(sound_path, os.R_OK):
+                cmd = (
+                    f"pw-play '{sound_path}' 2>/dev/null || "
+                    f"paplay '{sound_path}' 2>/dev/null || "
+                    f"mpv --no-terminal '{sound_path}' 2>/dev/null"
+                )
+                subprocess.Popen(
+                    cmd,
+                    shell=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+
+    def fire_stage_hook(self):
+        if self.stage == "work":
+            self.run_cmd(self.config.get("cmd_on_work_start"))
+        elif self.stage == "short-break":
+            self.run_cmd(self.config.get("cmd_on_break_start"))
+        elif self.stage == "long-break":
+            cmd = self.config.get("cmd_on_long_break_start") or self.config.get(
+                "cmd_on_break_start"
+            )
+            self.run_cmd(cmd)
+
+    def get_stage_duration(self):
+        if self.stage == "work":
+            return self.config["work_duration"]
+        elif self.stage == "short-break":
+            return self.config["break_duration"]
+        return self.config["long_break_duration"]
+
+    def transition_stage(self, now, is_manual_skip=False):
+        if self.stage == "work":
+            self.current_cycle += 1
+            if self.current_cycle >= self.config["cycles_before_long_break"]:
+                self.stage = "long-break"
+                self.current_cycle = 0
+                self.send_notify(
+                    "Long Break Time!",
+                    "Great work! Take a long rest.",
+                    self.config["icon_break"],
+                )
+            else:
+                self.stage = "short-break"
+                self.send_notify(
+                    "Break Time!",
+                    "Step away and relax for a few minutes.",
+                    self.config["icon_break"],
+                )
+        else:
+            self.stage = "work"
+            self.send_notify(
+                "Back to Work!",
+                "Time to focus on your next task.",
+                self.config["icon_work"],
+            )
+
+        self.fire_stage_hook()
+        dur = self.get_stage_duration()
+
+        if self.config["auto_start"] and not is_manual_skip:
+            self.status = "running"
+            self.end_time = now + dur
+            self.remaining = 0
+        else:
+            self.status = "idle"
+            self.remaining = dur
+            self.end_time = 0.0
+
+    def handle_action(self, cmd_str, now):
+        parts = cmd_str.strip().split(maxsplit=1)
+        if not parts:
+            return
+
+        action = parts[0]
+        arg = parts[1] if len(parts) > 1 else ""
+
+        if action == "toggle":
+            if self.status == "running":
+                rem = self.end_time - now
+                self.status = "paused"
+                self.remaining = max(0, int(rem))
+            elif self.status == "paused":
+                self.status = "running"
+                self.end_time = now + self.remaining
+                self.remaining = 0
+            else:  # idle
+                dur = (
+                    self.remaining
+                    if self.remaining > 0
+                    else self.get_stage_duration()
+                )
+                self.status = "running"
+                self.end_time = now + dur
+                self.remaining = 0
+                self.fire_stage_hook()
+
+        elif action == "skip":
+            self.transition_stage(now, is_manual_skip=True)
+
+        elif action == "reset":
+            self.status = "idle"
+            self.remaining = self.get_stage_duration()
+            self.end_time = 0.0
+
+        elif action == "reset_all":
+            self.status = "idle"
+            self.stage = "work"
+            self.current_cycle = 0
+            self.remaining = self.config["work_duration"]
+            self.end_time = 0.0
+
+        elif action == "add":
+            try:
+                sec = int(arg) if arg else 60
+            except ValueError:
+                sec = 60
+
+            if self.status == "running":
+                self.end_time += sec
+            else:
+                self.remaining = max(0, self.remaining + sec)
+
+        elif action == "toggle_notify":
+            self.config["notify_enabled"] = not self.config["notify_enabled"]
+
+        elif action == "toggle_sound":
+            self.config["sound_enabled"] = not self.config["sound_enabled"]
+
+        elif action == "reload":
+            self.load_config()
+
+    def get_json_state(self, now):
+        if self.status == "running":
+            sec_left = int(self.end_time - now)
+            if sec_left <= 0:
+                self.transition_stage(now, is_manual_skip=False)
+                sec_left = (
+                    int(self.end_time - now)
+                    if self.status == "running"
+                    else self.remaining
+                )
+        else:
+            sec_left = (
+                self.remaining
+                if self.remaining > 0
+                else self.get_stage_duration()
+            )
+
+        # Build Cycle Dots (e.g., "● ● ○ ○")
+        dots = []
+        total_cycles = self.config["cycles_before_long_break"]
+        for i in range(total_cycles):
+            is_completed = (i < self.current_cycle) or (
+                i == self.current_cycle and self.stage == "work"
+            )
+            dots.append("●" if is_completed else "○")
+        dots_str = " ".join(dots)
+
+        # Icon mapping
+        icons = {"work": "󰔟", "short-break": "󰏤", "long-break": "󰂥"}
+        icon = icons.get(self.stage, "󰔟")
+
+        mins = max(0, sec_left) // 60
+        secs = max(0, sec_left) % 60
+
+        return {
+            "text": f"{icon} {mins:02d}:{secs:02d}",
+            "dots": dots_str,
+            "class": f"custom-timer {self.stage} {self.status}",
+            "stage": self.stage,
+            "notify": self.config["notify_enabled"],
+            "sound": self.config["sound_enabled"],
+        }
+
+
+def main():
+    # Setup FIFO
+    if not os.path.exists(FIFO_PATH):
+        os.mkfifo(FIFO_PATH, 0o666)
+
+    # Open FIFO non-blocking in read-write mode so it doesn't trigger EOF when writers close
+    fifo_fd = os.open(FIFO_PATH, os.O_RDWR | os.O_NONBLOCK)
+
+    timer = PomodoroTimer()
+
+    def handle_exit(signum, frame):
+        os.close(fifo_fd)
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, handle_exit)
+    signal.signal(signal.SIGTERM, handle_exit)
+
+    log_count = 0
+
+    while True:
+        now = time.time()
+        state_data = timer.get_json_state(now)
+        json_output = json.dumps(state_data)
+
+        # Output to stdout and status log file
+        print(json_output, flush=True)
+
+        mode = "w" if log_count > 500 else "a"
+        log_count = 0 if log_count > 500 else log_count + 1
+
+        try:
+            with open(STATUS_LOG, mode) as f:
+                f.write(json_output + "\n")
+        except Exception:
+            pass
+
+        # Poll FIFO with 1-second timeout
+        r, _, _ = select.select([fifo_fd], [], [], 1.0)
+        if r:
+            try:
+                data = os.read(fifo_fd, 512).decode("utf-8")
+                if data:
+                    for line in data.strip().split("\n"):
+                        timer.handle_action(line, time.time())
+            except Exception as e:
+                sys.stderr.write(f"Error reading FIFO: {e}\n")
+
+
+if __name__ == "__main__":
+    main()

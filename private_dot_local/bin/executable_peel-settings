@@ -1,0 +1,2 @@
+#!/bin/sh
+exec python3 "$HOME/.config/peel-settings/peel_settings.py" "$@"

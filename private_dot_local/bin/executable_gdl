@@ -1,0 +1,530 @@
+#!/usr/bin/env python3
+import argparse
+import curses
+import datetime
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import re
+
+CONFIG_DIR = pathlib.Path.home() / ".config" / "gdl-helper"
+CONFIG_FILE = CONFIG_DIR / "config.json"
+
+IMAGE_EXTS = "('jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'bmp', 'svg')"
+VIDEO_EXTS = "('mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'm4v', 'ts')"
+
+# --- Configuration & Persistence ---
+
+class Storage:
+    def __init__(self):
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        self.data = {"history": [], "directories": []}
+        self.load()
+
+    def load(self):
+        if CONFIG_FILE.exists():
+            try:
+                with open(CONFIG_FILE, "r") as f:
+                    self.data = json.load(f)
+            except Exception:
+                pass
+
+    def save(self):
+        with open(CONFIG_FILE, "w") as f:
+            json.dump(self.data, f, indent=2)
+
+    def add_history(self, url, media_type, directory):
+        self.data["history"] = [h for h in self.data["history"] if h.get("url") != url]
+        entry = {
+            "url": url,
+            "media_type": media_type,
+            "directory": directory,
+            "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+        }
+        self.data["history"].insert(0, entry)
+        self.save()
+
+    def add_directory(self, path):
+        path_str = str(pathlib.Path(path).expanduser().resolve())
+        if path_str not in self.data["directories"]:
+            self.data["directories"].append(path_str)
+            self.save()
+        return path_str
+
+    def delete_history(self, index):
+        if 0 <= index < len(self.data["history"]):
+            self.data["history"].pop(index)
+            self.save()
+
+    def delete_directory(self, index):
+        if 0 <= index < len(self.data["directories"]):
+            self.data["directories"].pop(index)
+            self.save()
+
+# --- Execution Helpers ---
+
+def parse_size_to_bytes(size_str):
+    """Converts inputs like 5M, 500k, 2G to integer bytes."""
+    units = {"k": 1024, "m": 1024**2, "g": 1024**3}
+    match = re.match(r"^(\d+(?:\.\d+)?)\s*([kmg])?b?$", str(size_str).strip(), re.I)
+    if not match:
+        return size_str
+    val, unit = match.groups()
+    return int(float(val) * units.get(unit.lower(), 1)) if unit else int(val)
+
+def parse_date_to_ts(date_str):
+    """Converts YYYY-MM-DD strings to ISO format for lexical comparison."""
+    try:
+        dt = datetime.datetime.strptime(date_str, "%Y-%m-%d")
+        return dt.strftime("%Y-%m-%d")
+    except ValueError:
+        return date_str
+
+def execute_gallery_dl(url, media_type, custom_dir, raw_filter=None, before=None, after=None, min_size=None, max_size=None):
+    cmd = ["gallery-dl"]
+    filters = []
+
+    # 1. Media Type Filtering
+    if media_type == "Images Only":
+        filters.append(f"extension in {IMAGE_EXTS}")
+    elif media_type == "Videos Only":
+        filters.append(f"extension in {VIDEO_EXTS}")
+
+    # 2. Date Filtering (compares formatted ISO date string or timestamp)
+    if before:
+        target_date = parse_date_to_ts(before)
+        filters.append(f"str(date)[:10] <= '{target_date}'")
+    if after:
+        target_date = parse_date_to_ts(after)
+        filters.append(f"str(date)[:10] >= '{target_date}'")
+
+    # 3. File Size Filtering
+    if min_size:
+        bytes_val = parse_size_to_bytes(min_size)
+        filters.append(f"size >= {bytes_val}")
+    if max_size:
+        bytes_val = parse_size_to_bytes(max_size)
+        filters.append(f"size <= {bytes_val}")
+
+    # 4. Custom Raw Filter Pass-through
+    if raw_filter:
+        filters.append(f"({raw_filter})")
+
+    # Combine all filters using logical AND
+    if filters:
+        combined_filter = " and ".join(filters)
+        cmd.extend(["--filter", combined_filter])
+
+    if custom_dir:
+        target_path = pathlib.Path(custom_dir).expanduser().resolve()
+        target_path.mkdir(parents=True, exist_ok=True)
+        cmd.extend(["-D", str(target_path), "-f", "{filename}.{extension}"])
+
+    if not custom_dir and "simpcity" in url:
+        match = re.search(r"/threads/([^/]+)", url)
+        if match:
+            title = match.group(1)
+            target_path = pathlib.Path(f"~/Downloads/gallery-dl/simpcity/{title}").expanduser().resolve()
+            target_path.mkdir(parents=True, exist_ok=True)
+            cmd.extend(["-D", str(target_path), "-f", "{filename}.{extension}"])
+
+    cmd.append(url)
+    return cmd
+
+def run_direct_download(url, media_type, custom_dir, list_info=None, **filter_kwargs):
+    """Runs gallery-dl directly from CLI without curses if all info is provided."""
+    storage = Storage()
+    resolved_dir = ""
+    if custom_dir:
+        resolved_dir = storage.add_directory(custom_dir)
+
+    storage.add_history(url, media_type, resolved_dir or "Default")
+    cmd = execute_gallery_dl(url, media_type, resolved_dir, **filter_kwargs)
+    is_last_item_on_list = list_info is not None and "total_items" in list_info and "current_url" in list_info and list_info["current_url"] == list_info["total_items"]
+
+    print("\n" + "═" * 60)
+    print("  🚀 Launching gallery-dl...")
+    print(f"  CMD: {' '.join(cmd)}")
+    if list_info is not None:
+         print(f"  Item {list_info['current_url']}/{list_info['total_items']}")
+    print("═" * 60 + "\n")
+
+
+    try:
+        res = subprocess.run(cmd)
+        if is_last_item_on_list or list_info is None:
+            sys.exit(res.returncode)
+    except KeyboardInterrupt:
+        print("\n\n  ⚠️ Download cancelled by user.")
+        if is_last_item_on_list or list_info is None:
+            sys.exit(130)
+    except Exception as e:
+        print(f"\nError running command: {e}")
+        if is_last_item_on_list or list_info is None:
+            sys.exit(1)
+
+# --- Curses Interface ---
+
+class GDLHelperUI:
+    def __init__(self, stdscr):
+        self.stdscr = stdscr
+        self.storage = Storage()
+
+        curses.start_color()
+        curses.use_default_colors()
+        curses.init_pair(1, curses.COLOR_CYAN, -1)      # Accent 1
+        curses.init_pair(2, curses.COLOR_MAGENTA, -1)   # Accent 2
+        curses.init_pair(3, curses.COLOR_GREEN, -1)     # Success/Highlight
+        curses.init_pair(4, curses.COLOR_YELLOW, -1)    # Warning/Dir
+        curses.init_pair(5, curses.COLOR_BLACK, curses.COLOR_CYAN) # Active Selection
+
+        curses.curs_set(0)
+        self.stdscr.keypad(True)
+
+    def draw_header(self, title):
+        self.stdscr.clear()
+        h, w = self.stdscr.getmaxyx()
+
+        banner = " ⚡ GDL-HELPER ⚡ "
+        sub = f"» {title} «"
+
+        try:
+            self.stdscr.attron(curses.color_pair(1) | curses.A_BOLD)
+            self.stdscr.addstr(0, max(0, (w - len(banner)) // 2), banner)
+            self.stdscr.attroff(curses.color_pair(1) | curses.A_BOLD)
+
+            self.stdscr.attron(curses.color_pair(2))
+            self.stdscr.addstr(1, max(0, (w - len(sub)) // 2), sub)
+            self.stdscr.attroff(curses.color_pair(2))
+
+            if w > 2:
+                self.stdscr.addstr(2, 1, "─" * (w - 2))
+        except curses.error:
+            pass
+
+    def prompt_input(self, prompt_text):
+        curses.endwin()
+        print("\n" + "=" * 60)
+        print(f"  {prompt_text}")
+        print("=" * 60)
+        try:
+            val = input("  > ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print("\n  Cancelled.")
+            val = ""
+        try:
+            self.stdscr.refresh()
+            curses.curs_set(0)
+        except curses.error:
+            pass
+        return val
+
+    def menu_select(self, title, options, help_msg="[j/k/g/G/u/d] Nav  [Enter/l/Space] Select  [q/h/Esc] Back"):
+        selected = 0
+        while True:
+            self.draw_header(title)
+            h, w = self.stdscr.getmaxyx()
+
+            start_y = 4
+            for idx, item in enumerate(options):
+                if start_y + idx >= h - 2:
+                    break
+
+                is_selected = idx == selected
+                style = curses.color_pair(5) | curses.A_BOLD if is_selected else curses.color_pair(0)
+                prefix = " ➔ " if is_selected else "   "
+
+                label = f"{prefix}{item}"
+                label = label[:w - 4]
+                try:
+                    self.stdscr.addstr(start_y + idx, 2, label, style)
+                except curses.error:
+                    pass
+
+            try:
+                self.stdscr.attron(curses.color_pair(4))
+                self.stdscr.addstr(h - 2, 2, help_msg[:w - 4])
+                self.stdscr.attroff(curses.color_pair(4))
+            except curses.error:
+                pass
+
+            self.stdscr.refresh()
+
+            try:
+                key = self.stdscr.getch()
+            except KeyboardInterrupt:
+                return None
+
+            if key in [curses.KEY_UP, ord('k')]:
+                selected = max(0, selected - 1)
+            elif key in [curses.KEY_DOWN, ord('j')]:
+                selected = min(len(options) - 1, selected + 1)
+            elif key in [ord('g'), curses.KEY_HOME]:
+                selected = 0
+            elif key in [ord('G'), curses.KEY_END]:
+                selected = len(options) - 1
+            elif key in [ord('u'), curses.KEY_PPAGE, 21]:
+                selected = max(0, selected - 5)
+            elif key in [ord('d'), curses.KEY_NPAGE, 4]:
+                selected = min(len(options) - 1, selected + 5)
+            elif key in [10, 13, ord('l'), 32]:
+                return selected
+            elif key in [27, ord('q'), ord('Q'), ord('h'), 3]:
+                return None
+
+    def run_download_flow(self, preset_url=None, preset_type=None, preset_dir=None, exit_after=False, filter_kwargs=None):
+        filter_kwargs = filter_kwargs or {}
+        url = preset_url
+        if not url:
+            url = self.prompt_input("Paste gallery URL:")
+            if not url:
+                return 0 if exit_after else None
+
+        media_type = preset_type
+        if not media_type:
+            types = ["All Files", "Images Only", "Videos Only"]
+            idx = self.menu_select("Filter Content Type", types)
+            if idx is None:
+                return 0 if exit_after else None
+            media_type = types[idx]
+
+        chosen_dir = preset_dir
+        if chosen_dir is None:
+            dir_options = ["Default (Let gallery-dl organize subfolders)", "+ Add New Custom Directory (Flat mode)"]
+            dir_options.extend([f"📁 {d}" for d in self.storage.data["directories"]])
+
+            idx = self.menu_select("Select Download Directory", dir_options)
+            if idx is None:
+                return 0 if exit_after else None
+
+            if idx == 0:
+                chosen_dir = ""
+            elif idx == 1:
+                new_d = self.prompt_input("Enter absolute path for flat downloads:")
+                if new_d:
+                    chosen_dir = self.storage.add_directory(new_d)
+                else:
+                    return 0 if exit_after else None
+            else:
+                chosen_dir = self.storage.data["directories"][idx - 2]
+
+        self.storage.add_history(url, media_type, chosen_dir or "Default")
+
+        cmd = execute_gallery_dl(url, media_type, chosen_dir, **filter_kwargs)
+
+        curses.endwin()
+        print("\n" + "═" * 60)
+        print("  🚀 Launching gallery-dl...")
+        print(f"  CMD: {' '.join(cmd)}")
+        print("═" * 60 + "\n")
+
+        try:
+            res = subprocess.run(cmd)
+            ret_code = res.returncode
+        except KeyboardInterrupt:
+            print("\n\n  ⚠️ Download cancelled by user.")
+            ret_code = 130
+        except Exception as e:
+            print(f"\nError running command: {e}")
+            ret_code = 1
+
+        if exit_after:
+            try:
+                self.stdscr.refresh()
+            except curses.error:
+                pass
+            return ret_code
+
+        try:
+            input("\n[Press Enter to return to gdl-helper]")
+        except (KeyboardInterrupt, EOFError):
+            pass
+
+        try:
+            self.stdscr.refresh()
+            curses.curs_set(0)
+        except curses.error:
+            pass
+        return ret_code
+
+    def show_history(self):
+        while True:
+            history = self.storage.data["history"]
+            if not history:
+                self.draw_header("Download History")
+                try:
+                    self.stdscr.addstr(5, 4, "No history found.", curses.color_pair(4))
+                    self.stdscr.addstr(7, 4, "Press [Enter], [q], or [h] to go back.")
+                except curses.error:
+                    pass
+                self.stdscr.refresh()
+                try:
+                    key = self.stdscr.getch()
+                except KeyboardInterrupt:
+                    break
+                if key in [10, 13, 27, ord('q'), ord('Q'), ord('h')]:
+                    break
+                continue
+
+            options = []
+            for h in history:
+                d_info = f" -> [{h.get('directory', 'Default')}]" if h.get('directory') != 'Default' else ""
+                options.append(f"{h['timestamp']} | [{h['media_type']}] {h['url']}{d_info}")
+
+            idx = self.menu_select(
+                "Download History",
+                options,
+                help_msg="[Enter/l] Re-run  [q/h/Esc] Back"
+            )
+
+            if idx is None:
+                break
+
+            selected_entry = history[idx]
+            self.run_download_flow(
+                preset_url=selected_entry["url"],
+                preset_type=selected_entry["media_type"],
+                preset_dir=selected_entry.get("directory") if selected_entry.get("directory") != "Default" else ""
+            )
+
+    def manage_directories(self):
+        while True:
+            dirs = self.storage.data["directories"]
+            options = ["+ Add New Directory"] + [f"📁 {d}" for d in dirs]
+
+            idx = self.menu_select(
+                "Saved Directories",
+                options,
+                help_msg="[Enter/l] Add/Select  [q/h/Esc] Back"
+            )
+
+            if idx is None:
+                break
+
+            if idx == 0:
+                new_d = self.prompt_input("Enter new directory path:")
+                if new_d:
+                    self.storage.add_directory(new_d)
+            else:
+                d_idx = idx - 1
+                del_opt = self.menu_select(
+                    f"Directory: {dirs[d_idx]}",
+                    ["Keep Directory", "Delete from Saved Directories"]
+                )
+                if del_opt == 1:
+                    self.storage.delete_directory(d_idx)
+
+    def main_loop(self):
+        while True:
+            choices = [
+                "🚀 New Download",
+                "📜 View & Re-run History",
+                "📁 Manage Saved Directories",
+                "❌ Exit"
+            ]
+            idx = self.menu_select("Main Menu", choices)
+
+            if idx is None or idx == 3:
+                break
+            elif idx == 0:
+                self.run_download_flow()
+            elif idx == 1:
+                self.show_history()
+            elif idx == 2:
+                self.manage_directories()
+
+
+def edit_urls():
+    urls = []
+    editor = os.environ.get("EDITOR", "vim")
+    temp_file = tempfile.NamedTemporaryFile(delete=False)
+    subprocess.run([editor, temp_file.name])
+    with open(temp_file.name, "r") as f:
+        urls = [line.strip() for line in f if line.strip()]
+    os.unlink(temp_file.name)
+    return urls
+
+def main():
+    if not shutil.which("gallery-dl"):
+        print("Error: 'gallery-dl' is not installed or not in PATH.", file=sys.stderr)
+        sys.exit(1)
+
+    parser = argparse.ArgumentParser(
+        description="gdl-helper: ncurses wrapper around gallery-dl"
+    )
+    parser.add_argument("url", nargs="?", help="URL of the gallery to download")
+    parser.add_argument("-d", "--directory", help="Target directory for flat download mode")
+    parser.add_argument("-n", "--now", action="store_true", help="Instantly download all media using gallery-dl defaults (requires URL)")
+    parser.add_argument("-l", "--list", action="store_true", help="opens $EDITOR and allows the user to enter multiple URLs")
+
+    # Filter shorthand options
+    parser.add_argument("-f", "--filter", help="Pass raw custom Python filter expression to gallery-dl")
+    parser.add_argument("--before", help="Download items before date (YYYY-MM-DD)")
+    parser.add_argument("--after", help="Download items after date (YYYY-MM-DD)")
+    parser.add_argument("--min-size", help="Download items larger than size (e.g. 500k, 5M)")
+    parser.add_argument("--max-size", help="Download items smaller than size (e.g. 10M, 2G)")
+
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("-a", "--all", action="store_true", help="Download all media types")
+    group.add_argument("-i", "--images", action="store_true", help="Download images only")
+    group.add_argument("-v", "--vids", action="store_true", help="Download videos only")
+
+    args = parser.parse_args()
+
+    filter_kwargs = {
+        "raw_filter": args.filter,
+        "before": args.before,
+        "after": args.after,
+        "min_size": args.min_size,
+        "max_size": args.max_size
+    }
+
+    if args.list:
+        urls = edit_urls()
+        if not urls:
+            parser.error("No URLs provided.")
+        current_url = 0
+        for url in urls:
+            run_direct_download(url, "All Files", "", list_info={"current_url": current_url + 1, "total_items": len(urls)}, **filter_kwargs)
+            current_url += 1
+    # Handle instant --now execution
+    if args.now:
+        if not args.url:
+            parser.error("--now requires a URL argument.")
+        run_direct_download(args.url, "All Files", "", list_info=None, **filter_kwargs)
+
+    cli_media_type = None
+    if args.all:
+        cli_media_type = "All Files"
+    elif args.images:
+        cli_media_type = "Images Only"
+    elif args.vids:
+        cli_media_type = "Videos Only"
+
+    is_cli_mode = bool(args.url or args.directory or cli_media_type or any(filter_kwargs.values()))
+#
+    try:
+        if is_cli_mode:
+            if args.url and cli_media_type and args.directory is not None:
+                run_direct_download(args.url, cli_media_type, args.directory, list_info=None, **filter_kwargs)
+            else:
+                ret_code = curses.wrapper(lambda stdscr: GDLHelperUI(stdscr).run_download_flow(
+                    preset_url=args.url,
+                    preset_type=cli_media_type,
+                    preset_dir=args.directory,
+                    exit_after=True,
+                    filter_kwargs=filter_kwargs
+                ))
+                sys.exit(ret_code if ret_code is not None else 0)
+        else:
+            curses.wrapper(lambda stdscr: GDLHelperUI(stdscr).main_loop())
+    except KeyboardInterrupt:
+        print("\n\n  👋 Exited gdl-helper.")
+        sys.exit(130)
+
+if __name__ == "__main__":
+    main()

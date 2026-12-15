@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+import base64
+import csv
+import io
+import os
+import shlex
+import subprocess
+import sys
+
+import requests
+
+API_URLS = [
+    "https://www.vpngate.net/api/iphone/",
+    "http://130.158.6.115/api/iphone/",
+    "http://219.100.37.203/api/iphone/",
+]
+OUTPUT_FILE = "vpngate_selected.ovpn"
+AUTH_FILE = "vpngate_auth.txt"
+UPDATE_RESOLVED = "/etc/openvpn/update-systemd-resolved"
+
+# Set USE_LEGACY=1 in the environment if logs complain about unsupported
+# algorithms (Blowfish, RC2, ...). Needs the OpenSSL legacy provider installed.
+USE_LEGACY = os.environ.get("USE_LEGACY") == "1"
+
+
+def fix_b64_padding(s: str) -> str:
+    s = "".join(s.split())
+    rem = len(s) % 4
+    if rem:
+        s += "=" * (4 - rem)
+    return s
+
+
+def extract_remote(ovpn_data: str) -> tuple[str, str]:
+    """Return (port, normalized_proto) from an .ovpn config."""
+    global_proto = None
+    remotes = []
+
+    for raw_line in ovpn_data.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        parts = line.split()
+        key = parts[0].lower()
+        if key == "proto" and len(parts) >= 2:
+            global_proto = parts[1].lower()
+        elif key == "remote" and len(parts) >= 2:
+            port = parts[2] if len(parts) >= 3 and parts[2].isdigit() else "1194"
+            remote_proto = parts[3].lower() if len(parts) >= 4 else None
+            remotes.append((port, remote_proto))
+
+    if remotes:
+        port, r_proto = remotes[0]
+        raw_proto = r_proto or global_proto or "udp"
+    else:
+        port = "1194"
+        raw_proto = global_proto or "udp"
+
+    return port, ("tcp" if "tcp" in raw_proto else "udp")
+
+
+def fetch_servers() -> list[dict]:
+    print("[*] Fetching live server list from VPN Gate...")
+    raw_data = None
+
+    for url in API_URLS:
+        try:
+            resp = requests.get(
+                url,
+                timeout=10,
+                headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"},
+            )
+            if resp.status_code == 200 and "*vpn_servers" in resp.text.lower():
+                raw_data = resp.text
+                print(f"[+] Fetched server list from {url}")
+                break
+            print(f"[-] {url} returned unexpected response (HTTP {resp.status_code})")
+        except Exception as e:
+            print(f"[-] {url} failed: {e}")
+
+    if not raw_data:
+        print("[-] Failed to fetch VPN list from all mirrors.")
+        sys.exit(1)
+
+    servers = []
+    total_rows = 0
+    header_seen = False
+
+    for parts in csv.reader(io.StringIO(raw_data)):
+        if not parts:
+            continue
+        first = parts[0].strip()
+        if first.startswith("*"):
+            continue
+        if first.startswith("#HostName") or (len(parts) > 1 and parts[1].strip() == "IP"):
+            header_seen = True
+            continue
+        if not header_seen and len(parts) < 15:
+            continue
+
+        total_rows += 1
+        if len(parts) < 15:
+            continue
+
+        ip = parts[1].strip()
+        b64 = parts[-1].strip()
+        if not ip or len(b64) < 50:
+            continue
+
+        try:
+            ovpn_data = base64.b64decode(fix_b64_padding(b64), validate=False).decode(
+                "utf-8", errors="ignore"
+            )
+            if "remote" not in ovpn_data and "<ca>" not in ovpn_data:
+                continue
+
+            port, proto = extract_remote(ovpn_data)
+            speed_raw, score_raw, ping_raw = parts[4].strip(), parts[2].strip(), parts[3].strip()
+            country = parts[6].strip() if len(parts) > 6 and parts[6].strip() else "Unknown"
+
+            servers.append(
+                {
+                    "ip": ip,
+                    "port": port,
+                    "proto": proto,
+                    "country": country,
+                    "speed": int(speed_raw) if speed_raw.isdigit() else 0,
+                    "score": int(score_raw) if score_raw.isdigit() else 0,
+                    "ping": int(ping_raw) if ping_raw.isdigit() else 9999,
+                    "config": ovpn_data,
+                }
+            )
+        except Exception:
+            continue
+
+    print(f"[*] Parsed {len(servers)} OpenVPN configs out of {total_rows} rows.")
+    if not servers:
+        print("[-] No valid OpenVPN profiles found in feed.")
+        sys.exit(1)
+
+    servers.sort(key=lambda s: (-s["score"], s["ping"], -s["speed"]))
+    return servers
+
+
+def pick_candidates(servers: list[dict], max_attempts: int) -> list[dict]:
+    """Interleave UDP and TCP so a UDP-hostile network still gets TCP tries."""
+    udp = [s for s in servers if s["proto"] == "udp"]
+    tcp = [s for s in servers if s["proto"] == "tcp"]
+    out = []
+    while (udp or tcp) and len(out) < max_attempts:
+        if udp:
+            out.append(udp.pop(0))
+        if tcp and len(out) < max_attempts:
+            out.append(tcp.pop(0))
+    return out
+
+
+def display_server_info(server: dict) -> None:
+    speed_mbps = round(server["speed"] / (1024 * 1024), 2)
+    print("\n" + "=" * 60)
+    print("              SELECTED OPENVPN RELAY INFO")
+    print("=" * 60)
+    print(f" Server IP        : {server['ip']}")
+    print(f" Port / Proto     : {server['port']} / {server['proto']}")
+    print(f" Country          : {server['country']}")
+    print(f" Ping / Score     : {server['ping']} ms / {server['score']}")
+    print(f" Reported Speed   : {speed_mbps} Mbps")
+    print("-" * 60)
+    print(" Once connected (tun0 up), all traffic routes via VPN.")
+    print(" Check exit IP with: curl -s https://api.ipify.org")
+    print("=" * 60 + "\n")
+
+
+def write_auth_file() -> None:
+    # VPN Gate's public credentials are vpn / vpn
+    with open(AUTH_FILE, "w", encoding="utf-8") as f:
+        f.write("vpn\nvpn\n")
+    os.chmod(AUTH_FILE, 0o600)
+
+
+def build_command(config: str, extra=None, drop=()) -> list[str]:
+    cmd = [
+        "sudo", "openvpn",
+        "--config", OUTPUT_FILE,
+        "--redirect-gateway", "def1",
+        "--verb", "3",                       # enough to show TLS errors, not the config dump
+        "--tls-cert-profile", "insecure",    # accept legacy VPN Gate certs
+        # OpenSSL 3.5+/4.x offers a large post-quantum key share by default, which
+        # makes the ClientHello span several UDP packets. Old relays often choke on that.
+        "--tls-groups", "X25519:secp384r1:prime256v1",
+        "--hand-window", "15",               # fail fast instead of 60s
+        "--connect-timeout", "10",
+        "--connect-retry", "1",
+        "--connect-retry-max", "1",
+        "--resolv-retry", "1",
+    ]
+    if USE_LEGACY:
+        cmd += ["--providers", "legacy", "default"]
+    if "auth-user-pass" in config:
+        write_auth_file()
+        cmd += ["--auth-user-pass", AUTH_FILE]
+    if os.path.exists(UPDATE_RESOLVED):
+        cmd += [
+            "--script-security", "2",
+            "--up", UPDATE_RESOLVED,
+            "--down", UPDATE_RESOLVED,
+            "--down-pre",
+        ]
+    for opt in drop:  # remove an option and its arguments
+        if opt in cmd:
+            i = cmd.index(opt)
+            j = i + 1
+            while j < len(cmd) and not cmd[j].startswith("--"):
+                j += 1
+            del cmd[i:j]
+    cmd += list(extra or [])
+    cmd += shlex.split(os.environ.get("EXTRA_ARGS", ""))
+    return cmd
+
+
+def connect_with_fallback(servers: list[dict], max_attempts: int = 20) -> None:
+    candidates = pick_candidates(servers, max_attempts)
+
+    # Cache sudo credentials up front so the password prompt doesn't get
+    # mixed into OpenVPN's output.
+    if subprocess.run(["sudo", "-v"]).returncode != 0:
+        print("[-] sudo authentication failed.")
+        return
+
+    for idx, server in enumerate(candidates, start=1):
+        display_server_info(server)
+        config_data = (
+            server["config"].rstrip()
+            + "\ndata-ciphers AES-256-GCM:AES-128-GCM:AES-128-CBC"
+            + "\ndata-ciphers-fallback AES-128-CBC\n"
+        )
+        with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
+            f.write(config_data)
+
+        print(
+            f"[*] Attempt {idx}/{len(candidates)}: connecting to "
+            f"{server['ip']}:{server['port']} ({server['proto']}, {server['country']})..."
+        )
+
+        try:
+            proc = subprocess.run(build_command(config_data), stdin=subprocess.DEVNULL)
+            if proc.returncode in (0, 130, -2):
+                break
+            print(f"[!] Server {server['ip']} exited (code {proc.returncode}). Trying next...")
+        except KeyboardInterrupt:
+            print("\n[*] Interrupted by user. Exiting.")
+            break
+    else:
+        print("[-] All attempts failed.")
+
+
+def diagnose(servers: list[dict]) -> None:
+    """Try several TLS variants against the top UDP relays and report what works."""
+    udp = [s for s in servers if s["proto"] == "udp"][:2]
+    variants = [
+        ("baseline", [], ()),
+        ("smaller packets (max-packet-size 1000)", ["--max-packet-size", "1000"], ()),
+        ("much smaller packets (max-packet-size 700)", ["--max-packet-size", "700"], ()),
+        ("TLS 1.2 max + small packets",
+         ["--tls-version-max", "1.2", "--max-packet-size", "700"], ()),
+    ]
+    if subprocess.run(["sudo", "-v"]).returncode != 0:
+        print("[-] sudo authentication failed.")
+        return
+
+    keys = ("TLS", "error", "Error", "ERROR", "VERIFY", "Initialization", "Peer Connection", "alert")
+    for server in udp:
+        config_data = (
+            server["config"].rstrip()
+            + "\ndata-ciphers AES-256-GCM:AES-128-GCM:AES-128-CBC"
+            + "\ndata-ciphers-fallback AES-128-CBC\n"
+        )
+        with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
+            f.write(config_data)
+        print(f"\n=== {server['ip']}:{server['port']} ({server['country']}) ===")
+
+        for name, extra, drop in variants:
+            cmd = build_command(config_data, ["--verb", "5"] + extra, drop)
+            cmd = cmd[:1] + ["timeout", "-s", "INT", "25"] + cmd[1:]
+            res = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            out = res.stdout + res.stderr
+            ok = "Initialization Sequence Completed" in out
+            got = "Initial packet" in out
+            status = "CONNECTED" if ok else ("server replied, handshake failed" if got else "no reply")
+            print(f"\n[{name}] -> {status}")
+            lines = [l for l in out.splitlines() if any(k in l for k in keys)]
+            for l in lines[-6:]:
+                print("    " + l[:160])
+            if ok:
+                print(f"\n[+] Variant '{name}' works. Extra flags: {' '.join(extra[2:] or ['(none)'])}")
+                print("    Re-run with EXTRA_ARGS=\"<those flags>\" ./autovpn.py")
+                return
+    print("\n[-] No variant connected. Paste this output and I'll read it.")
+
+
+def main() -> None:
+    servers = fetch_servers()
+    top_server = servers[0]
+
+    print("\nSelect an action:")
+    print("  [1] Connect to best VPN server (auto-fallback across top relays)")
+    print("  [2] Save top .ovpn file & display info (No connection)")
+    print("  [3] Exit")
+    print("  [4] Diagnose handshake failures (tries TLS variants)")
+
+    choice = input("\nEnter choice [1-4]: ").strip()
+
+    if choice == "1":
+        connect_with_fallback(servers)
+    elif choice == "2":
+        display_server_info(top_server)
+        with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
+            f.write(top_server["config"])
+        print(f"[+] Config file saved to: {os.path.abspath(OUTPUT_FILE)}")
+    elif choice == "4":
+        diagnose(servers)
+    else:
+        print("[*] Exiting.")
+
+
+if __name__ == "__main__":
+    main()

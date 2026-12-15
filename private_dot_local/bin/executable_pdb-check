@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+import os
+import sys
+import json
+import time
+import requests
+
+# Cache settings (default: ~/.cache/pdb-check, expires in 24 hours)
+CACHE_DIR = os.path.expanduser("~/.cache/pdb-check")
+CACHE_EXPIRY_SECONDS = 86400  # 24 Hours
+
+# ANSI Color Code Definitions
+RESET = "\033[0m"
+BOLD = "\033[1m"
+DIM = "\033[2m"
+UNDERLINE = "\033[4m"
+
+# ProtonDB Tier Colors
+TIER_COLORS = {
+    "NATIVE": "\033[95m",     # Bright Magenta
+    "PLATINUM": "\033[96m",   # Bright Cyan
+    "GOLD": "\033[93m",       # Bright Yellow
+    "SILVER": "\033[37m",     # Light Gray
+    "BRONZE": "\033[33m",     # Brown / Dark Orange
+    "BORKED": "\033[91m",     # Bright Red
+    "UNKNOWN": "\033[90m",    # Dark Gray
+}
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0"
+}
+
+
+def ensure_cache_dir():
+    """Ensure local cache directory exists."""
+    os.makedirs(CACHE_DIR, exist_ok=True)
+
+
+def get_cached_data(cache_filename: str):
+    """Retrieve data from local cache if it exists and isn't expired."""
+    filepath = os.path.join(CACHE_DIR, cache_filename)
+    if os.path.exists(filepath):
+        mtime = os.path.getmtime(filepath)
+        if (time.time() - mtime) < CACHE_EXPIRY_SECONDS:
+            try:
+                with open(filepath, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
+    return None
+
+
+def set_cached_data(cache_filename: str, data):
+    """Save data to local cache directory."""
+    ensure_cache_dir()
+    filepath = os.path.join(CACHE_DIR, cache_filename)
+    try:
+        with open(filepath, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    except Exception as e:
+        print(f"{DIM}[!] Failed to write cache: {e}{RESET}")
+
+
+def search_steam_games(game_name: str) -> list[dict]:
+    """Search Steam store for matching games."""
+    url = "https://store.steampowered.com/api/storesearch/"
+    params = {"term": game_name, "l": "english", "cc": "US"}
+
+    try:
+        response = requests.get(url, params=params, headers=HEADERS, timeout=10)
+        response.raise_for_status()
+        data = response.json()
+        return data.get("items", [])
+    except requests.RequestException as e:
+        print(f"\033[91m[!] Error searching Steam: {e}{RESET}")
+        return []
+
+
+def get_community_reports(app_id: int) -> list | None:
+    """Fetch reports from local cache or max-p.me API."""
+    cache_file = f"reports_{app_id}.json"
+
+    # Try Loading from Cache First
+    cached_reports = get_cached_data(cache_file)
+    if cached_reports is not None:
+        return cached_reports
+
+    # Fetch fresh data if cache is missing or expired
+    url = f"https://protondb.max-p.me/games/{app_id}/reports/"
+
+    try:
+        response = requests.get(url, headers=HEADERS, timeout=10)
+        if response.status_code == 404:
+            print(f"\033[93m[!] App ID {app_id} not found on community API.{RESET}")
+            return None
+        response.raise_for_status()
+        reports = response.json()
+
+        # Save to Cache
+        set_cached_data(cache_file, reports)
+        return reports
+    except requests.RequestException as e:
+        print(f"\033[91m[!] Error fetching reports: {e}{RESET}")
+        return None
+
+
+def colorize_tier(tier: str) -> str:
+    """Format tier string with corresponding ANSI color."""
+    clean_tier = tier.strip().upper()
+    color = TIER_COLORS.get(clean_tier, TIER_COLORS["UNKNOWN"])
+    return f"{color}{BOLD}{clean_tier}{RESET}"
+
+
+def pdb_check(game_query: str):
+    """Search game, handle interactive selections, and format results."""
+    print(f"\n{DIM}Searching Steam for '{game_query}'...{RESET}")
+
+    games = search_steam_games(game_query)
+
+    if not games:
+        print(f"\033[91mCould not find any game matching '{game_query}' on Steam.{RESET}\n")
+        return
+
+    # Handle multiple choices
+    selected_game = None
+    if len(games) == 1:
+        selected_game = games[0]
+        print(f"Found: {BOLD}{selected_game['name']}{RESET} ({DIM}App ID: {selected_game['id']}{RESET})")
+    else:
+        print(f"\n{BOLD}Found {len(games)} matching games for '{game_query}':{RESET}")
+        max_display = min(len(games), 10)
+        for idx, g in enumerate(games[:max_display], 1):
+            print(f"  {DIM}[{idx}]{RESET} {BOLD}{g['name']}{RESET} ({DIM}App ID: {g['id']}{RESET})")
+
+        choice = input(f"\nSelect a game [1-{max_display}] (Press Enter for #1): ").strip()
+
+        if choice.isdigit() and 1 <= int(choice) <= max_display:
+            selected_game = games[int(choice) - 1]
+        else:
+            selected_game = games[0]
+
+        print(f"\nSelected: {BOLD}{selected_game['name']}{RESET} ({DIM}App ID: {selected_game['id']}{RESET})")
+
+    app_id = selected_game["id"]
+    game_title = selected_game["name"]
+    protondb_web_url = f"https://www.protondb.com/app/{app_id}"
+
+    print(f"{DIM}Fetching reports (with local caching)...{RESET}")
+    reports = get_community_reports(app_id)
+
+    if not reports:
+        print(f"\033[93mNo evaluation reports available for this title.{RESET}\n")
+        print(f" Web Link : {UNDERLINE}{protondb_web_url}{RESET}\n")
+        return
+
+    # Aggregate rating counts
+    ratings_count = {}
+    for report in reports:
+        rating = report.get("rating", "unknown").upper()
+        ratings_count[rating] = ratings_count.get(rating, 0) + 1
+
+    print("\n" + "\033[36m=\033[0m" * 50)
+    print(f" {BOLD}ProtonDB Status:{RESET} {BOLD}{game_title}{RESET}")
+    print("\033[36m=\033[0m" * 50)
+    print(f" Total Reports Analyzed : {BOLD}{len(reports)}{RESET}")
+    print(" Rating Breakdown:")
+
+    for rating, count in sorted(ratings_count.items(), key=lambda x: x[1], reverse=True):
+        formatted_rating = colorize_tier(rating)
+        print(f"   • {formatted_rating:<20}: {BOLD}{count}{RESET} reports")
+
+    # Display most recent report sample
+    if reports:
+        latest = reports[0]
+        latest_rating = colorize_tier(latest.get("rating", "N/A"))
+
+        print("-" * 50)
+        print(" Latest Submission Sample:")
+        print(f"   • Rating         : {latest_rating}")
+        print(f"   • Proton Version : {BOLD}{latest.get('protonVersion', 'N/A')}{RESET}")
+        print(f"   • OS / GPU Driver: {latest.get('os', 'N/A')} / {latest.get('gpuDriver', 'N/A')}")
+
+        notes = latest.get("notes")
+        if notes:
+            clean_notes = notes.replace("\n", " ")[:180]
+            print(f"   • Notes          : {DIM}{clean_notes}...{RESET}")
+
+    print("-" * 50)
+    print(f" Direct Web Link : \033[34m{UNDERLINE}{protondb_web_url}{RESET}")
+    print("\033[36m=\033[0m" * 50 + "\n")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        query = " ".join(sys.argv[1:])
+    else:
+        query = input("Enter game title: ")
+
+    if query.strip():
+        pdb_check(query)

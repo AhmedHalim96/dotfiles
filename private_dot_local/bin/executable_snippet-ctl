@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import subprocess
+import re
+import sys
+import time
+from pathlib import Path
+
+
+# --- Configuration ---
+SNIPPET_DIR = Path.home() / ".local/share/snippets"
+SNIPPET_DIR.mkdir(parents=True, exist_ok=True)
+CONFIG_DIR = Path.home() / ".config/snippet-ctl"
+CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+
+
+default_config = {
+    "editor": "nvim",
+    "default_format": "txt"
+}
+
+# load config
+def load_config():
+    config_path = CONFIG_DIR / "config.json"
+    if config_path.exists():
+        with open(config_path, 'r') as f:
+            return json.load(f) 
+    #create default config file
+    with open(config_path, 'w') as f:  
+        json.dump(default_config, f)
+    return {}
+
+def verify_config(config):
+    if "editor" not in config:
+        subprocess.run(["notify-send", "snippet-ctl", "Editor not found. Using nvim..."])
+        config["editor"] = "nvim"
+    if "default_format" not in config:
+        subprocess.run(["notify-send", "snippet-ctl", "Default format not found. Using txt..."])
+        config["default_format"] = "txt"
+    return config
+
+config = load_config()
+config = verify_config(config)  
+
+def resolve_json_snippet(path):
+    """Parses JSON and executes placeholder commands."""
+    try:
+        with open(path, 'r') as f:
+            data = json.load(f)
+        
+        snippet_text = data.get("snippet", "")
+        vars_dict = data.get("vars", {})
+
+        # Find all placeholders like ${{name}}
+        placeholders = re.findall(r"\$\{\{(.*?)\}\}", snippet_text)
+        
+        for key in placeholders:
+            if key in vars_dict:
+                cmd = vars_dict[key]
+                try:
+                    # Run shell command and strip trailing newline
+                    result = subprocess.check_output(cmd, shell=True, text=True, executable='/bin/zsh').strip()
+                    snippet_text = snippet_text.replace(f"${{{{{key}}}}}", result)
+                except subprocess.CalledProcessError:
+                    snippet_text = snippet_text.replace(f"${{{{{key}}}}}", f"[Err: {key}]")
+        return snippet_text
+    except (json.JSONDecodeError, KeyError):
+        return f"Error: Invalid JSON in {path.name}"
+
+
+def add_snippet(identifier=None, force_json=False, force_txt=False, editor=None):
+    if not identifier:
+        identifier = input("Enter snippet identifier (e.g., :test): ")
+    
+    name = identifier.lstrip(':')
+    editor = editor or config["editor"]
+    
+    # Determine format based on flags or prompt
+    if force_json or  config["default_format"] == "json":
+        ext = "json"
+    elif force_txt or config["default_format"] == "txt":
+        ext = "txt"
+    else:
+        choice = input("Format? [t]xt (simple) or [j]son (advanced) [Default: t]: ").lower()
+        ext = "json" if choice == 'j' else "txt"
+    
+    path = SNIPPET_DIR / f"{name}.{ext}"
+    
+    if path.exists():
+        print(f"Error: {path.name} already exists.")
+        return
+
+    if ext == "json":
+        template = {"snippet": "Value: ${{cmd}}", "vars": {"cmd": "whoami"}}
+        path.write_text(json.dumps(template, indent=4))
+    else:
+        path.touch()
+
+    subprocess.run([editor, str(path)])
+    print(f"Saved: {path.name}")
+
+def edit_snippet(identifier, editor=None):
+    name = identifier.lstrip(':')
+    path = next(SNIPPET_DIR.glob(f"{name}.*"), None)
+    editor = editor or config["editor"]
+    
+    if not path:
+        print(f"Error: Snippet '{identifier}' not found.")
+        return
+    subprocess.run([editor, str(path)])
+
+def remove_snippet(identifier):
+    name = identifier.lstrip(':')
+    path = next(SNIPPET_DIR.glob(f"{name}.*"), None)
+    
+    if not path or not path.exists():
+        print(f"Error: Snippet '{identifier}' not found.")
+        return
+    
+    if input(f"Delete {path.name}? [y/N]: ").lower() == 'y':
+        path.unlink()
+        print("Deleted.")
+
+def execute_snippet(identifier):
+    name = identifier.lstrip(':')
+    path = next(SNIPPET_DIR.glob(f"{name}.*"), None)
+    
+    if not path or not path.exists():
+        print(f"Error: Snippet '{identifier}' not found.")
+        return
+    
+    if path.suffix == ".json":
+        final_text = resolve_json_snippet(path)
+    else:
+        final_text = path.read_text()
+
+    final_text = final_text.strip()
+    # Output to clipboard and active window
+    subprocess.run(["wl-copy", '--'], input=final_text, text=True)
+    time.sleep(0.1)
+    subprocess.run(["wtype", '--',final_text])
+
+def list_and_execute():
+    files = list(SNIPPET_DIR.glob("*.json")) + list(SNIPPET_DIR.glob("*.txt"))
+    if not files:
+        print("No snippets found.")
+        return
+
+    mapping = {f"{f.stem}": f for f in files}
+    input_str = "\n".join(mapping.keys())
+    
+    try:
+        selection = subprocess.check_output(
+            ["walker", "-p", "Snippets:", "--dmenu"],
+            input=input_str, text=True
+        ).strip()
+        
+        path = mapping.get(selection)
+        if not path: return
+
+        execute_snippet(path.stem)
+        
+    except subprocess.CalledProcessError:
+        pass
+
+def edit_config(editor=None):
+    editor = editor or config["editor"]
+    subprocess.run([editor, str(CONFIG_DIR / "config.json")])
+
+def main():
+    parser = argparse.ArgumentParser(description="Hybrid Snippet Manager")
+    subparsers = parser.add_subparsers(dest="command")
+
+    # Add Command with Flags
+    p_run = subparsers.add_parser("run")
+    p_run.add_argument("id")
+    p_add = subparsers.add_parser("add")
+    p_add.add_argument("id", nargs="?")
+    p_add.add_argument("-j", "--json", action="store_true", help="Force JSON format")
+    p_add.add_argument("-t", "--txt", action="store_true", help="Force TXT format")
+    p_add.add_argument("-E", "--editor", help="set editor")
+    p_edit = subparsers.add_parser("edit")
+    p_edit.add_argument("id")
+    p_edit.add_argument("-E", "--editor", help="set editor")
+    subparsers.add_parser("remove").add_argument("id")
+    subparsers.add_parser("list")
+    p_conf = subparsers.add_parser("edit-config")
+    p_conf.add_argument("-E", "--editor", help="set editor")
+
+    args = parser.parse_args()
+
+
+    if args.command == "add":
+        add_snippet(args.id, args.json, args.txt, args.editor)
+    elif args.command == "edit":
+        edit_snippet(args.id, args.editor)
+    elif args.command == "remove":
+        remove_snippet(args.id)
+    elif args.command == "list":
+        list_and_execute()
+    elif args.command == "edit-config":
+        edit_config(args.editor)
+    elif args.command == "run":
+        execute_snippet(args.id)
+    else:
+        parser.print_help()
+
+if __name__ == "__main__":
+    main()

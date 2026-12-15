@@ -1,0 +1,629 @@
+#!/usr/bin/env python3
+"""
+screenshot.py — Wayland super-screenshot tool
+----------------------------------------------
+Usage:
+  screenshot.py              → open dmenu interactive menu
+  screenshot.py <mode>       → run mode directly (skips menu)
+  screenshot.py --help       → show this help
+
+Modes (usable as CLI args or via the menu):
+  fullscreen      Capture all monitors
+  region          Draw a region with the region selector
+  window          Capture the focused window (requires window_info_cmd)
+  freeze          Freeze screen then capture fullscreen
+  freeze-region   Freeze screen then draw a region
+  annotate        Capture fullscreen then open in editor
+
+Flags (can be combined with any mode):
+  --monitor <name>    Capture a specific output (e.g. DP-1, HDMI-A-1)
+  --delay <seconds>   Wait N seconds before capturing (default: 0)
+  --no-edit           Skip editor step even if enabled in config
+  --no-notify         Suppress notification
+  --no-clipboard      Skip clipboard copy
+  --no-save           Discard file after editing (clipboard only)
+  --menu              Force the dmenu even if a mode was given
+
+Config file: ~/.config/screenshot/config.toml
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+
+# ── Optional TOML support (Python 3.11+ has tomllib built-in) ────────────────
+try:
+    import tomllib  # type: ignore
+except ImportError:
+    try:
+        import tomli as tomllib  # type: ignore  # pip install tomli
+    except ImportError:
+        tomllib = None  # type: ignore
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Default config — all values overridable via config.toml
+# ─────────────────────────────────────────────────────────────────────────────
+
+DEFAULTS: dict = {
+    # Paths
+    "save_dir": str(Path.home() / "Pictures" / "Screenshots"),
+
+    # Behaviour
+    "edit":               True,   # open editor after every capture
+    "notify":             True,
+    "clipboard":          True,
+    "delay":              0,
+    "format":             "png",  # png | jpg | webp  (jpg/webp need imagemagick_cmd)
+    "menu_dismiss_delay": 0.3,    # seconds to wait after menu closes before capturing
+
+    # ── Configurable external tools ──────────────────────────────────────────
+    # Screenshot / capture
+    "grim_cmd":      "grim",
+    "region_cmd":    "slurp -d",       # anything that outputs "X,Y WxH" to stdout
+    "freeze_cmd":    "wayfreeze",      # set to "" to disable freeze modes
+    "window_info_cmd": "mmsg get focusing-client",  # must return JSON with x/y/width/height
+
+    # Editor (opened after capture when edit = true)
+    # {input} and {output} are replaced with the filepath.
+    # satty example:   "satty --filename {input} --output-filename {output} --actions-on-enter save-to-file --early-exit"
+    # swappy example:  "swappy -f {input} -o {output}"
+    # gimp example:    "gimp {input}"   (set editor_writes_output = false)
+    "editor_cmd":           "satty --filename {input} --output-filename {output} --actions-on-enter save-to-file --early-exit",
+    "editor_writes_output": True,   # False for editors like GIMP that don't take an -o flag
+
+    # dmenu / launcher (must support reading newline-delimited items from stdin)
+    # fuzzel:  "fuzzel --dmenu --prompt {prompt}"
+    # wofi:    "wofi --dmenu --prompt {prompt}"
+    # rofi:    "rofi -dmenu -p {prompt}"
+    # bemenu:  "bemenu --prompt {prompt}"
+    "dmenu_cmd": "fuzzel --dmenu --prompt {prompt}",
+
+    # Clipboard
+    "clipboard_copy_cmd":  "wl-copy --type {mime}",   # {mime} → image/png or text/plain
+    "clipboard_paste_once_flag": "--paste-once",       # set to "" if your tool doesn't support it
+
+    # Notifications
+    "notify_cmd": "notify-send --app-name {app} --urgency normal --icon {icon} {summary} {body}",
+
+    # Format conversion (only used when format != png)
+    "imagemagick_cmd": "convert {input} {output}",
+}
+
+APP_NAME = "Screenshot"
+ICON_NAME = "camera-photo"
+
+# Global handle to the long-lived clipboard image process
+_wl_copy_proc: subprocess.Popen | None = None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Config
+# ─────────────────────────────────────────────────────────────────────────────
+
+def load_config() -> dict:
+    cfg = dict(DEFAULTS)
+    config_path = Path.home() / ".config" / "screenshot" / "config.toml"
+
+    # Auto-create default config on first run
+    if not config_path.exists():
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(DEFAULT_CONFIG_TEXT)
+
+    if tomllib is None:
+        print("[warn] TOML support not available. Install Python 3.11+ or: pip install tomli",
+              file=sys.stderr)
+        return cfg
+
+    with open(config_path, "rb") as f:
+        data = tomllib.load(f)
+    cfg.update(data.get("screenshot", {}))
+    return cfg
+
+
+DEFAULT_CONFIG_TEXT = """\
+[screenshot]
+# ── Paths ─────────────────────────────────────────────────────────────────────
+save_dir = "~/Pictures/Screenshots"
+
+# ── Behaviour ─────────────────────────────────────────────────────────────────
+edit               = true   # open editor after every capture
+notify             = true
+clipboard          = true
+delay              = 0      # extra seconds to wait before capturing (shows countdown)
+format             = "png"  # png | jpg | webp  (jpg/webp require imagemagick_cmd)
+menu_dismiss_delay = 0.3    # seconds to wait after menu closes so it clears the screen
+
+# ── External tools ────────────────────────────────────────────────────────────
+
+# Capture tools
+grim_cmd         = "grim"
+region_cmd       = "slurp -d"
+freeze_cmd       = "wayfreeze"
+window_info_cmd  = "mmsg get focusing-client"
+
+# Editor — {input} and {output} are replaced with the file path.
+# satty (default):
+editor_cmd           = "satty --filename {input} --output-filename {output} --actions-on-enter save-to-file --early-exit"
+editor_writes_output = true
+
+# swappy alternative:
+# editor_cmd           = "swappy -f {input} -o {output}"
+# editor_writes_output = true
+
+# GIMP (doesn't write to -o, just opens the file):
+# editor_cmd           = "gimp {input}"
+# editor_writes_output = false
+
+# dmenu / launcher — {prompt} is replaced with the menu title.
+# rofi (default):
+dmenu_cmd = "rofi -dmenu -p {prompt}"
+
+# wofi alternative:
+# dmenu_cmd = "wofi --dmenu --prompt {prompt}"
+
+# rofi alternative:
+# dmenu_cmd = "rofi -dmenu -p {prompt}"
+
+# bemenu alternative:
+# dmenu_cmd = "bemenu --prompt {prompt}"
+
+# Clipboard — {mime} is replaced with the MIME type.
+clipboard_copy_cmd        = "wl-copy --type {mime}"
+clipboard_paste_once_flag = "--paste-once"
+
+# Notifications — tokens: {app} {icon}  (summary and body are appended automatically)
+notify_cmd = "notify-send --app-name {app} --urgency normal --icon {icon}"
+
+# Format conversion (only used when format != png) — {input} / {output} tokens.
+imagemagick_cmd = "convert {input} {output}"
+"""
+
+
+def write_default_config() -> None:
+    config_path = Path.home() / ".config" / "screenshot" / "config.toml"
+    if config_path.exists():
+        print(f"Config already exists at {config_path}")
+        return
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(DEFAULT_CONFIG_TEXT)
+    print(f"Default config written to {config_path}")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Tool helpers — build commands from config templates
+# ─────────────────────────────────────────────────────────────────────────────
+
+def tool(cfg: dict, key: str, **tokens: str) -> list[str]:
+    """
+    Expand a config command template and return it as a list of strings.
+    e.g. tool(cfg, "dmenu_cmd", prompt="Mode: ") → ["rofi", "-dmenu", "-p", "Mode: "]
+    """
+    template: str = cfg[key]
+    for k, v in tokens.items():
+        template = template.replace("{" + k + "}", v)
+    return shlex.split(template)
+
+
+def run(*cmd: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, check=check, capture_output=capture, text=True)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Notification
+# ─────────────────────────────────────────────────────────────────────────────
+
+def notify(cfg: dict, summary: str, body: str = "", icon: str = "") -> None:
+    """
+    Send a desktop notification. Summary and body are passed as separate
+    list arguments so spaces in file paths never break the command.
+    We use run() (blocking) rather than Popen so the notification is
+    guaranteed to be delivered before the script exits.
+    """
+    icon = icon or ICON_NAME
+    # Build base flags from notify_cmd but strip the {summary}/{body} tokens —
+    # those are appended as proper list items below to handle spaces safely.
+    template: str = cfg.get("notify_cmd",
+        "notify-send --app-name {app} --urgency normal --icon {icon}")
+    # Remove any leftover {summary}/{body} placeholders from the template
+    for tok in ("{summary}", "{body}"):
+        template = template.replace(tok, "").strip()
+    base_cmd = shlex.split(
+        template.replace("{app}", APP_NAME).replace("{icon}", icon)
+    )
+    cmd = base_cmd + [summary]
+    if body:
+        cmd += [body]
+    try:
+        # Brief timeout so a broken notify-send never hangs the script
+        subprocess.run(cmd, timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        pass
+    except subprocess.TimeoutExpired:
+        pass
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# dmenu
+# ─────────────────────────────────────────────────────────────────────────────
+
+def dmenu(cfg: dict, prompt: str, options: list[str]) -> str | None:
+    """Show the configured dmenu and return the selected item, or None."""
+    cmd = tool(cfg, "dmenu_cmd", prompt=f"{prompt}: ")
+    result = subprocess.run(
+        cmd,
+        input="\n".join(options),
+        capture_output=True,
+        text=True,
+    )
+    choice = result.stdout.strip()
+    return choice if choice else None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Clipboard
+# ─────────────────────────────────────────────────────────────────────────────
+
+def copy_to_clipboard(cfg: dict, filepath: Path) -> None:
+    """Copy path (history entry) then image (active entry) to clipboard."""
+    global _wl_copy_proc
+
+    if _wl_copy_proc and _wl_copy_proc.poll() is None:
+        _wl_copy_proc.terminate()
+
+    paste_once_flag = cfg.get("clipboard_paste_once_flag", "--paste-once").strip()
+
+    # 1. Path as text/plain — exits immediately, lands in clipboard history
+    try:
+        base_cmd = tool(cfg, "clipboard_copy_cmd", mime="text/plain")
+        if paste_once_flag:
+            # Insert the flag right after the binary
+            base_cmd = [base_cmd[0], paste_once_flag] + base_cmd[1:]
+        subprocess.Popen(base_cmd, stdin=subprocess.PIPE).communicate(
+            str(filepath).encode()
+        )
+    except FileNotFoundError as e:
+        print(f"[warn] Clipboard copy command not found: {e}", file=sys.stderr)
+
+    time.sleep(0.1)
+
+    # 2. Image — background daemon, stays alive as the active clipboard entry
+    try:
+        img_cmd = tool(cfg, "clipboard_copy_cmd", mime="image/png")
+        f = open(filepath, "rb")
+        _wl_copy_proc = subprocess.Popen(img_cmd, stdin=f)
+        f.close()
+    except FileNotFoundError as e:
+        print(f"[warn] Clipboard copy command not found: {e}", file=sys.stderr)
+    except OSError as e:
+        print(f"[warn] Could not copy image: {e}", file=sys.stderr)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Editor
+# ─────────────────────────────────────────────────────────────────────────────
+
+def edit_file(cfg: dict, filepath: Path) -> bool:
+    """
+    Open the configured editor. Returns True if the file was saved / modified,
+    False if the user discarded without saving.
+    """
+    cmd = tool(cfg, "editor_cmd",
+               input=str(filepath),
+               output=str(filepath))
+    mtime_before = filepath.stat().st_mtime if filepath.exists() else 0
+    try:
+        subprocess.run(cmd, check=False)
+    except FileNotFoundError:
+        print(f"[warn] Editor not found: {cmd[0]} — skipping edit step", file=sys.stderr)
+        return True
+
+    if not cfg.get("editor_writes_output", True):
+        # Editor like GIMP doesn't auto-save to output path — treat as saved
+        return True
+
+    mtime_after = filepath.stat().st_mtime if filepath.exists() else 0
+    return mtime_after != mtime_before or mtime_before != 0
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Format conversion
+# ─────────────────────────────────────────────────────────────────────────────
+
+def convert_format(cfg: dict, src: Path, fmt: str) -> Path:
+    if fmt == "png":
+        return src
+    dst = src.with_suffix(f".{fmt}")
+    try:
+        cmd = tool(cfg, "imagemagick_cmd", input=str(src), output=str(dst))
+        run(*cmd)
+        src.unlink()
+    except (FileNotFoundError, subprocess.CalledProcessError) as e:
+        print(f"[warn] Format conversion failed, keeping PNG: {e}", file=sys.stderr)
+        return src
+    return dst
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
+def make_filepath(cfg: dict, fmt: str = "png") -> Path:
+    save_dir = Path(cfg["save_dir"]).expanduser()
+    save_dir.mkdir(parents=True, exist_ok=True)
+    return save_dir / f"{datetime.now():%Y%m%d_%H%M%S}.{fmt}"
+
+
+def list_monitors() -> list[str]:
+    try:
+        result = subprocess.run(["grim", "-l"], capture_output=True, text=True, check=True)
+        return [l.strip() for l in result.stdout.splitlines() if l.strip()]
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        pass
+    try:
+        result = subprocess.run(["swaymsg", "-t", "get_outputs"],
+                                capture_output=True, text=True, check=True)
+        return [o["name"] for o in json.loads(result.stdout) if o.get("active")]
+    except (FileNotFoundError, subprocess.CalledProcessError, json.JSONDecodeError):
+        return []
+
+
+def countdown(cfg: dict, seconds: int) -> None:
+    for i in range(seconds, 0, -1):
+        notify(cfg, f"Screenshot in {i}…")
+        time.sleep(1)
+
+
+def grim_cmd(cfg: dict, filepath: Path, monitor: str | None = None) -> list[str]:
+    cmd = shlex.split(cfg["grim_cmd"])
+    if monitor:
+        cmd += ["-o", monitor]
+    cmd += [str(filepath)]
+    return cmd
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Post-capture pipeline
+# ─────────────────────────────────────────────────────────────────────────────
+
+def after_capture(filepath: Path, cfg: dict, opts: argparse.Namespace, summary: str) -> None:
+    # Edit
+    if cfg["edit"] and not opts.no_edit:
+        saved = edit_file(cfg, filepath)
+        if not saved:
+            print("Edit cancelled — discarding capture.")
+            if filepath.exists():
+                filepath.unlink()
+            return
+
+    # Format conversion
+    filepath = convert_format(cfg, filepath, cfg.get("format", "png"))
+
+    # Clipboard
+    if cfg["clipboard"] and not opts.no_clipboard:
+        copy_to_clipboard(cfg, filepath)
+
+    # Notify
+    if cfg["notify"] and not opts.no_notify:
+        icon = str(filepath) if filepath.exists() else ICON_NAME
+        notify(cfg, summary, str(filepath), icon=icon)
+
+    # --no-save: clipboard only, discard file
+    if opts.no_save and filepath.exists():
+        filepath.unlink()
+        print("Captured to clipboard only (file discarded).")
+    else:
+        print(f"Saved: {filepath}")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Wayfreeze context manager
+# ─────────────────────────────────────────────────────────────────────────────
+
+class Wayfreeze:
+    def __init__(self, cfg: dict):
+        self._cmd = shlex.split(cfg.get("freeze_cmd", "wayfreeze"))
+        self._fifo = None
+        self._proc = None
+
+    def __enter__(self):
+        self._fifo = Path(tempfile.mktemp(suffix=".fifo"))
+        os.mkfifo(self._fifo)
+        self._proc = subprocess.Popen(
+            self._cmd + [
+                "--after-freeze-timeout", "100",
+                "--after-freeze-cmd", f"echo > {self._fifo}",
+            ]
+        )
+        with open(self._fifo, "r") as fp:
+            fp.read(1)
+        return self
+
+    def __exit__(self, *_):
+        if self._proc and self._proc.poll() is None:
+            self._proc.kill()
+        if self._fifo and self._fifo.exists():
+            self._fifo.unlink()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Capture modes
+# ─────────────────────────────────────────────────────────────────────────────
+
+def capture_fullscreen(filepath: Path, cfg: dict, opts: argparse.Namespace) -> None:
+    run(*grim_cmd(cfg, filepath, opts.monitor))
+    after_capture(filepath, cfg, opts, "Fullscreen screenshot")
+
+
+def capture_region(filepath: Path, cfg: dict, opts: argparse.Namespace) -> None:
+    region_cmd = shlex.split(cfg["region_cmd"])
+    result = subprocess.run(region_cmd, capture_output=True, text=True)
+    geometry = result.stdout.strip()
+    if not geometry:
+        sys.exit(1)
+    run(*shlex.split(cfg["grim_cmd"]), "-g", geometry, str(filepath))
+    after_capture(filepath, cfg, opts, "Region screenshot")
+
+
+def capture_window(filepath: Path, cfg: dict, opts: argparse.Namespace) -> None:
+    win_cmd = shlex.split(cfg["window_info_cmd"])
+    result = subprocess.run(win_cmd, capture_output=True, text=True, check=True)
+    client = json.loads(result.stdout)
+    geometry = f"{client['x']},{client['y']} {client['width']}x{client['height']}"
+    if not geometry.strip():
+        sys.exit(1)
+    run(*shlex.split(cfg["grim_cmd"]), "-g", geometry, str(filepath))
+    after_capture(filepath, cfg, opts, "Window screenshot")
+
+
+def capture_freeze(filepath: Path, cfg: dict, opts: argparse.Namespace) -> None:
+    with Wayfreeze(cfg):
+        run(*grim_cmd(cfg, filepath, opts.monitor))
+    after_capture(filepath, cfg, opts, "Frozen fullscreen screenshot")
+
+
+def capture_freeze_region(filepath: Path, cfg: dict, opts: argparse.Namespace) -> None:
+    with Wayfreeze(cfg):
+        region_cmd = shlex.split(cfg["region_cmd"])
+        result = subprocess.run(region_cmd, capture_output=True, text=True)
+        geometry = result.stdout.strip()
+        if not geometry:
+            sys.exit(1)
+        run(*shlex.split(cfg["grim_cmd"]), "-g", geometry, str(filepath))
+    after_capture(filepath, cfg, opts, "Frozen region screenshot")
+
+
+def capture_annotate(filepath: Path, cfg: dict, opts: argparse.Namespace) -> None:
+    """Fullscreen capture, always forces the edit step."""
+    run(*grim_cmd(cfg, filepath, opts.monitor))
+    orig = cfg["edit"]
+    cfg["edit"] = True
+    after_capture(filepath, cfg, opts, "Annotated screenshot")
+    cfg["edit"] = orig
+
+
+MODES: dict[str, callable] = {
+    "fullscreen":    capture_fullscreen,
+    "region":        capture_region,
+    "window":        capture_window,
+    "freeze":        capture_freeze,
+    "freeze-region": capture_freeze_region,
+    "annotate":      capture_annotate,
+}
+
+MODE_LABELS = {
+    "󰹑  Fullscreen":      "fullscreen",
+    "  Region":           "region",
+    "  Window":           "window",
+    "󰕚  Freeze":          "freeze",
+    "󰕚  Freeze + Region": "freeze-region",
+    "󰸉  Annotate":        "annotate",
+}
+
+DELAY_LABELS = {
+    "  No delay":    0,
+    "  3 seconds":   3,
+    "  5 seconds":   5,
+    "  10 seconds": 10,
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Interactive menu
+# ─────────────────────────────────────────────────────────────────────────────
+
+def run_menu(cfg: dict, opts: argparse.Namespace) -> tuple[str, argparse.Namespace]:
+    # Mode
+    choice = dmenu(cfg, "Screenshot", list(MODE_LABELS.keys()))
+    if not choice:
+        sys.exit(0)
+    mode = MODE_LABELS.get(choice, choice)
+
+    # Monitor (only shown when >1 monitor detected)
+    monitors = list_monitors()
+    if monitors and len(monitors) > 1:
+        monitor_options = ["  All monitors"] + [f"  {m}" for m in monitors]
+        mon_choice = dmenu(cfg, "Monitor", monitor_options)
+        if mon_choice and "All monitors" not in mon_choice:
+            opts.monitor = mon_choice.strip()
+
+    # Delay
+    delay_choice = dmenu(cfg, "Delay", list(DELAY_LABELS.keys()))
+    if delay_choice and delay_choice in DELAY_LABELS:
+        cfg["delay"] = DELAY_LABELS[delay_choice]
+
+    # Edit toggle — label reflects configured editor name
+    editor_bin = shlex.split(cfg["editor_cmd"])[0]
+    edit_options = [f"  Yes, open in {editor_bin}", "  No, save directly"]
+    edit_choice = dmenu(cfg, "Edit after capture?", edit_options)
+    if edit_choice:
+        cfg["edit"] = "Yes" in edit_choice
+
+    return mode, opts
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CLI
+# ─────────────────────────────────────────────────────────────────────────────
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        description="Wayland super-screenshot tool",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__,
+    )
+    p.add_argument("mode", nargs="?", choices=list(MODES.keys()),
+                   help="Capture mode (omit to open menu)")
+    p.add_argument("--monitor",      "-m", default=None, help="Output name (e.g. DP-1)")
+    p.add_argument("--delay",        "-d", type=int, default=None, help="Delay in seconds")
+    p.add_argument("--no-edit",      action="store_true", help="Skip editor step")
+    p.add_argument("--no-notify",    action="store_true", help="Suppress notification")
+    p.add_argument("--no-clipboard", action="store_true", help="Skip clipboard copy")
+    p.add_argument("--no-save",      action="store_true", help="Discard file (clipboard only)")
+    p.add_argument("--menu",         action="store_true", help="Force interactive menu")
+    p.add_argument("--init-config",  action="store_true", help="Write default config and exit")
+    return p
+
+
+def main() -> None:
+    parser = build_parser()
+    opts = parser.parse_args()
+
+    if opts.init_config:
+        write_default_config()
+        return
+
+    cfg = load_config()
+
+    if opts.delay is not None:
+        cfg["delay"] = opts.delay
+
+    use_menu = opts.menu or opts.mode is None
+    if use_menu:
+        mode, opts = run_menu(cfg, opts)
+        # Give the compositor time to fully close the dmenu window before
+        # we capture, otherwise it may appear in the screenshot.
+        settle = float(cfg.get("menu_dismiss_delay", 0.3))
+        if settle > 0:
+            time.sleep(settle)
+    else:
+        mode = opts.mode
+
+    delay = cfg.get("delay", 0)
+    if delay and delay > 0:
+        countdown(cfg, int(delay))
+
+    filepath = make_filepath(cfg, fmt="png")
+    MODES[mode](filepath, cfg, opts)
+
+
+if __name__ == "__main__":
+    main()

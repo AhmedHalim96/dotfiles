@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 1. Update chezmoi tracked files from $HOME
+chezmoi re-add
+
+# 2. Check chezmoi source repository for changes
+SOURCE_DIR="$(chezmoi source-path)"
+cd "$SOURCE_DIR"
+
+if [[ -n $(git status --porcelain) ]]; then
+  git add -A
+  git commit -m "auto(dotfiles): periodic sync $(date +'%Y-%m-%d %H:%M')"
+  git push -q origin main || true
+fi

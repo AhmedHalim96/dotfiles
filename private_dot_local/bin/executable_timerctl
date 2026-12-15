@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+
+FIFO="/tmp/timer_cmd.fifo"
+STATUS_LOG="/tmp/timer_status.log"
+
+if [ ! -p "$FIFO" ]; then
+    echo "Error: timer-daemon is not running" >&2
+    exit 1
+fi
+
+send_cmd() { echo "$1" > "$FIFO"; }
+
+case "$1" in
+    toggle|skip|reset|reset_all|reload)
+        send_cmd "$1"
+        ;;
+    notify-toggle)
+        send_cmd "toggle_notify"
+        ;;
+    sound-toggle)
+        send_cmd "toggle_sound"
+        ;;
+    add)
+        send_cmd "add ${2:-60}"
+        ;;
+    sub)
+        send_cmd "add -${2:-60}"
+        ;;
+    status)
+        tail -n 1 "$STATUS_LOG" 2>/dev/null || echo '{"text": "󱎫 Timer", "dots": "● ○ ○ ○", "class": "idle"}'
+        ;;
+    *)
+        echo "timerctl commands:"
+        echo "  toggle         - Start / Pause / Resume"
+        echo "  skip           - Skip current period"
+        echo "  reset          - Reset current period"
+        echo "  reset_all      - Reset entire Pomodoro cycle"
+        echo "  notify-toggle  - Enable / Disable desktop notifications"
+        echo "  sound-toggle   - Enable / Disable audio chimes"
+        echo "  reload         - Reload ~/.config/timer.json"
+        ;;
+esac

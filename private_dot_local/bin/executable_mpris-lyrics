@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import re
+import sys
+from time import sleep
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import List, Optional, Tuple
+
+import dbus
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+CACHE_DIR = Path.home() / ".local" / "share" / "lyrics"
+
+# Priority list for dedicated music players (case-insensitive substring match)
+PREFERRED_PLAYERS = [
+    "spotify",
+    "strawberry",
+    "clementine",
+    "rhythmbox",
+    "amberol",
+    "audacious",
+    "cmus",
+    "mpd",
+    "vlc",
+    "mpv",
+]
+
+# Global state
+current_track_id: Optional[str] = None
+current_synced_lyrics: List[Tuple[float, str]] = []
+current_line_idx: int = -1
+active_player_service: Optional[str] = None
+PIPE_MODE: bool = False
+
+
+def log(msg: str, print_in_pipe: bool = False) -> None:
+    """Logs messages only in normal interactive mode (silent in pipe mode)."""
+    if not PIPE_MODE:
+        print(msg)
+    elif print_in_pipe:
+        print(msg, flush=True)
+
+
+def sanitize_filename(name: str) -> str:
+    return re.sub(r'[\\/*?:"<>|]', "", name).strip()
+
+
+def parse_lrc(lrc_text: str) -> List[Tuple[float, str]]:
+    parsed = []
+    pattern = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)")
+
+    for line in lrc_text.splitlines():
+        match = pattern.match(line.strip())
+        if match:
+            minutes = float(match.group(1))
+            seconds = float(match.group(2))
+            text = match.group(3).strip()
+            total_seconds = (minutes * 60.0) + seconds
+            parsed.append((total_seconds, text))
+
+    parsed.sort(key=lambda x: x[0])
+    return parsed
+
+
+def fetch_lyrics_lrclib(artist: str, title: str) -> Tuple[str, bool]:
+    params = urllib.parse.urlencode({"artist_name": artist, "track_name": title})
+    url = f"https://lrclib.net/api/get?{params}"
+    req = urllib.request.Request(url, headers={"User-Agent": "MPRISLyricsFetcher/1.0"})
+
+    try:
+        with urllib.request.urlopen(req) as response:
+            data = json.loads(response.read().decode("utf-8"))
+            if data.get("syncedLyrics"):
+                return data["syncedLyrics"].strip(), True
+            if data.get("plainLyrics"):
+                return data["plainLyrics"].strip(), False
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise ValueError(f"LRCLIB HTTP Error: {e.code}")
+
+    query = urllib.parse.quote(f"{artist} {title}")
+    search_url = f"https://lrclib.net/api/search?q={query}"
+    search_req = urllib.request.Request(search_url, headers={"User-Agent": "MPRISLyricsFetcher/1.0"})
+
+    try:
+        with urllib.request.urlopen(search_req) as response:
+            results = json.loads(response.read().decode("utf-8"))
+            for item in results:
+                if item.get("syncedLyrics"):
+                    return item["syncedLyrics"].strip(), True
+                if item.get("plainLyrics"):
+                    return item["plainLyrics"].strip(), False
+    except Exception:
+        pass
+
+    raise ValueError("No lyrics found on LRCLIB.")
+
+
+def get_lyrics_data(artist: str, title: str) -> Tuple[str, bool]:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    lrc_cache = CACHE_DIR / f"{sanitize_filename(artist)} - {sanitize_filename(title)}.lrc"
+    txt_cache = CACHE_DIR / f"{sanitize_filename(artist)} - {sanitize_filename(title)}.txt"
+
+    if lrc_cache.is_file():
+        log(f"[Cache Hit] Synced lyrics from: {lrc_cache.name}")
+        return lrc_cache.read_text(encoding="utf-8"), True
+
+    if txt_cache.is_file():
+        log(f"[Cache Hit] Plain lyrics from: {txt_cache.name}")
+        return txt_cache.read_text(encoding="utf-8"), False
+
+    log("[Cache Miss] Fetching from LRCLIB...")
+    lyrics_text, is_synced = fetch_lyrics_lrclib(artist, title)
+
+    target_file = lrc_cache if is_synced else txt_cache
+    target_file.write_text(lyrics_text, encoding="utf-8")
+
+    return lyrics_text, is_synced
+
+
+def get_player_rank(candidate: dict) -> Tuple[int, int, int]:
+    player_name = candidate["player"].lower()
+    status = candidate["status"]
+
+    pref_idx = 999
+    for idx, pref in enumerate(PREFERRED_PLAYERS):
+        if pref in player_name:
+            pref_idx = idx
+            break
+
+    is_preferred = 0 if pref_idx < 999 else 1
+    is_playing = 0 if status == "Playing" else 1
+
+    return (is_preferred, is_playing, pref_idx)
+
+
+def get_active_playing_player(bus: dbus.SessionBus) -> Optional[Tuple[str, str, str, str]]:
+    candidates = []
+
+    for service in bus.list_names():
+        if not service.startswith("org.mpris.MediaPlayer2."):
+            continue
+
+        try:
+            player = bus.get_object(service, "/org/mpris/MediaPlayer2")
+            props = dbus.Interface(player, dbus_interface="org.freedesktop.DBus.Properties")
+
+            status = str(props.Get("org.mpris.MediaPlayer2.Player", "PlaybackStatus"))
+            metadata = props.Get("org.mpris.MediaPlayer2.Player", "Metadata")
+
+            title = str(metadata.get("xesam:title", "")).strip()
+            artist_raw = metadata.get("xesam:artist", "")
+
+            if isinstance(artist_raw, (list, dbus.Array)):
+                artist = ", ".join(map(str, artist_raw)).strip()
+            else:
+                artist = str(artist_raw).strip()
+
+            if artist and title:
+                player_name = service.replace("org.mpris.MediaPlayer2.", "")
+                candidates.append({
+                    "status": status,
+                    "artist": artist,
+                    "title": title,
+                    "player": player_name,
+                    "service": str(service)
+                })
+        except Exception:
+            continue
+
+    if not candidates:
+        return None
+
+    candidates.sort(key=get_player_rank)
+    best = candidates[0]
+    return best["artist"], best["title"], best["player"], best["service"]
+
+
+def get_player_position_seconds(bus: dbus.SessionBus, service_name: str) -> float:
+    try:
+        player = bus.get_object(service_name, "/org/mpris/MediaPlayer2")
+        props = dbus.Interface(player, dbus_interface="org.freedesktop.DBus.Properties")
+        pos_us = props.Get("org.mpris.MediaPlayer2.Player", "Position")
+        return float(pos_us) / 1_000_000.0
+    except Exception:
+        return 0.0
+
+
+def sync_timer_callback() -> bool:
+    global current_synced_lyrics, current_line_idx, active_player_service
+
+    if not current_synced_lyrics or not active_player_service:
+        return True
+
+    bus = dbus.SessionBus()
+    pos_sec = get_player_position_seconds(bus, active_player_service)
+
+    new_idx = -1
+    for i, (timestamp, text) in enumerate(current_synced_lyrics):
+        if pos_sec >= timestamp:
+            new_idx = i
+        else:
+            break
+
+    if new_idx != current_line_idx:
+        current_line_idx = new_idx
+        if current_line_idx >= 0:
+            timestamp, line_text = current_synced_lyrics[current_line_idx]
+
+            # Only output if the line contains non-empty lyric text
+            if line_text.strip():
+                if PIPE_MODE:
+                    print(line_text, flush=True)
+                else:
+                    mins, secs = divmod(int(timestamp), 60)
+                    time_str = f"[{mins:02d}:{secs:02d}]"
+                    print(f"\033[1;36m{time_str}\033[0m \033[1m{line_text}\033[0m", flush=True)
+
+    return True
+
+
+def check_and_update_track(bus: dbus.SessionBus) -> None:
+    global current_track_id, current_synced_lyrics, current_line_idx, active_player_service
+
+    active = get_active_playing_player(bus)
+    if not active:
+        return
+
+    artist, title, player_name, service_name = active
+    track_id = f"{artist} - {title}"
+
+    if track_id == current_track_id:
+        return
+
+    current_track_id = track_id
+    active_player_service = service_name
+    current_line_idx = -1
+    current_synced_lyrics = []
+
+    #print("", flush=True)
+
+    log("=" * 60)
+    log(f" Now Playing {artist} - {title}", print_in_pipe=True)
+    log("=" * 60)
+
+    try:
+        lyrics_text, is_synced = get_lyrics_data(artist, title)
+
+        if is_synced:
+            current_synced_lyrics = parse_lrc(lyrics_text)
+            log("⏱️ Synced lyrics loaded")
+        else:
+            log("📄 Plain lyrics loaded")
+            # In pipe mode, non-synced plain lyrics produce no output on track switch
+
+    except Exception as err:
+        log(f"Error fetching lyrics: {err}")
+
+
+def on_properties_changed(interface_name, changed_properties, invalidated_properties):
+    if interface_name == "org.mpris.MediaPlayer2.Player":
+        if "Metadata" in changed_properties or "PlaybackStatus" in changed_properties:
+            bus = dbus.SessionBus()
+            check_and_update_track(bus)
+
+
+def main():
+    global PIPE_MODE
+
+    parser = argparse.ArgumentParser(description="MPRIS Synced Lyrics Streamer")
+    parser.add_argument(
+        "-p", "--pipe", action="store_true", help="Pipe mode: outputs clean lyrics only line-by-line"
+    )
+    args = parser.parse_args()
+    PIPE_MODE = args.pipe
+
+    DBusGMainLoop(set_as_default=True)
+    bus = dbus.SessionBus()
+
+    bus.add_signal_receiver(
+        handler_function=on_properties_changed,
+        signal_name="PropertiesChanged",
+        dbus_interface="org.freedesktop.DBus.Properties",
+        path="/org/mpris/MediaPlayer2",
+    )
+
+    log("🎧 Listening for MPRIS tracks with live lyric synchronization...")
+
+    check_and_update_track(bus)
+    GLib.timeout_add(150, sync_timer_callback)
+
+    loop = GLib.MainLoop()
+    try:
+        loop.run()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

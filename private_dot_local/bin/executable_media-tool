@@ -1,0 +1,836 @@
+#!/usr/bin/env python3
+import hashlib
+import os
+import shutil
+import sqlite3
+from collections import defaultdict
+from pathlib import Path
+from typing import Optional
+
+import typer
+from pymediainfo import MediaInfo
+from rich.console import Console
+from rich.panel import Panel
+from rich.progress import Progress, SpinnerColumn, TextColumn
+from rich.prompt import Confirm
+from rich.table import Table
+from rich.tree import Tree
+
+# --- Setup Constants and Directories ---
+app = typer.Typer(
+    help="CLI tool to calculate video duration, find duplicates, query media, and manage cache.",
+    add_completion=False,
+)
+cache_app = typer.Typer(help="Manage the video metadata cache.")
+query_app = typer.Typer(
+    help="Query video library by size, duration, extension, or corruption."
+)
+
+app.add_typer(cache_app, name="cache")
+app.add_typer(query_app, name="query")
+
+console = Console()
+
+VIDEO_EXTENSIONS = {
+    ".mp4",
+    ".mkv",
+    ".avi",
+    ".mov",
+    ".webm",
+    ".flv",
+    ".wmv",
+    ".m4v",
+}
+
+xdg_data = os.environ.get("XDG_DATA_HOME")
+CACHE_DIR = (
+    Path(xdg_data) / "video_duration"
+    if xdg_data
+    else Path.home() / ".local" / "share" / "video_duration"
+)
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+CACHE_DB = CACHE_DIR / "cache.db"
+
+
+# --- Path-Agnostic Cache Manager ---
+class Cache:
+    """SQLite cache manager using file size + partial header hashing for move-resilient lookups."""
+
+    def __init__(self, db_path: Path):
+        self.db_path = db_path
+        self.conn = sqlite3.connect(db_path)
+        self._init_db()
+
+    def _init_db(self):
+        with self.conn:
+            self.conn.execute("PRAGMA journal_mode=WAL;")
+            self.conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS video_cache (
+                    file_hash TEXT PRIMARY KEY,
+                    path_str TEXT,
+                    mtime REAL,
+                    size INTEGER,
+                    duration REAL
+                )
+                """
+            )
+            # Add index on (path_str, mtime, size) for O(1) instant stat lookups
+            self.conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_fast_lookup ON video_cache (path_str, mtime, size);"
+            )
+
+    def _compute_signature(self, file_path: Path) -> Optional[str]:
+        """Compute a fast content signature based on file size and the first 64KB header."""
+        try:
+            stat = file_path.stat()
+            hasher = hashlib.blake2b(digest_size=16)
+            hasher.update(stat.st_size.to_bytes(8, byteorder="big"))
+
+            with open(file_path, "rb") as f:
+                hasher.update(f.read(65536))
+
+            return hasher.hexdigest()
+        except OSError:
+            return None
+
+    def get(self, file_path: Path) -> Optional[float]:
+        try:
+            stat = file_path.stat()
+            path_str = str(file_path.resolve())
+            mtime = stat.st_mtime
+            size = stat.st_size
+        except OSError:
+            return None
+
+        cursor = self.conn.cursor()
+
+        # Tier 1: Lightning-fast stat lookup (No disk read!)
+        cursor.execute(
+            "SELECT duration FROM video_cache WHERE path_str = ? AND mtime = ? AND size = ?",
+            (path_str, mtime, size),
+        )
+        row = cursor.fetchone()
+        if row:
+            return row[0]
+
+        # Tier 2: File moved or modified? Fall back to BLAKE2b header signature
+        signature = self._compute_signature(file_path)
+        if not signature:
+            return None
+
+        cursor.execute(
+            "SELECT duration FROM video_cache WHERE file_hash = ?",
+            (signature,),
+        )
+        row = cursor.fetchone()
+        if row:
+            # Update path and mtime so future lookups hit Tier 1
+            with self.conn:
+                self.conn.execute(
+                    "UPDATE video_cache SET path_str = ?, mtime = ? WHERE file_hash = ?",
+                    (path_str, mtime, signature),
+                )
+            return row[0]
+
+        return None
+
+    def set(self, file_path: Path, duration: float):
+        signature = self._compute_signature(file_path)
+        if not signature:
+            return
+
+        try:
+            stat = file_path.stat()
+            path_str = str(file_path.resolve())
+            with self.conn:
+                self.conn.execute(
+                    """
+                    INSERT OR REPLACE INTO video_cache (file_hash, path_str, mtime, size, duration)
+                    VALUES (?, ?, ?, ?, ?)
+                """,
+                    (signature, path_str, stat.st_mtime, stat.st_size, duration),
+                )
+        except OSError:
+            pass
+    def clear(self) -> int:
+        with self.conn:
+            cursor = self.conn.execute("DELETE FROM video_cache")
+            return cursor.rowcount
+
+    def stats(self) -> tuple[int, int]:
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT COUNT(*) FROM video_cache")
+        count = cursor.fetchone()[0]
+        db_size = self.db_path.stat().st_size if self.db_path.exists() else 0
+        return count, db_size
+
+
+# --- Helper Functions ---
+def get_video_duration(file_path: Path, cache: Cache) -> tuple[float, bool]:
+    """Retrieve video duration using pymediainfo with fast cache lookups."""
+    cached_duration = cache.get(file_path)
+    if cached_duration is not None:
+        return cached_duration, True
+
+    try:
+        media_info = MediaInfo.parse(file_path)
+        for track in media_info.tracks:
+            if track.track_type == "General":
+                if track.duration:
+                    duration = float(track.duration) / 1000.0
+                    cache.set(file_path, duration)
+                    return duration, False
+        return 0.0, False
+    except Exception:
+        return 0.0, False
+
+
+def format_duration(seconds: float) -> str:
+    total_sec = int(round(seconds))
+    hours, remainder = divmod(total_sec, 3600)
+    minutes, secs = divmod(remainder, 60)
+
+    parts = []
+    if hours > 0:
+        parts.append(f"{hours} hour{'s' if hours != 1 else ''}")
+    if minutes > 0 or hours > 0:
+        parts.append(f"{minutes} min{'s' if minutes != 1 else ''}")
+    parts.append(f"{secs} sec{'s' if secs != 1 else ''}")
+
+    return " ".join(parts)
+
+
+def format_size(bytes_size: int) -> str:
+    for unit in ["B", "KB", "MB", "GB", "TB"]:
+        if bytes_size < 1024.0:
+            return f"{bytes_size:.2f} {unit}"
+        bytes_size /= 1024.0
+    return f"{bytes_size:.2f} PB"
+
+
+def collect_videos(
+    directory: Path, max_depth: int, exclude_dirs: Optional[list[str]] = None
+):
+    """Collect video files while filtering out quarantine/destination folders."""
+    base_depth = len(directory.resolve().parts)
+    files = (
+        directory.rglob("*")
+        if (max_depth < 0 or max_depth > 1)
+        else directory.glob("*")
+    )
+
+    exclude_set = {d.lower() for d in (exclude_dirs or [])}
+
+    for path in files:
+        if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS:
+            if any(part.lower() in exclude_set for part in path.parts):
+                continue
+
+            if max_depth >= 0:
+                current_depth = len(path.resolve().parts) - base_depth
+                if current_depth > max_depth:
+                    continue
+            yield path
+
+
+def export_markdown(
+    export_path: Path,
+    target_dir: Path,
+    video_records: list,
+    total_seconds: float,
+    total_bytes: int,
+    cache_hits: int,
+):
+    lines = [
+        "# Video Duration Report",
+        "",
+        f"- **Directory:** `{target_dir}`",
+        f"- **Total Files Processed:** {len(video_records)}",
+        f"- **Total Size:** {format_size(total_bytes)}",
+        f"- **Cache Hits:** {cache_hits}",
+        f"- **Total Duration:** {format_duration(total_seconds)}",
+        "",
+        "| Status | Relative Path | Size | Duration |",
+        "| :--- | :--- | :--- | :--- |",
+    ]
+
+    for rel_path, size_bytes, duration, is_cached in video_records:
+        status = "CACHE" if is_cached else "PROBED"
+        lines.append(
+            f"| {status} | `{rel_path}` | {format_size(size_bytes)} | {format_duration(duration)} |"
+        )
+
+    export_path.write_text("\n".join(lines), encoding="utf-8")
+
+
+from concurrent.futures import ThreadPoolExecutor
+
+def build_media_inventory(
+    directory: Path,
+    maxdepth: int,
+    cache: Cache,
+    exclude_dirs: Optional[list[str]] = None,
+    max_workers: int = 16,
+):
+    inventory = []
+    video_files = list(collect_videos(directory, maxdepth, exclude_dirs))
+
+    def process_file(video_path: Path):
+        duration, _ = get_video_duration(video_path, cache)
+        size_bytes = video_path.stat().st_size
+        return {
+            "path": video_path,
+            "rel_path": video_path.relative_to(directory),
+            "size": size_bytes,
+            "duration": duration,
+            "extension": video_path.suffix.lower(),
+        }
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        transient=True,
+    ) as progress:
+        task = progress.add_task(
+            description=f"Scanning {len(video_files)} videos in parallel...",
+            total=len(video_files),
+        )
+
+        # ThreadPoolExecutor parses files in parallel across threads
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = [executor.submit(process_file, p) for p in video_files]
+            for future in futures:
+                inventory.append(future.result())
+                progress.advance(task)
+
+    return inventory
+
+
+# --- Main CLI Commands ---
+@app.command()
+def summary(
+    directory: Path = typer.Argument(
+        Path("."), help="Target directory to scan"
+    ),
+    maxdepth: int = typer.Option(
+        1,
+        "--maxdepth",
+        "-m",
+        help="Search depth: 1 for current dir, >1 for nested, -1 for unlimited",
+    ),
+    no_cache: bool = typer.Option(
+        False, "--no-cache", help="Bypass reading from cache"
+    ),
+    export_md: Optional[Path] = typer.Option(
+        None,
+        "--export-md",
+        "-e",
+        help="Export video list and summary to a Markdown file",
+    ),
+):
+    """Scan directory, render tree-view of video durations and sizes, and optional MD export."""
+    target_dir = directory.resolve()
+    if not target_dir.is_dir():
+        console.print(
+            f"[bold red]Error:[/bold red] Directory '{target_dir}' does not exist."
+        )
+        raise typer.Exit(code=1)
+
+    cache = Cache(CACHE_DB)
+    depth_str = "Unlimited" if maxdepth < 0 else str(maxdepth)
+
+    console.print(
+        Panel.fit(
+            f"[bold blue]Scanning:[/bold blue] {target_dir}\n[bold blue]Max Depth:[/bold blue] {depth_str}",
+            title="Video Duration & Size Tree",
+        )
+    )
+
+    video_files = list(collect_videos(target_dir, maxdepth))
+
+    total_seconds = 0.0
+    total_bytes = 0
+    file_count = 0
+    cache_hits = 0
+
+    tree = Tree(f"[bold gold1]📁 {target_dir.name}[/bold gold1]")
+    tree_nodes = {target_dir: tree}
+    video_records = []
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        transient=True,
+    ) as progress:
+        task = progress.add_task(
+            description="Processing videos with MediaInfo...",
+            total=len(video_files),
+        )
+
+        for video_path in video_files:
+            progress.update(
+                task, description=f"Processing [bold]{video_path.name}[/bold]"
+            )
+
+            if no_cache:
+                duration, is_cached = get_video_duration(
+                    video_path, Cache(Path(":memory:"))
+                )
+                is_cached = False
+            else:
+                duration, is_cached = get_video_duration(video_path, cache)
+
+            if duration > 0:
+                size_bytes = video_path.stat().st_size
+                total_seconds += duration
+                total_bytes += size_bytes
+                file_count += 1
+                if is_cached:
+                    cache_hits += 1
+
+                rel_path = video_path.relative_to(target_dir)
+                video_records.append(
+                    (rel_path, size_bytes, duration, is_cached)
+                )
+
+                parent_dir = video_path.parent
+                folder_ancestors = []
+                curr = parent_dir
+                while curr != target_dir and curr not in tree_nodes:
+                    folder_ancestors.append(curr)
+                    curr = curr.parent
+
+                for folder in reversed(folder_ancestors):
+                    parent_node = tree_nodes[folder.parent]
+                    tree_nodes[folder] = parent_node.add(
+                        f"[bold blue]📁 {folder.name}[/bold blue]"
+                    )
+
+                node_parent = tree_nodes.get(parent_dir, tree)
+                status_badge = (
+                    "[dim green][CACHE][/dim green]"
+                    if is_cached
+                    else "[bold yellow][READ][/bold yellow]"
+                )
+                node_parent.add(
+                    f"🎬 {video_path.name} {status_badge} "
+                    f"[cyan]({format_size(size_bytes)})[/cyan] "
+                    f"[green]({format_duration(duration)})[/green]"
+                )
+
+    console.print(tree)
+
+    summary_panel = (
+        f"[bold]Total Videos Processed:[/bold] {file_count}\n"
+        f"[bold]Total Disk Usage:[/bold]       [cyan]{format_size(total_bytes)}[/cyan]\n"
+        f"[bold]Cache Hits:[/bold]             {cache_hits}\n"
+        f"[bold yellow]Total Duration:[/bold yellow]         {format_duration(total_seconds)}"
+    )
+    console.print(
+        Panel(summary_panel, title="Final Results", border_style="green")
+    )
+
+    if export_md:
+        export_markdown(
+            export_md,
+            target_dir,
+            video_records,
+            total_seconds,
+            total_bytes,
+            cache_hits,
+        )
+        console.print(
+            f"[bold green]Report exported successfully to:[/bold green] {export_md.resolve()}"
+        )
+
+
+@app.command()
+def duplicates(
+    directory: Path = typer.Argument(
+        Path("."), help="Target directory to scan for duplicate videos"
+    ),
+    maxdepth: int = typer.Option(
+        -1,
+        "--maxdepth",
+        "-m",
+        help="Search depth: 1 for current dir, >1 for nested, -1 for unlimited (default: -1)",
+    ),
+    delete: bool = typer.Option(
+        False,
+        "--delete",
+        "-d",
+        help="Permanently delete detected duplicate files instead of moving them",
+    ),
+    dest_folder: str = typer.Option(
+        "duplicates",
+        "--dest-folder",
+        "-f",
+        help="Subfolder name to move duplicates into (default: 'duplicates')",
+    ),
+):
+    """Scan for duplicate videos (by size and duration) and move or delete them."""
+    target_dir = directory.resolve()
+    if not target_dir.is_dir():
+        console.print(
+            f"[bold red]Error:[/bold red] Directory '{target_dir}' does not exist."
+        )
+        raise typer.Exit(code=1)
+
+    cache = Cache(CACHE_DB)
+    # Ignore the destination subfolder during scan
+    video_files = list(
+        collect_videos(
+            target_dir, maxdepth, exclude_dirs=[dest_folder, "corrupt_videos"]
+        )
+    )
+
+    size_duration_map = defaultdict(list)
+
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        transient=True,
+    ) as progress:
+        task = progress.add_task(
+            description="Hashing videos with MediaInfo...",
+            total=len(video_files),
+        )
+
+        for video_path in video_files:
+            progress.update(
+                task, description=f"Checking [bold]{video_path.name}[/bold]"
+            )
+            duration, _ = get_video_duration(video_path, cache)
+            if duration > 0:
+                file_size = video_path.stat().st_size
+                key = (file_size, round(duration, 2))
+                size_duration_map[key].append(video_path)
+
+    dup_groups = {k: v for k, v in size_duration_map.items() if len(v) > 1}
+
+    if not dup_groups:
+        console.print("[bold green]No duplicate videos found![/bold green]")
+        return
+
+    duplicates_list: list[Path] = []
+    tree = Tree("[bold red]⚠️ Duplicate Video Groups Found[/bold red]")
+
+    for (size, duration), files in dup_groups.items():
+        group_node = tree.add(
+            f"[bold yellow]Group (Size: {format_size(size)}, Duration: {format_duration(duration)})[/bold yellow]"
+        )
+        original = files[0]
+        group_node.add(
+            f"[bold green]KEEP:[/bold green] {original.relative_to(target_dir)}"
+        )
+
+        for dup in files[1:]:
+            duplicates_list.append(dup)
+            group_node.add(
+                f"[bold red]DUPLICATE:[/bold red] {dup.relative_to(target_dir)}"
+            )
+
+    console.print(tree)
+    console.print(
+        f"\n[bold yellow]Found {len(duplicates_list)} duplicate video file(s).[/bold yellow]"
+    )
+
+    action_name = "DELETE" if delete else f"MOVE to './{dest_folder}'"
+    confirm = Confirm.ask(
+        f"Do you want to [bold red]{action_name}[/bold red] these duplicate files?"
+    )
+
+    if not confirm:
+        console.print("Operation canceled.")
+        return
+
+    processed_count = 0
+    if delete:
+        for dup_path in duplicates_list:
+            try:
+                dup_path.unlink()
+                console.print(f"  [red]Deleted:[/red] {dup_path.name}")
+                processed_count += 1
+            except Exception as e:
+                console.print(
+                    f"  [bold red]Failed to delete {dup_path.name}:[/bold red] {e}"
+                )
+    else:
+        out_dir = target_dir / dest_folder
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for dup_path in duplicates_list:
+            try:
+                target_dest = out_dir / dup_path.name
+                if target_dest.exists():
+                    target_dest = (
+                        out_dir
+                        / f"{dup_path.stem}_{dup_path.parent.name}{dup_path.suffix}"
+                    )
+                shutil.move(str(dup_path), str(target_dest))
+                console.print(
+                    f"  [blue]Moved:[/blue] {dup_path.name} -> {target_dest.relative_to(target_dir)}"
+                )
+                processed_count += 1
+            except Exception as e:
+                console.print(
+                    f"  [bold red]Failed to move {dup_path.name}:[/bold red] {e}"
+                )
+
+    console.print(
+        f"\n[bold green]Successfully processed {processed_count} duplicate file(s).[/bold green]"
+    )
+
+
+# --- Query Subcommands ---
+@query_app.command("top-size")
+def query_top_size(
+    directory: Path = typer.Argument(Path("."), help="Target directory"),
+    limit: int = typer.Option(
+        10, "--limit", "-n", help="Number of files to output (default: 10)"
+    ),
+    maxdepth: int = typer.Option(-1, "--maxdepth", "-m", help="Search depth"),
+):
+    """Get the N largest video files in the directory."""
+    target_dir = directory.resolve()
+    cache = Cache(CACHE_DB)
+    inventory = build_media_inventory(
+        target_dir, maxdepth, cache, exclude_dirs=["duplicates", "corrupt_videos"]
+    )
+
+    inventory.sort(key=lambda x: x["size"], reverse=True)
+    top_items = inventory[:limit]
+
+    table = Table(title=f"Top {len(top_items)} Largest Videos")
+    table.add_column("Rank", style="bold yellow", justify="right")
+    table.add_column("Relative Path", style="cyan")
+    table.add_column("Size", style="magenta", justify="right")
+    table.add_column("Duration", style="green", justify="right")
+
+    for i, item in enumerate(top_items, start=1):
+        table.add_row(
+            str(i),
+            str(item["rel_path"]),
+            format_size(item["size"]),
+            format_duration(item["duration"]),
+        )
+
+    console.print(table)
+
+
+@query_app.command("top-duration")
+def query_top_duration(
+    directory: Path = typer.Argument(Path("."), help="Target directory"),
+    limit: int = typer.Option(
+        10, "--limit", "-n", help="Number of files to output (default: 10)"
+    ),
+    maxdepth: int = typer.Option(-1, "--maxdepth", "-m", help="Search depth"),
+):
+    """Get the N longest video files by duration."""
+    target_dir = directory.resolve()
+    cache = Cache(CACHE_DB)
+    inventory = build_media_inventory(
+        target_dir, maxdepth, cache, exclude_dirs=["duplicates", "corrupt_videos"]
+    )
+
+    inventory.sort(key=lambda x: x["duration"], reverse=True)
+    top_items = inventory[:limit]
+
+    table = Table(title=f"Top {len(top_items)} Longest Videos")
+    table.add_column("Rank", style="bold yellow", justify="right")
+    table.add_column("Relative Path", style="cyan")
+    table.add_column("Duration", style="green", justify="right")
+    table.add_column("Size", style="magenta", justify="right")
+
+    for i, item in enumerate(top_items, start=1):
+        table.add_row(
+            str(i),
+            str(item["rel_path"]),
+            format_duration(item["duration"]),
+            format_size(item["size"]),
+        )
+
+    console.print(table)
+
+
+@query_app.command("by-ext")
+def query_by_extension(
+    directory: Path = typer.Argument(Path("."), help="Target directory"),
+    maxdepth: int = typer.Option(-1, "--maxdepth", "-m", help="Search depth"),
+):
+    """Group duration and disk space usage by file extension."""
+    target_dir = directory.resolve()
+    cache = Cache(CACHE_DB)
+    inventory = build_media_inventory(
+        target_dir, maxdepth, cache, exclude_dirs=["duplicates", "corrupt_videos"]
+    )
+
+    ext_summary = defaultdict(lambda: {"count": 0, "size": 0, "duration": 0.0})
+    for item in inventory:
+        ext = item["extension"]
+        ext_summary[ext]["count"] += 1
+        ext_summary[ext]["size"] += item["size"]
+        ext_summary[ext]["duration"] += item["duration"]
+
+    table = Table(title="Media Library Breakdown by Extension")
+    table.add_column("Extension", style="bold yellow")
+    table.add_column("File Count", justify="right")
+    table.add_column("Total Size", style="magenta", justify="right")
+    table.add_column("Total Duration", style="green", justify="right")
+
+    for ext, stats in sorted(ext_summary.items(), key=lambda x: x[0]):
+        table.add_row(
+            ext,
+            str(stats["count"]),
+            format_size(stats["size"]),
+            format_duration(stats["duration"]),
+        )
+
+    console.print(table)
+
+
+@query_app.command("corrupt")
+def query_corrupt(
+    directory: Path = typer.Argument(Path("."), help="Target directory"),
+    maxdepth: int = typer.Option(-1, "--maxdepth", "-m", help="Search depth"),
+    delete: bool = typer.Option(
+        False,
+        "--delete",
+        "-d",
+        help="Permanently delete detected corrupt files",
+    ),
+    move: bool = typer.Option(
+        False,
+        "--move",
+        help="Move detected corrupt files to a subfolder instead of deleting",
+    ),
+    dest_folder: str = typer.Option(
+        "corrupt_videos",
+        "--dest-folder",
+        "-f",
+        help="Subfolder name to move corrupt files into when using --move (default: 'corrupt_videos')",
+    ),
+):
+    """Find video files with 0-second duration or unreadable metadata, with options to move or delete them."""
+    target_dir = directory.resolve()
+    cache = Cache(CACHE_DB)
+    inventory = build_media_inventory(
+        target_dir, maxdepth, cache, exclude_dirs=[dest_folder, "duplicates"]
+    )
+
+    corrupt_files = [item for item in inventory if item["duration"] == 0.0]
+
+    if not corrupt_files:
+        console.print(
+            "[bold green]No corrupt or 0-duration video files detected![/bold green]"
+        )
+        return
+
+    table = Table(
+        title=f"Corrupt / Unreadable Videos Found ({len(corrupt_files)})"
+    )
+    table.add_column("Relative Path", style="bold red")
+    table.add_column("Size", style="magenta", justify="right")
+
+    for item in corrupt_files:
+        table.add_row(str(item["rel_path"]), format_size(item["size"]))
+
+    console.print(table)
+
+    if not delete and not move:
+        console.print(
+            "\n[dim]Tip: Pass [bold]--delete[/bold] to remove these files or [bold]--move[/bold] to relocate them.[/dim]"
+        )
+        return
+
+    if delete and move:
+        console.print(
+            "[bold red]Error:[/bold red] Cannot use both --delete and --move simultaneously."
+        )
+        raise typer.Exit(code=1)
+
+    action_name = "DELETE" if delete else f"MOVE to './{dest_folder}'"
+    confirm = Confirm.ask(
+        f"\nDo you want to [bold red]{action_name}[/bold red] these {len(corrupt_files)} corrupt file(s)?"
+    )
+
+    if not confirm:
+        console.print("Operation canceled.")
+        return
+
+    processed_count = 0
+    if delete:
+        for item in corrupt_files:
+            file_path = item["path"]
+            try:
+                file_path.unlink()
+                console.print(f"  [red]Deleted:[/red] {item['rel_path']}")
+                processed_count += 1
+            except Exception as e:
+                console.print(
+                    f"  [bold red]Failed to delete {item['rel_path']}:[/bold red] {e}"
+                )
+    elif move:
+        out_dir = target_dir / dest_folder
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for item in corrupt_files:
+            file_path = item["path"]
+            try:
+                target_dest = out_dir / file_path.name
+                if target_dest.exists():
+                    target_dest = (
+                        out_dir / f"{file_path.stem}_corrupt{file_path.suffix}"
+                    )
+                shutil.move(str(file_path), str(target_dest))
+                console.print(
+                    f"  [blue]Moved:[/blue] {item['rel_path']} -> {target_dest.relative_to(target_dir)}"
+                )
+                processed_count += 1
+            except Exception as e:
+                console.print(
+                    f"  [bold red]Failed to move {item['rel_path']}:[/bold red] {e}"
+                )
+
+    console.print(
+        f"\n[bold green]Successfully processed {processed_count} corrupt file(s).[/bold green]"
+    )
+
+
+# --- Cache Subcommands ---
+@cache_app.command("stats")
+def cache_stats():
+    """Display cache database information."""
+    cache = Cache(CACHE_DB)
+    count, size_bytes = cache.stats()
+
+    console.print(f"[bold cyan]Database Location:[/bold cyan] {CACHE_DB}")
+    console.print(f"[bold cyan]Cached Videos:[/bold cyan]     {count}")
+    console.print(
+        f"[bold cyan]Database Size:[/bold cyan]     {format_size(size_bytes)}"
+    )
+
+
+@cache_app.command("clear")
+def cache_clear(
+    force: bool = typer.Option(
+        False, "--force", "-f", help="Force clear without confirmation prompt"
+    )
+):
+    """Clear all records from the metadata cache."""
+    if not force:
+        confirm = typer.confirm(
+            "Are you sure you want to completely clear the cache?"
+        )
+        if not confirm:
+            console.print("Operation canceled.")
+            raise typer.Exit()
+
+    cache = Cache(CACHE_DB)
+    deleted = cache.clear()
+    console.print(
+        f"[bold green]Success:[/bold green] Cleared {deleted} record(s) from cache."
+    )
+
+
+if __name__ == "__main__":
+    app()

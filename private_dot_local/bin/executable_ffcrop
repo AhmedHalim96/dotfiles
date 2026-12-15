@@ -1,0 +1,81 @@
+#!/bin/env python3
+import cv2
+import subprocess
+import sys
+
+def ffcrop(input_path):
+    # Open the video file
+    cap = cv2.VideoCapture(input_path)
+    output_path = input_path.rsplit('.', 1)[0] + '_cropped.mp4'
+    if not cap.isOpened():
+        print(f"Error: Could not open video {input_path}")
+        return
+
+    # Read the first frame for the interactive window preview
+    ret, frame = cap.read()
+    cap.release()
+
+    if not ret:
+        print("Error: Could not read the first frame of the video.")
+        return
+
+    # Get original video dimensions
+    orig_h, orig_w = frame.shape[:2]
+
+    # Define maximum preview dimensions to fit on screen (e.g., 1280x720)
+    max_w, max_h = 1280, 720
+    
+    # Calculate scale factor to maintain aspect ratio
+    scale = min(max_w / orig_w, max_h / orig_h)
+    
+    if scale < 1.0:
+        preview_w = int(orig_w * scale)
+        preview_h = int(orig_h * scale)
+        preview_frame = cv2.resize(frame, (preview_w, preview_h), interpolation=cv2.INTER_AREA)
+    else:
+        scale = 1.0
+        preview_frame = frame
+
+    print("A preview window has opened.")
+    print("Click and drag to select your crop area, then press ENTER or SPACE to confirm.")
+
+    # Open OpenCV interactive ROI (Region of Interest) selector on the scaled frame
+    roi = cv2.selectROI("Select Crop Area", preview_frame, showCrosshair=True, fromCenter=False)
+    cv2.destroyAllWindows()
+
+    rx, ry, rw, rh = [int(v) for v in roi]
+
+    # Check if the user cancelled the selection
+    if rw == 0 or rh == 0:
+        print("Cropping cancelled or invalid selection.")
+        return
+
+    # Map the selected coordinates back to the original full resolution
+    x = int(rx / scale)
+    y = int(ry / scale)
+    w = int(rw / scale)
+    h = int(rh / scale)
+
+    print(f"Selected dimensions (Original Resolution) -> Width: {w}, Height: {h}, X: {x}, Y: {y}")
+
+    # Build the FFmpeg command (crf 0 for mathematically lossless)
+    cmd = [
+        'ffmpeg',
+        '-i', input_path,
+        '-vf', f'crop={w}:{h}:{x}:{y}',
+        '-c:v', 'libx264',
+        '-crf', '18',
+        '-c:a', 'copy',
+        output_path
+    ]
+
+    print("Running FFmpeg...")
+    subprocess.run(cmd)
+    print(f"Success! Cropped video saved to: {output_path}")
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("Usage: ffcrop <input_video>")
+        sys.exit(1)
+
+    ffcrop(sys.argv[1])

@@ -1,0 +1,719 @@
+#!/usr/bin/env python3
+import hashlib
+import os
+import shutil
+import sqlite3
+import sys
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Optional
+
+from pymediainfo import MediaInfo
+from PyQt6.QtCore import QObject, QThread, pyqtSignal
+from PyQt6.QtGui import QFont
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSpinBox,
+    QSplitter,
+    QStyleFactory,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+# --- App Directories & Cache ---
+VIDEO_EXTENSIONS = {
+    ".mp4",
+    ".mkv",
+    ".avi",
+    ".mov",
+    ".webm",
+    ".flv",
+    ".wmv",
+    ".m4v",
+}
+xdg_data = os.environ.get("XDG_DATA_HOME")
+CACHE_DIR = (
+    Path(xdg_data) / "video_duration"
+    if xdg_data
+    else Path.home() / ".local" / "share" / "video_duration"
+)
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+CACHE_DB = CACHE_DIR / "cache.db"
+
+
+class Cache:
+    """Thread-safe, two-tier SQLite cache."""
+
+    def __init__(self, db_path: Path):
+        self.db_path = db_path
+        self.conn = sqlite3.connect(
+            db_path, timeout=30.0, check_same_thread=False
+        )
+        self._init_db()
+
+    def _init_db(self):
+        with self.conn:
+            self.conn.execute("PRAGMA journal_mode=WAL;")
+            self.conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS video_cache (
+                    file_hash TEXT PRIMARY KEY,
+                    path_str TEXT,
+                    mtime REAL,
+                    size INTEGER,
+                    duration REAL
+                )
+            """
+            )
+            cursor = self.conn.cursor()
+            cursor.execute("PRAGMA table_info(video_cache);")
+            cols = [row[1] for row in cursor.fetchall()]
+            if "path_str" not in cols:
+                cursor.execute("ALTER TABLE video_cache ADD COLUMN path_str TEXT;")
+            if "mtime" not in cols:
+                cursor.execute("ALTER TABLE video_cache ADD COLUMN mtime REAL;")
+            self.conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_fast_lookup ON video_cache (path_str, mtime, size);"
+            )
+
+    def _compute_signature(self, file_path: Path) -> Optional[str]:
+        try:
+            stat = file_path.stat()
+            hasher = hashlib.blake2b(digest_size=16)
+            hasher.update(stat.st_size.to_bytes(8, byteorder="big"))
+            with open(file_path, "rb") as f:
+                hasher.update(f.read(65536))
+            return hasher.hexdigest()
+        except OSError:
+            return None
+
+    def get(self, file_path: Path) -> Optional[float]:
+        try:
+            stat = file_path.stat()
+            path_str = str(file_path.resolve())
+            mtime = stat.st_mtime
+            size = stat.st_size
+        except OSError:
+            return None
+
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT duration FROM video_cache WHERE path_str = ? AND mtime = ? AND size = ?",
+            (path_str, mtime, size),
+        )
+        row = cursor.fetchone()
+        if row:
+            return row[0]
+
+        sig = self._compute_signature(file_path)
+        if not sig:
+            return None
+
+        cursor.execute(
+            "SELECT duration FROM video_cache WHERE file_hash = ?", (sig,)
+        )
+        row = cursor.fetchone()
+        if row:
+            with self.conn:
+                self.conn.execute(
+                    "UPDATE video_cache SET path_str = ?, mtime = ? WHERE file_hash = ?",
+                    (path_str, mtime, sig),
+                )
+            return row[0]
+        return None
+
+    def set(self, file_path: Path, duration: float):
+        sig = self._compute_signature(file_path)
+        if not sig:
+            return
+        try:
+            stat = file_path.stat()
+            with self.conn:
+                self.conn.execute(
+                    """
+                    INSERT OR REPLACE INTO video_cache (file_hash, path_str, mtime, size, duration)
+                    VALUES (?, ?, ?, ?, ?)
+                """,
+                    (sig, str(file_path.resolve()), stat.st_mtime, stat.st_size, duration),
+                )
+        except OSError:
+            pass
+
+    def clear(self) -> int:
+        with self.conn:
+            cursor = self.conn.execute("DELETE FROM video_cache")
+            return cursor.rowcount
+
+    def stats(self) -> tuple[int, int]:
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT COUNT(*) FROM video_cache")
+        count = cursor.fetchone()[0]
+        size = self.db_path.stat().st_size if self.db_path.exists() else 0
+        return count, size
+
+
+# --- Helpers ---
+def format_duration(seconds: float) -> str:
+    total_sec = int(round(seconds))
+    hours, remainder = divmod(total_sec, 3600)
+    minutes, secs = divmod(remainder, 60)
+    parts = []
+    if hours > 0:
+        parts.append(f"{hours}h")
+    if minutes > 0 or hours > 0:
+        parts.append(f"{minutes}m")
+    parts.append(f"{secs}s")
+    return " ".join(parts)
+
+
+def format_size(bytes_size: int) -> str:
+    for unit in ["B", "KB", "MB", "GB", "TB"]:
+        if bytes_size < 1024.0:
+            return f"{bytes_size:.2f} {unit}"
+        bytes_size /= 1024.0
+    return f"{bytes_size:.2f} PB"
+
+
+def collect_videos(directory: Path, max_depth: int, exclude_dirs: Optional[list[str]] = None):
+    base_depth = len(directory.resolve().parts)
+    files = directory.rglob("*") if (max_depth < 0 or max_depth > 1) else directory.glob("*")
+    exclude_set = {d.lower() for d in (exclude_dirs or [])}
+
+    for path in files:
+        if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS:
+            if any(part.lower() in exclude_set for part in path.parts):
+                continue
+            if max_depth >= 0:
+                curr_depth = len(path.resolve().parts) - base_depth
+                if curr_depth > max_depth:
+                    continue
+            yield path
+
+
+def get_video_duration(file_path: Path, cache: Cache) -> tuple[float, bool]:
+    cached = cache.get(file_path)
+    if cached is not None:
+        return cached, True
+    try:
+        info = MediaInfo.parse(file_path)
+        for track in info.tracks:
+            if track.track_type == "General" and track.duration:
+                dur = float(track.duration) / 1000.0
+                cache.set(file_path, dur)
+                return dur, False
+        return 0.0, False
+    except Exception:
+        return 0.0, False
+
+
+# --- Worker Threads ---
+class ScanWorker(QThread):
+    progress_signal = pyqtSignal(int, int, str)
+    finished_signal = pyqtSignal(list, float, int, int)
+
+    def __init__(self, directory: Path, maxdepth: int, exclude_dirs: Optional[list[str]] = None):
+        super().__init__()
+        self.directory = directory
+        self.maxdepth = maxdepth
+        self.exclude_dirs = exclude_dirs
+
+    def run(self):
+        cache = Cache(CACHE_DB)
+        video_files = list(collect_videos(self.directory, self.maxdepth, self.exclude_dirs))
+        total = len(video_files)
+        results = []
+        tot_bytes = 0
+        tot_seconds = 0.0
+        cache_hits = 0
+
+        def process(path: Path):
+            dur, is_cached = get_video_duration(path, cache)
+            sz = path.stat().st_size
+            return path, sz, dur, is_cached
+
+        with ThreadPoolExecutor(max_workers=16) as executor:
+            futures = [executor.submit(process, p) for p in video_files]
+            for i, fut in enumerate(futures, start=1):
+                path, sz, dur, is_cached = fut.result()
+                results.append((path, sz, dur, is_cached))
+                tot_bytes += sz
+                tot_seconds += dur
+                if is_cached:
+                    cache_hits += 1
+                self.progress_signal.emit(i, total, path.name)
+
+        self.finished_signal.emit(results, tot_seconds, tot_bytes, cache_hits)
+
+
+# --- Main Window ---
+class MediaToolGUI(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Media Tool Studio")
+        self.resize(1100, 750)
+        self.scan_results = []
+        self.cache = Cache(CACHE_DB)
+        self._init_ui()
+
+    def _init_ui(self):
+        main_widget = QWidget()
+        self.setCentralWidget(main_widget)
+        main_layout = QVBoxLayout(main_widget)
+
+        # Directory Selector Panel
+        dir_group = QGroupBox("Target Directory")
+        dir_layout = QHBoxLayout(dir_group)
+        self.dir_input = QLineEdit(str(Path.home()))
+        btn_browse = QPushButton("Browse...")
+        btn_browse.clicked.connect(self.browse_directory)
+
+        dir_layout.addWidget(QLabel("Folder:"))
+        dir_layout.addWidget(self.dir_input)
+        dir_layout.addWidget(btn_browse)
+        main_layout.addWidget(dir_group)
+
+        # Tab Widget
+        self.tabs = QTabWidget()
+        main_layout.addWidget(self.tabs)
+
+        self._setup_summary_tab()
+        self._setup_duplicates_tab()
+        self._setup_query_tab()
+        self._setup_cache_tab()
+
+        # Status & Progress Bar
+        status_layout = QHBoxLayout()
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setValue(0)
+        self.lbl_status = QLabel("Ready")
+
+        status_layout.addWidget(self.lbl_status)
+        status_layout.addWidget(self.progress_bar)
+        main_layout.addLayout(status_layout)
+
+    # --- Summary Tab ---
+    def _setup_summary_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+
+        opts_layout = QHBoxLayout()
+        opts_layout.addWidget(QLabel("Max Depth:"))
+        self.spin_depth = QSpinBox()
+        self.spin_depth.setRange(-1, 50)
+        self.spin_depth.setValue(-1)
+        opts_layout.addWidget(self.spin_depth)
+
+        btn_scan = QPushButton("Start Summary Scan")
+        btn_scan.clicked.connect(self.run_summary_scan)
+        opts_layout.addWidget(btn_scan)
+        opts_layout.addStretch()
+        layout.addLayout(opts_layout)
+
+        # Splitter: Tree on left, Summary Cards on right
+        splitter = QSplitter()
+        self.tree_summary = QTreeWidget()
+        self.tree_summary.setHeaderLabels(["Folder / File", "Size", "Duration", "Status"])
+        self.tree_summary.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+
+        card_widget = QWidget()
+        card_layout = QVBoxLayout(card_widget)
+        self.lbl_total_files = QLabel("Total Files: 0")
+        self.lbl_total_size = QLabel("Total Size: 0 MB")
+        self.lbl_total_dur = QLabel("Total Duration: 0s")
+        self.lbl_cache_hits = QLabel("Cache Hits: 0")
+
+        font = QFont()
+        font.setPointSize(11)
+        font.setBold(True)
+        for lbl in [self.lbl_total_files, self.lbl_total_size, self.lbl_total_dur, self.lbl_cache_hits]:
+            lbl.setFont(font)
+            card_layout.addWidget(lbl)
+        card_layout.addStretch()
+
+        splitter.addWidget(self.tree_summary)
+        splitter.addWidget(card_widget)
+        splitter.setSizes([750, 300])
+
+        layout.addWidget(splitter)
+        self.tabs.addTab(tab, "Library Summary")
+
+    def run_summary_scan(self):
+        path = Path(self.dir_input.text()).resolve()
+        if not path.is_dir():
+            QMessageBox.critical(self, "Error", "Selected directory does not exist.")
+            return
+
+        self.btn_scan_lock(False)
+        self.tree_summary.clear()
+
+        self.worker = ScanWorker(path, self.spin_depth.value())
+        self.worker.progress_signal.connect(self.update_progress)
+        self.worker.finished_signal.connect(self.on_summary_finished)
+        self.worker.start()
+
+    def on_summary_finished(self, results, tot_seconds, tot_bytes, cache_hits):
+        self.scan_results = results
+        target_dir = Path(self.dir_input.text()).resolve()
+        nodes = {target_dir: self.tree_summary.invisibleRootItem()}
+
+        for path, sz, dur, is_cached in results:
+            parent_dir = path.parent
+            folder_ancestors = []
+            curr = parent_dir
+            while curr != target_dir and curr not in nodes:
+                folder_ancestors.append(curr)
+                curr = curr.parent
+
+            for folder in reversed(folder_ancestors):
+                parent_item = nodes[folder.parent]
+                item = QTreeWidgetItem(parent_item, [f"📁 {folder.name}", "", "", ""])
+                nodes[folder] = item
+
+            parent_item = nodes.get(parent_dir, self.tree_summary.invisibleRootItem())
+            status = "CACHE" if is_cached else "PROBED"
+            QTreeWidgetItem(
+                parent_item,
+                [f"🎬 {path.name}", format_size(sz), format_duration(dur), status],
+            )
+
+        self.tree_summary.expandAll()
+
+        # Update summary labels
+        self.lbl_total_files.setText(f"Total Files: {len(results)}")
+        self.lbl_total_size.setText(f"Total Size: {format_size(tot_bytes)}")
+        self.lbl_total_dur.setText(f"Total Duration: {format_duration(tot_seconds)}")
+        self.lbl_cache_hits.setText(f"Cache Hits: {cache_hits}")
+
+        self.btn_scan_lock(True)
+        self.lbl_status.setText("Scan Complete")
+
+    # --- Duplicates Tab ---
+    def _setup_duplicates_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+
+        ctrl_layout = QHBoxLayout()
+        btn_find_dups = QPushButton("Scan for Duplicates")
+        btn_find_dups.clicked.connect(self.run_dup_scan)
+        ctrl_layout.addWidget(btn_find_dups)
+
+        ctrl_layout.addWidget(QLabel("Subfolder:"))
+        self.txt_dest = QLineEdit("duplicates")
+        ctrl_layout.addWidget(self.txt_dest)
+
+        btn_move = QPushButton("Move Selected Duplicates")
+        btn_move.clicked.connect(self.move_duplicates)
+        ctrl_layout.addWidget(btn_move)
+
+        btn_delete = QPushButton("Delete Selected Duplicates")
+        btn_delete.setStyleSheet("color: #ff5555;")
+        btn_delete.clicked.connect(self.delete_duplicates)
+        ctrl_layout.addWidget(btn_delete)
+
+        layout.addLayout(ctrl_layout)
+
+        self.tree_dups = QTreeWidget()
+        self.tree_dups.setHeaderLabels(["Group / File Path", "Size", "Duration"])
+        self.tree_dups.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.tree_dups)
+
+        self.tabs.addTab(tab, "Duplicate Cleaner")
+
+    def run_dup_scan(self):
+        path = Path(self.dir_input.text()).resolve()
+        if not path.is_dir():
+            return
+        self.btn_scan_lock(False)
+        self.tree_dups.clear()
+
+        self.worker = ScanWorker(
+            path, -1, exclude_dirs=[self.txt_dest.text(), "corrupt_videos"]
+        )
+        self.worker.progress_signal.connect(self.update_progress)
+        self.worker.finished_signal.connect(self.on_dup_finished)
+        self.worker.start()
+
+    def on_dup_finished(self, results, *args):
+        target_dir = Path(self.dir_input.text()).resolve()
+        groups = defaultdict(list)
+
+        for path, sz, dur, _ in results:
+            if dur > 0:
+                groups[(sz, round(dur, 2))].append((path, sz, dur))
+
+        dup_count = 0
+        for (sz, dur), files in groups.items():
+            if len(files) > 1:
+                group_item = QTreeWidgetItem(
+                    self.tree_dups,
+                    [
+                        f"⚠️ Duplicate Group ({len(files)} items)",
+                        format_size(sz),
+                        format_duration(dur),
+                    ],
+                )
+                # Keep original
+                orig_item = QTreeWidgetItem(
+                    group_item,
+                    [f"KEEP: {files[0][0].relative_to(target_dir)}", format_size(sz), format_duration(dur)],
+                )
+                orig_item.setData(0, 32, str(files[0][0]))
+
+                # Duplicates
+                for dup_path, d_sz, d_dur in files[1:]:
+                    dup_count += 1
+                    item = QTreeWidgetItem(
+                        group_item,
+                        [
+                            f"REMOVE: {dup_path.relative_to(target_dir)}",
+                            format_size(d_sz),
+                            format_duration(d_dur),
+                        ],
+                    )
+                    item.setData(0, 32, str(dup_path))
+                    item.setCheckState(0, 2)  # Checked
+
+        self.tree_dups.expandAll()
+        self.btn_scan_lock(True)
+        self.lbl_status.setText(f"Found {dup_count} duplicate files.")
+
+    def get_checked_dup_paths(self) -> list[Path]:
+        paths = []
+        root = self.tree_dups.invisibleRootItem()
+        for i in range(root.childCount()):
+            group = root.child(i)
+            for j in range(group.childCount()):
+                child = group.child(j)
+                if child.checkState(0) == 2:  # Checked
+                    raw_path = child.data(0, 32)
+                    if raw_path:
+                        paths.append(Path(raw_path))
+        return paths
+
+    def delete_duplicates(self):
+        paths = self.get_checked_dup_paths()
+        if not paths:
+            QMessageBox.information(self, "Info", "No duplicate files selected.")
+            return
+
+        confirm = QMessageBox.question(
+            self,
+            "Confirm Deletion",
+            f"Permanently delete {len(paths)} duplicate file(s)?",
+        )
+        if confirm == QMessageBox.StandardButton.Yes:
+            for p in paths:
+                try:
+                    p.unlink()
+                except Exception as e:
+                    print(f"Failed to delete {p}: {e}")
+            QMessageBox.information(self, "Success", f"Deleted {len(paths)} files.")
+            self.run_dup_scan()
+
+    def move_duplicates(self):
+        paths = self.get_checked_dup_paths()
+        if not paths:
+            return
+
+        target_dir = Path(self.dir_input.text()).resolve()
+        dest_dir = target_dir / self.txt_dest.text()
+        dest_dir.mkdir(parents=True, exist_ok=True)
+
+        for p in paths:
+            try:
+                dest = dest_dir / p.name
+                shutil.move(str(p), str(dest))
+            except Exception as e:
+                print(f"Failed to move {p}: {e}")
+
+        QMessageBox.information(self, "Success", f"Moved {len(paths)} files.")
+        self.run_dup_scan()
+
+    # --- Query Tab ---
+    def _setup_query_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+
+        ctrl = QHBoxLayout()
+        ctrl.addWidget(QLabel("Query Mode:"))
+        self.combo_query = QComboBox()
+        self.combo_query.addItems(["Top Largest Videos", "Top Longest Videos", "Breakdown by Extension", "Corrupt / 0s Duration"])
+        ctrl.addWidget(self.combo_query)
+
+        btn_run = QPushButton("Execute Query")
+        btn_run.clicked.connect(self.run_query)
+        ctrl.addWidget(btn_run)
+        ctrl.addStretch()
+        layout.addLayout(ctrl)
+
+        self.tbl_query = QTableWidget()
+        layout.addWidget(self.tbl_query)
+
+        self.tabs.addTab(tab, "Library Query")
+
+    def run_query(self):
+        path = Path(self.dir_input.text()).resolve()
+        if not path.is_dir():
+            return
+
+        mode = self.combo_query.currentText()
+        self.tbl_query.clear()
+
+        # Run fresh scan
+        self.btn_scan_lock(False)
+        self.worker = ScanWorker(path, -1)
+        self.worker.progress_signal.connect(self.update_progress)
+        self.worker.finished_signal.connect(
+            lambda res, *args: self.display_query_results(mode, res)
+        )
+        self.worker.start()
+
+    def display_query_results(self, mode: str, results: list):
+        self.btn_scan_lock(True)
+
+        if mode == "Top Largest Videos":
+            results.sort(key=lambda x: x[1], reverse=True)
+            self._fill_table(["Rank", "File Path", "Size", "Duration"], [
+                [str(i), str(p), format_size(sz), format_duration(dur)]
+                for i, (p, sz, dur, _) in enumerate(results[:20], 1)
+            ])
+
+        elif mode == "Top Longest Videos":
+            results.sort(key=lambda x: x[2], reverse=True)
+            self._fill_table(["Rank", "File Path", "Duration", "Size"], [
+                [str(i), str(p), format_duration(dur), format_size(sz)]
+                for i, (p, sz, dur, _) in enumerate(results[:20], 1)
+            ])
+
+        elif mode == "Breakdown by Extension":
+            ext_map = defaultdict(lambda: {"count": 0, "size": 0, "dur": 0.0})
+            for p, sz, dur, _ in results:
+                ext = p.suffix.lower()
+                ext_map[ext]["count"] += 1
+                ext_map[ext]["size"] += sz
+                ext_map[ext]["dur"] += dur
+
+            self._fill_table(["Extension", "Count", "Total Size", "Total Duration"], [
+                [ext, str(d["count"]), format_size(d["size"]), format_duration(d["dur"])]
+                for ext, d in sorted(ext_map.items())
+            ])
+
+        elif mode == "Corrupt / 0s Duration":
+            corrupt = [r for r in results if r[2] == 0.0]
+            self._fill_table(["File Path", "Size", "Status"], [
+                [str(p), format_size(sz), "Unreadable / Corrupt"]
+                for p, sz, _, _ in corrupt
+            ])
+
+    def _fill_table(self, headers: list, rows: list):
+        self.tbl_query.setRowCount(len(rows))
+        self.tbl_query.setColumnCount(len(headers))
+        self.tbl_query.setHorizontalHeaderLabels(headers)
+        self.tbl_query.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+
+        for r_idx, row in enumerate(rows):
+            for c_idx, val in enumerate(row):
+                self.tbl_query.setItem(r_idx, c_idx, QTableWidgetItem(val))
+
+    # --- Cache Manager Tab ---
+    def _setup_cache_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+
+        self.lbl_cache_path = QLabel(f"Database Location: {CACHE_DB}")
+        self.lbl_cache_entries = QLabel("Cached Records: 0")
+        self.lbl_cache_size = QLabel("Database Size: 0 KB")
+
+        layout.addWidget(self.lbl_cache_path)
+        layout.addWidget(self.lbl_cache_entries)
+        layout.addWidget(self.lbl_cache_size)
+
+        btn_refresh = QPushButton("Refresh Stats")
+        btn_refresh.clicked.connect(self.update_cache_stats)
+        layout.addWidget(btn_refresh)
+
+        btn_clear = QPushButton("Clear Cache Database")
+        btn_clear.setStyleSheet("color: #ff5555;")
+        btn_clear.clicked.connect(self.clear_cache)
+        layout.addWidget(btn_clear)
+
+        layout.addStretch()
+        self.tabs.addTab(tab, "Cache Settings")
+        self.update_cache_stats()
+
+    def update_cache_stats(self):
+        count, size = self.cache.stats()
+        self.lbl_cache_entries.setText(f"Cached Records: {count}")
+        self.lbl_cache_size.setText(f"Database Size: {format_size(size)}")
+
+    def clear_cache(self):
+        confirm = QMessageBox.question(
+            self, "Clear Cache", "Are you sure you want to wipe all cached records?"
+        )
+        if confirm == QMessageBox.StandardButton.Yes:
+            count = self.cache.clear()
+            QMessageBox.information(self, "Success", f"Cleared {count} records.")
+            self.update_cache_stats()
+
+    # --- Utility UI Functions ---
+    def browse_directory(self):
+        folder = QFileDialog.getExistingDirectory(self, "Select Target Folder", self.dir_input.text())
+        if folder:
+            self.dir_input.setText(folder)
+
+    def update_progress(self, curr, total, filename):
+        self.progress_bar.setMaximum(total)
+        self.progress_bar.setValue(curr)
+        self.lbl_status.setText(f"Processing ({curr}/{total}): {filename}")
+
+    def btn_scan_lock(self, enabled: bool):
+        self.dir_input.setEnabled(enabled)
+
+
+# --- Apply Dark Fusion Theme ---
+def apply_dark_theme(app: QApplication):
+    app.setStyle(QStyleFactory.create("Fusion"))
+    from PyQt6.QtGui import QColor, QPalette
+
+    palette = QPalette()
+    palette.setColor(QPalette.ColorRole.Window, QColor(43, 43, 43))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor(208, 208, 208))
+    palette.setColor(QPalette.ColorRole.Base, QColor(25, 25, 25))
+    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(43, 43, 43))
+    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(208, 208, 208))
+    palette.setColor(QPalette.ColorRole.ToolTipText, QColor(208, 208, 208))
+    palette.setColor(QPalette.ColorRole.Text, QColor(208, 208, 208))
+    palette.setColor(QPalette.ColorRole.Button, QColor(43, 43, 43))
+    palette.setColor(QPalette.ColorRole.ButtonText, QColor(208, 208, 208))
+    palette.setColor(QPalette.ColorRole.BrightText, QColor(255, 0, 0))
+    palette.setColor(QPalette.ColorRole.Link, QColor(42, 130, 218))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(42, 130, 218))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(255, 255, 255))
+    app.setPalette(palette)
+
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    apply_dark_theme(app)
+    window = MediaToolGUI()
+    window.show()
+    sys.exit(app.exec())

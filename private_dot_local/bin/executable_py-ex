@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+import os
+import subprocess
+import sys
+from calendar import c
+from datetime import datetime
+from pathlib import Path
+
+try:
+    from rich.console import Console
+    from rich.panel import Panel
+    from rich.prompt import Prompt
+    from rich.table import Table
+except ImportError:
+    print("Error: The 'rich' library is required. Install it with: pip install rich")
+    sys.exit(1)
+
+# --- Configuration ---
+CACHE_DIR = Path.home() / ".cache" / "py-ex"
+SCRIPTS_DIR = Path.home() / ".local" / "share" / "py-ex" / "scripts"
+MAX_CACHE_FILES = 10
+EDITOR = "zeditor"
+
+# Ensure directories exist
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+console = Console()
+
+
+def show_help():
+    help_text = """
+    [bold cyan]Usage:[/bold cyan] py-ex [bold green][command][/bold green]
+
+    [bold magenta]Flags:[/bold magenta]
+    [bold yellow]--list[/bold yellow]         : List all scripts (Permanent) and Cache (Temporary)
+    [bold yellow]--save[/bold yellow]         : Prompt for a name before creating a new snippet
+    [bold yellow]--view <name>[/bold yellow]  : View a script from Cache or Scripts
+    [bold yellow]--run  <name>[/bold yellow]  : Run a script without editing
+    [bold yellow]--editor=<editor>[/bold yellow]       : Open the script in the specified editor
+    [bold green]--search <word>[/bold green]  : Search content of all scripts
+    [bold green]--help[/bold green]           : Show this menu
+
+    """
+    console.print(
+        Panel(
+            help_text,
+            title="🐍 [bold yellow]Py-Ex Manager[/bold yellow]",
+            border_style="blue",
+            expand=False,
+        )
+    )
+
+
+def get_file_info(directory):
+    return sorted(directory.glob("*.py"), key=os.path.getmtime, reverse=True)
+
+
+def list_all():
+    # Permanent Scripts Table
+    perm_files = get_file_info(SCRIPTS_DIR)
+    if perm_files:
+        table = Table(
+            title="🗄️  Permanent Scripts (Vault)",
+            header_style="bold cyan",
+            border_style="cyan",
+        )
+        table.add_column("Filename", style="bold white")
+        table.add_column("Last Modified", style="dim")
+        for f in perm_files:
+            mtime = datetime.fromtimestamp(f.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+            table.add_row(f.name, mtime)
+        console.print(table)
+
+    # Cache Table
+    cache_files = get_file_info(CACHE_DIR)[:MAX_CACHE_FILES]
+    if cache_files:
+        table = Table(
+            title="⏳ Recent Cache (Temporary)",
+            header_style="bold yellow",
+            border_style="yellow",
+        )
+        table.add_column("Filename", style="white")
+        table.add_column("Last Modified", style="dim")
+        for f in cache_files:
+            mtime = datetime.fromtimestamp(f.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+            table.add_row(f.name, mtime)
+        console.print(table)
+
+    if not perm_files and not cache_files:
+        console.print(
+            "[yellow]Everything is empty. Try running 'py-ex' to start.[/yellow]"
+        )
+
+
+def find_file(name):
+    """Checks both Scripts and Cache for a file."""
+    if not name.endswith(".py"):
+        name += ".py"
+    for folder in [SCRIPTS_DIR, CACHE_DIR]:
+        target = folder / name
+        if target.exists():
+            return target
+    return None
+
+
+def run_script(path):
+    cmd = f"python3 {path}; echo; echo '[bold yellow]--- Execution Finished ---[/bold yellow]'; zsh;"
+    subprocess.run(["kitty", "-e", "bash", "-c", cmd])
+
+
+def main():
+    args = sys.argv[1:]
+    target_dir = CACHE_DIR
+
+    # 1. Handle Command Logic
+    cmd = args[0]
+
+    if cmd == "--list":
+        list_all()
+        sys.exit(0)
+    elif cmd in ["help", "--help", "-h"]:
+        show_help()
+        sys.exit(0)
+    elif cmd == "--save":
+        target_dir = SCRIPTS_DIR
+        if len(args) > 1:
+            filename = args[1]
+        else:
+            filename = Prompt.ask(
+                "[bold green]Enter script name[/bold green]", default="myscript"
+            )
+    elif cmd == "--run":
+        if len(args) < 2:
+            console.print("[red]Error: Specify a filename.[/red]")
+            sys.exit(1)
+        file_path = find_file(args[1])
+        if file_path:
+            run_script(file_path)
+            sys.exit(0)
+        else:
+            console.print(f"[red]Error: {args[1]} not found.[/red]")
+            sys.exit(1)
+    elif cmd == "--view":
+        if len(args) < 2:
+            console.print("[red]Error: Specify a filename.[/red]")
+            sys.exit(1)
+        file_path = find_file(args[1])
+        filename = args[1]  # fallback to create in cache if not found
+        if file_path:
+            target_dir = file_path.parent
+        else:
+            # Check if it's a direct filename call
+            filename = cmd
+    elif cmd == "--search":
+        if len(args) < 2:
+            console.print("[red]Error: Specify a search term.[/red]")
+            sys.exit(1)
+        search_term = args[1]
+        console.print(f"Searching for: {search_term}")
+
+        # Search for files matching the search term using fzf
+        result = subprocess.run(
+            ["fzf", "--preview", "bat --color=always {}"],
+            input=search_term.encode(),
+            stdout=subprocess.PIPE,
+        )
+        if result.returncode == 0:
+            file_path = Path(result.stdout.decode().strip())
+            target_dir = file_path.parent
+        else:
+            console.print("[red]Error: No file selected.[/red]")
+            sys.exit(1)
+        sys.exit(0)
+    else:
+        # Check if it's a direct filename call
+        filename = cmd
+
+    # 2. Path Finalization
+    if not filename.endswith(".py"):
+        filename += ".py"
+    file_path = target_dir / filename
+
+    # 3. Action
+    subprocess.run([EDITOR, str(file_path)])
+
+    if not file_path.exists() or file_path.stat().st_size == 0:
+        console.print("[yellow]Aborted: File empty.[/yellow]")
+        if file_path.exists() and target_dir == CACHE_DIR:
+            file_path.unlink()
+        sys.exit(0)
+
+    # Cache Cleanup
+    if target_dir == CACHE_DIR:
+        c_files = sorted(CACHE_DIR.glob("*.py"), key=os.path.getmtime, reverse=True)
+        for old in c_files[MAX_CACHE_FILES:]:
+            old.unlink()
+
+    run_script(file_path)
+
+
+if __name__ == "__main__":
+    main()

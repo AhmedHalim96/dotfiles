@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+import json
+import os
+import shlex
+import subprocess
+from doctest import OutputChecker
+from pathlib import Path
+from webbrowser import get
+
+# Setup Paths
+CONF_DIR = Path.home() / ".config/run-cmd"
+CONF_FILE = CONF_DIR / "config.json"
+CACHE_DIR = Path.home() / ".cache/run-cmd"
+HISTORY_FILE = CACHE_DIR / "history.json"
+
+DEFAULT_CONFIG = {
+    "terminal_cmd": "kitty -e",
+    "placeholder": " Run Command",
+    "dmenu_cmd": "fuzzel --placeholder '' --dmenu",
+    "input_cmd": "fuzzel --placeholder '' --dmenu",
+    "commands": [
+        {"name": "󰷈 Edit Config File", "in_terminal": False, "cmd": f"zeditor {CONF_FILE}"}
+    ],
+}
+
+
+def notify(message, urgency="normal"):
+    subprocess.run(["notify-send", "-u", urgency, "🚀 Run Command", message])
+
+
+def setup():
+    CONF_DIR.mkdir(parents=True, exist_ok=True)
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    if not CONF_FILE.exists():
+        with open(CONF_FILE, "w") as f:
+            json.dump(DEFAULT_CONFIG, f, indent=4)
+    if not HISTORY_FILE.exists():
+        with open(HISTORY_FILE, "w") as f:
+            json.dump({}, f)
+
+
+def validate_and_load_config():
+    try:
+        with open(CONF_FILE, "r") as f:
+            config = json.load(f)
+            return config, True
+    except (json.JSONDecodeError, FileNotFoundError):
+        return DEFAULT_CONFIG, False
+
+
+def save_config(config):
+    with open(CONF_FILE, "w") as f:
+        json.dump(config, f, indent=4)
+
+
+def load_history():
+    try:
+        with open(HISTORY_FILE, "r") as f:
+            return json.load(f)
+    except:
+        return {}
+
+
+def save_history(history):
+    with open(HISTORY_FILE, "w") as f:
+        json.dump(history, f, indent=4)
+
+
+def get_target_level(config, breadcrumbs):
+    """Deeply traverses the config object to return the list at the breadcrumb path."""
+    current_level = config["commands"]
+    for crumb in breadcrumbs:
+        for item in current_level:
+            if item.get("name") == crumb and "items" in item:
+                current_level = item["items"]
+                break
+    return current_level
+
+
+# Flatten submenus for the current level
+def flatten_submenus(items, breadcrumbs=[]):
+    output = []
+    for item in items:
+        if "items" in item:
+            output.extend(flatten_submenus(item["items"], breadcrumbs + [item["name"]]))
+        else:
+            item["name"] = " -> ".join(breadcrumbs + [item["name"]])
+            output.append(item)
+    return output
+
+
+def add_new_entry(current_items, breadcrumbs, config):
+    """Add a new entry to the current level."""
+    try:
+        t_choice = subprocess.run(
+            shlex.split(f'{config["dmenu_cmd"]} -p "Type:"'),
+            input="Command\nSubmenu",
+            text=True,
+            capture_output=True,
+        ).stdout.strip()
+        name = subprocess.run(
+            shlex.split(f'{config["input_cmd"]} -p "Name:"'),
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        if not name:
+            return
+
+        if t_choice == "Submenu":
+            new_item = {"name": name, "items": []}
+        else:
+            cmd = subprocess.run(
+                shlex.split(f'{config["input_cmd"]} -p "Command:"'),
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            if not cmd:
+                return
+            term = subprocess.run(
+                shlex.split(f'{config["dmenu_cmd"]} -p "Run in terminal?"'),
+                input="True\nFalse",
+                text=True,
+                capture_output=True,
+            ).stdout.strip()
+            new_item = {
+                "name": name,
+                "cmd": cmd,
+                "in_terminal": term == "True",
+                "input": "{}" in cmd,
+            }
+
+        full_cfg, _ = validate_and_load_config()
+        get_target_level(full_cfg, breadcrumbs).append(new_item)
+        save_config(full_cfg)
+        return
+    except Exception:
+        print("Failed to add new entry")
+        import traceback
+
+        traceback.print_exc()
+        return
+
+
+def manage_entries(items, config, breadcrumbs):
+    """Sub-menu to handle Editing and Deleting existing items."""
+    manage_prompt = " > ".join(["Manage"] + breadcrumbs)
+    options = ["󰐕 Add New Entry", "󰷈 Edit Entry", " Delete Entry", "󰌍 .. Back"]
+
+    try:
+        proc = subprocess.run(
+            shlex.split(f'{config["dmenu_cmd"]} -p "{manage_prompt}"'),
+            input="\n".join(options),
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        action = proc.stdout.strip()
+    except subprocess.CalledProcessError:
+        return
+
+    if action == "󰌍 .. Back":
+        return
+
+    if action == "󰐕 Add New Entry":
+        add_new_entry(items, breadcrumbs, config)
+        return
+
+    # Let user pick which item to modify
+    item_names = [i["name"] for i in items if i["name"] not in ["Manage Entries..."]]
+    if not item_names:
+        notify("No entries to manage here.")
+        return
+
+    try:
+        pick_proc = subprocess.run(
+            shlex.split(f'{config["dmenu_cmd"]} -p "Select item to modify:"'),
+            input="\n".join(item_names),
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        target_name = pick_proc.stdout.strip()
+    except subprocess.CalledProcessError:
+        return
+
+    full_config, _ = validate_and_load_config()
+    level = get_target_level(full_config, breadcrumbs)
+
+    for i, item in enumerate(level):
+        if item["name"] == target_name:
+            if "Delete" in action:
+                # prompt for confirmation
+                confirm = subprocess.run(
+                    shlex.split(
+                        f"{config['input_cmd']} -p \"Are you sure you want to delete '{target_name}'? (y/n): \""
+                    ),
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                if confirm.lower() != "y":
+                    return
+                del level[i]
+                notify(f"Deleted '{target_name}'")
+
+            elif "Edit" in action:
+                print(f"Editing '{target_name}'")
+                # Prompt for new Name
+                new_name = (
+                    subprocess.run(
+                        shlex.split(
+                            f'{config["input_cmd"]} -p "Edit Name: ({item["name"]})"'
+                        ),
+                        capture_output=True,
+                        text=True,
+                    ).stdout.strip()
+                    or item["name"]
+                )
+
+                if "items" in item:
+                    level[i]["name"] = new_name
+                else:
+                    # Prompt for new Command
+                    new_cmd = (
+                        subprocess.run(
+                            shlex.split(
+                                f'{config["input_cmd"]} -p "Edit Command: ({item["cmd"]})"'
+                            ),
+                            capture_output=True,
+                            text=True,
+                        ).stdout.strip()
+                        or item["cmd"]
+                    )
+                    level[i].update(
+                        {"name": new_name, "cmd": new_cmd, "input": "{}" in new_cmd}
+                    )
+
+                    # prompt for in_terminal
+                    term = subprocess.run(
+                        shlex.split(f'{config["dmenu_cmd"]} -p "Run in terminal?"'),
+                        input="True\nFalse",
+                        text=True,
+                        capture_output=True,
+                    ).stdout.strip()
+                    level[i]["in_terminal"] = term == "True"
+
+                notify(f"Updated '{new_name}'")
+            break
+
+    save_config(full_config)
+
+
+def run_menu(items, placeholder, history, breadcrumbs=[]):
+    """Main loop for navigating the menu system."""
+    while True:
+        # Re-load config to ensure we are looking at the latest data
+        config, _ = validate_and_load_config()
+        current_items = get_target_level(config, breadcrumbs)
+        level = len(breadcrumbs)
+
+        if level == 0:
+            print("level 0")
+            current_items = flatten_submenus(config["commands"])
+            print(current_items)
+
+        menu_map = {item["name"]: item for item in current_items}
+        if breadcrumbs:
+            menu_map["󰌍 .. Back"] = "BACK"
+
+        # Admin controls
+        menu_map["󰘳 Manage Entries..."] = "MANAGE"
+
+        def get_weight(name):
+            if name == "󰌍 .. Back":
+                return 1000000
+            if name == "󰘳 Manage Entries...":
+                return 999998
+            path_key = " > ".join(breadcrumbs + [name])
+            return -history.get(path_key, 0)
+
+        sorted_names = sorted(menu_map.keys(), key=lambda n: (get_weight(n), n.lower()))
+        current_prompt = " > ".join([placeholder] + breadcrumbs)
+
+        try:
+            proc = subprocess.run(
+                shlex.split(f'{config["dmenu_cmd"]} -p "{current_prompt}"'),
+                input="\n".join(sorted_names),
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            selected = proc.stdout.strip()
+            print(f"Selected: {selected}")
+        except subprocess.CalledProcessError:
+            return None
+
+        if selected == "󰌍 .. Back":
+            return "BACK"
+
+        if selected == "󰘳 Manage Entries...":
+            manage_entries(current_items, config, breadcrumbs)
+            continue
+
+        if selected in menu_map:
+            selection = menu_map[selected]
+            path_key = " > ".join(breadcrumbs + [selected])
+            history[path_key] = history.get(path_key, 0) + 1
+            save_history(history)
+
+            if "items" in selection:
+                res = run_menu(
+                    selection["items"], placeholder, history, breadcrumbs + [selected]
+                )
+                if res == "BACK":
+                    continue
+                return res
+            return selection
+
+
+def main():
+    setup()
+    config, _ = validate_and_load_config()
+    history = load_history()
+
+    selected_cmd = run_menu(
+        config.get("commands", []), config.get("placeholder"), history
+    )
+
+    # Execution phase
+    if selected_cmd and isinstance(selected_cmd, dict):
+        raw_cmd = selected_cmd.get("cmd")
+        if not raw_cmd:
+            return
+
+        # Handle dynamic arguments if {} is present
+        if selected_cmd.get("input", False) or "{}" in raw_cmd:
+            try:
+                user_arg = subprocess.run(
+                    shlex.split(f'{config["input_cmd"]} -p "Arg:"'),
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+                if not user_arg:
+                    return
+                raw_cmd = raw_cmd.replace("{}", user_arg)
+            except:
+                return
+
+        cmd_args = [os.path.expanduser(arg) for arg in shlex.split(raw_cmd)]
+
+        if selected_cmd.get("in_terminal"):
+            full_cmd = shlex.split(config["terminal_cmd"]) + cmd_args
+        else:
+            full_cmd = cmd_args
+
+        try:
+            subprocess.Popen(full_cmd, start_new_session=True)
+        except Exception as e:
+            notify(f"Execution Error: {str(e)}", "critical")
+
+
+if __name__ == "__main__":
+    main()

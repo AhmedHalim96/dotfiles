@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+import subprocess
+import os
+import sys
+import json
+import argparse
+
+CONFIG_DIR = os.path.expanduser("~/.config/game-launcher")
+CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
+DESKTOP_DIR = os.path.expanduser("~/.local/share/applications")
+
+def load_config():
+    defaults = {
+        "resolution": {"width": "1920", "height": "1080"},
+        "display": {"refresh_rate": "180", "fullscreen": True},
+        "paths": {"default_prefix": "~/.local/share/wineprefixes/default", "wine_bin": "wine"},
+        "features": {"use_prime": True, "use_gamemode": True, "use_mangohud": True, "skip_launcher": True}
+    }
+    
+    if not os.path.exists(CONFIG_DIR):
+        os.makedirs(CONFIG_DIR)
+
+    if not os.path.exists(CONFIG_PATH):
+        with open(CONFIG_PATH, 'w') as f:
+            json.dump(defaults, f, indent=4)
+        return defaults
+    
+    with open(CONFIG_PATH, 'r') as f:
+        return {**defaults, **json.load(f)}
+
+def create_desktop_file(exe_path, prefix_path):
+    game_name = os.path.splitext(os.path.basename(exe_path))[0].replace('_', ' ').title()
+    script_path = os.path.abspath(__file__)
+    file_path = os.path.join(DESKTOP_DIR, f"{game_name.replace(' ', '_')}.desktop")
+    
+    content = f"""[Desktop Entry]
+Name={game_name}
+Exec={script_path} "{exe_path}" "{prefix_path}"
+Type=Application
+Terminal=false
+Categories=Game;
+Comment=Launched via custom python script
+"""
+    with open(file_path, 'w') as f:
+        f.write(content)
+    os.chmod(file_path, 0o755)
+    print(f"Created desktop entry: {file_path}")
+
+def launch_game(exe_path, prefix_arg):
+    cfg = load_config()
+    env = os.environ.copy()
+    prefix = prefix_arg if prefix_arg else cfg["paths"]["default_prefix"]
+    env["WINEPREFIX"] = os.path.expanduser(prefix)
+    
+    if cfg["features"]["use_mangohud"]:
+        env["MANGOHUD"] = "1"
+    
+    env.pop("WAYLAND_DISPLAY", None)
+
+    command = [
+        "gamescope",
+        "-f" if cfg["display"]["fullscreen"] else "",
+        "-W", cfg["resolution"]["width"],
+        "-H", cfg["resolution"]["height"],
+        "-r", cfg["display"]["refresh_rate"],
+        "--"
+    ]
+    command = [x for x in command if x]
+
+    if cfg["features"]["use_prime"]: command.append("prime-run")
+    if cfg["features"]["use_mangohud"]: command.append("mangohud")
+    if cfg["features"]["use_gamemode"]: command.append("gamemoderun")
+        
+    command.extend([cfg["paths"]["wine_bin"], exe_path])
+
+    if cfg["features"]["skip_launcher"]:
+        command.append("--skip-launcher")
+
+    try:
+        subprocess.run(command, env=env, check=True)
+    except KeyboardInterrupt:
+        print("\nSession ended.")
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Custom Game Launcher")
+    parser.add_argument("exe", help="Path to the game executable")
+    parser.add_argument("--desktop", action="store_true", help="Create a .desktop file for the game")
+    
+    args = parser.parse_args()
+    
+    target_exe = os.path.abspath(args.exe)
+    target_prefix = load_config()["paths"]["default_prefix"]
+    
+    if args.desktop:
+        create_desktop_file(target_exe, target_prefix)
+    else:
+        launch_game(target_exe, target_prefix)

@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+import json
+import os
+import shlex
+import subprocess
+import sys
+from datetime import datetime
+
+# Assets
+DIR_ICONS = {
+    "default": "󰉋",
+    "config": "",
+    ".config": "",
+    "cache": "󰆿",
+    "documents": "󰈙",
+    "downloads": "󰉍",
+    "music": "󰝚",
+    "pictures": "󰋩",
+    "videos": "󰎁",
+    "desktop": "󰚩",
+    "trash": "󰆔",
+    "home": "󰋜",
+    "root": "󰘬",
+    "network": "󰛓",
+    "other": "󰦨",
+    "bin": "",
+    "screenshots": "󰋩",
+}
+
+default_config: dict[str, str | int] = {
+    "dmenu_cmd": "fuzzel --placeholder '' --dmenu",
+    "file_manager": os.environ.get("XDG_CURRENT_DESKTOP", "nemo"),
+    "cache_timeout": 12 * 60 * 60,
+}
+
+# --- Configuration ---
+LOG_FILE = "/tmp/jump_debug.log"
+CACH_FILE = os.path.expanduser("~/.cache/jump_cache.json")
+CONF_DIR = os.path.expanduser("~/.config/zopen")
+
+if not os.path.exists(CONF_DIR):
+    os.makedirs(CONF_DIR)
+
+CONFIG_FILE = os.path.join(CONF_DIR, "config.json")
+if not os.path.exists(CONFIG_FILE):
+    with open(CONFIG_FILE, "w") as f:
+        json.dump(default_config, f, indent=4)
+
+
+# run command
+def run_command(cmd: str | list[str]) -> None:
+    _ = subprocess.run(cmd, shell=True)
+
+
+def update_config(config: dict[str, str | int]) -> None:
+    with open(CONFIG_FILE, "w") as f:
+        json.dump(config, f, indent=4)
+
+
+# validate config
+def validate_config(config: dict[str, str | int]) -> dict[str, str | int]:
+    if "cache_timeout" not in config:
+        run_command(
+            [
+                "notify-send",
+                "Cache timeout not set, using default",
+                str(default_config["cache_timeout"]),
+            ]
+        )
+        config["cache_timeout"] = default_config["cache_timeout"]
+
+    if "dmenu_cmd" not in config:
+        config["dmenu_cmd"] = default_config["dmenu_cmd"]
+        run_command(
+            [
+                "notify-send",
+                "dmenu_cmd not set, using default",
+                str(default_config["dmenu_cmd"]),
+            ]
+        )
+
+    if "file_manager" not in config:
+        run_command(
+            [
+                "notify-send",
+                "file_manager not set, using default",
+                str(default_config["file_manager"]),
+            ]
+        )
+        config["file_manager"] = default_config["file_manager"]
+
+    update_config(config)
+
+    return config
+
+
+def load_config() -> dict[str, str | int]:
+    config = default_config
+    try:
+        if os.path.exists(CONFIG_FILE):
+            with open(CONFIG_FILE, "r") as f:
+                config: dict[str, str | int] = json.load(f)
+    except Exception as e:
+        _ = subprocess.run(
+            ["notify-send", "Error loading config, using defaults", str(e)]
+        )
+        lprint(f"Error loading config: {e}")
+    return validate_config(config)
+
+
+def strip_home(path: str) -> str:
+    home = os.path.expanduser("~")
+    if path.startswith(home):
+        return "~" + path[len(home) :]
+    return path
+
+
+def lprint(message: str) -> None:
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with open(LOG_FILE, "a") as f:
+        _ = f.write(f"[{timestamp}] {message}\n")
+
+
+# load cache from disk
+def load_cache() -> list[str]:
+    config = load_config()
+    cache_timeout = config["cache_timeout"]
+    if os.path.exists(CACH_FILE):
+        cache_age = datetime.now() - datetime.fromtimestamp(os.path.getmtime(CACH_FILE))
+        if cache_age.total_seconds() < float(cache_timeout):
+            with open(CACH_FILE, "r") as f:
+                paths: list[str] = json.load(f)
+                return paths
+
+        else:
+            lprint("Cache expired.")
+            return []
+    return []
+
+
+def save_cache(paths: list[str]) -> None:
+    with open(CACH_FILE, "w") as f:
+        json.dump(paths, f)
+    lprint("Cache saved.")
+
+
+def update_cache_in_background():
+    # Spawns a completely detached background process to do the heavy lifting
+    # This exits immediately so Rofi isn't held up
+    _ = subprocess.Popen(
+        [sys.executable, __file__, "--cache-only"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,  # Keeps it detached
+    )
+
+
+def get_paths() -> list[str]:
+    # check if cache exists and if it's been more than config cache_timeout  since the last update
+    cached_paths = load_cache()
+    if cached_paths:
+        lprint("Loading cache...")
+        lprint(f"Cache loaded: {len(cached_paths)} paths.")
+        return cached_paths
+    else:
+        lprint("Cache not found.")
+
+    # if cache is empty or doesn't exist, query live data
+    lprint("Querying live zoxide database...")
+    try:
+        result = subprocess.run(
+            ["zoxide", "query", "-l"], capture_output=True, text=True, check=True
+        )
+        # save the result to cache
+        save_cache(result.stdout.strip().split("\n"))
+        return result.stdout.strip().split("\n")
+    except subprocess.CalledProcessError:
+        lprint("ERROR: Zoxide query failed.")
+        return []
+
+
+def run_jump():
+    config = load_config()
+    lprint("--- Starting Jump Script ---")
+
+    update_cache_in_background()
+
+    paths = get_paths()
+    if not paths or (len(paths) == 1 and paths[0] == ""):
+        print("No paths found.")
+        return
+
+    # Format for Rofi
+    menu_options = {}
+    for path in paths:
+        if not path or path == "/":
+            continue
+        folder_name = os.path.basename(path) or "/"
+        icon = DIR_ICONS.get(os.path.basename(path).lower(), DIR_ICONS["default"])
+        display_string = f"{icon} {folder_name} --> ({strip_home(path)})"
+        menu_options[display_string] = path
+
+    # Removed the cache option here since it's live now
+    dmenu_input = " Edit Config\n" + "\n".join(menu_options.keys())
+
+    try:
+        dmenu_proc = subprocess.run(
+            shlex.split(f"{config['dmenu_cmd']} -p ' Warp anywhere: '"),
+            input=dmenu_input,
+            capture_output=True,
+            text=True,
+        )
+        selection = dmenu_proc.stdout.strip()
+    except FileNotFoundError:
+        lprint("ERROR: Dmenu program not found.")
+        sys.exit(1)
+
+    if selection == " Edit Config":
+        run_command(f"kitty -- nvim {CONFIG_FILE}")
+        lprint("Config edited.")
+        return
+
+    if selection in menu_options:
+        target_path: str = menu_options[selection]
+        lprint(f"Opening {target_path} with {config['file_manager']}.")
+        run_command(f'{config["file_manager"]} "{target_path}"')
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--config":
+        run_command(f"kitty -- nvim {CONFIG_FILE}")
+        sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] == "--help":
+        print("Usage: zopen [--config|--help]")
+        sys.exit(0)
+
+    # If the cache-only flag is provided, update the cache and exit
+    if len(sys.argv) > 1 and sys.argv[1] == "--cache-only":
+        lprint("Background cache update triggered.")
+        # We manually bypass the age check to force-update the cache
+        try:
+            result = subprocess.run(
+                ["zoxide", "query", "-l"], capture_output=True, text=True, check=True
+            )
+            save_cache(result.stdout.strip().split("\n"))
+            lprint("Background cache update successful.")
+        except subprocess.CalledProcessError:
+            lprint("ERROR: Background zoxide query failed.")
+        sys.exit(0)
+
+    run_jump()
