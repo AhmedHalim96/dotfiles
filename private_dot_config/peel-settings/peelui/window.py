@@ -1,0 +1,440 @@
+"""The Peel Settings window and its apply pipeline."""
+
+from __future__ import annotations
+
+import copy
+import json
+import shutil
+import sys
+import threading
+import time
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, GLib, Gtk  # noqa: E402
+
+import gen_config as gen
+import wallpaper as wp
+
+from .common import (
+    DIRTY_SECTIONS,
+    GEN_SCRIPT,
+    LAUNCHER,
+    PRESETS_DIR,
+    run,
+)
+from .eww import (
+    acquire_apply_lock,
+    eww_binary,
+    file_revision,
+    release_apply_lock,
+    restart_bar,
+    stop_bar,
+)
+from .integrations import (
+    apply_copyq_theme,
+    apply_gtk,
+    apply_gtklock,
+    apply_neovim_theme,
+    floorp_running,
+    reload_mango,
+    reload_swaync,
+    restart_strata,
+    system_sync_installed,
+    validate_generated,
+)
+from .pages import AppsPageMixin, BarPageMixin, MangoPageMixin, WallpaperPageMixin
+from .widgets import ColorRow, NumberRow, TextRow
+
+
+class PeelSettingsWindow(
+    BarPageMixin,
+    MangoPageMixin,
+    AppsPageMixin,
+    WallpaperPageMixin,
+    Adw.ApplicationWindow,
+):
+    def __init__(self, app: Gtk.Application, settings_path: Path):
+        super().__init__(application=app, title="Peel Settings")
+        self.set_default_size(760, 900)
+        self.settings_path = settings_path
+        self.presets = self.load_presets()
+        self.dirty = {key: False for key in DIRTY_SECTIONS}
+        self.color_rows: dict[str, ColorRow] = {}
+        self.number_rows: dict[str, NumberRow] = {}
+        self.module_rows: dict[str, Adw.SwitchRow] = {}
+        self.mango_color_rows: dict[str, ColorRow] = {}
+        self.mango_number_rows: dict[str, NumberRow] = {}
+        self.mango_switch_rows: dict[str, Adw.SwitchRow] = {}
+        self.kitty_number_rows: dict[str, NumberRow] = {}
+        self.kitty_text_rows: dict[str, TextRow] = {}
+        self.fuzzel_number_rows: dict[str, NumberRow] = {}
+        self.fuzzel_text_rows: dict[str, TextRow] = {}
+        self.settings = gen.load_settings(self.settings_path)
+        self.saved_text = json.dumps(self.settings, indent=2) + "\n"
+        self.wallpaper_path = wp.read_variety_wallpaper()
+
+        self.build_ui()
+        self.populate(self.settings)
+
+    # ---- data ---------------------------------------------------------
+    @staticmethod
+    def load_presets() -> list[dict]:
+        presets = []
+        if PRESETS_DIR.exists():
+            for path in sorted(PRESETS_DIR.glob("*.json")):
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if isinstance(data.get("colors"), dict):
+                    presets.append(data)
+        return presets
+
+    def mark_dirty(self, section: str):
+        self.dirty[section] = True
+        self.apply_button.add_css_class("suggested-action")
+
+    # ---- UI -----------------------------------------------------------
+    def build_ui(self):
+        header = Adw.HeaderBar()
+
+        self.apply_button = Gtk.Button(label="Apply")
+        self.apply_button.add_css_class("suggested-action")
+        self.apply_button.connect("clicked", self.on_apply)
+        header.pack_end(self.apply_button)
+
+        reset_button = Gtk.Button(label="Reset")
+        reset_button.connect("clicked", self.on_reset)
+        header.pack_start(reset_button)
+
+        self.stack = Adw.ViewStack()
+        self.stack.add_titled(self.build_bar_page(), "bar", "Bar")
+        self.stack.add_titled(self.build_mango_page(), "mango", "Mango")
+        self.stack.add_titled(self.build_apps_page(), "apps", "Apps")
+        self.stack.add_titled(self.build_wallpaper_page(), "wallpaper", "Wallpaper")
+
+        self.switcher = Adw.ViewSwitcher()
+        self.switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
+        self.switcher.set_stack(self.stack)
+        header.set_title_widget(self.switcher)
+
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(header)
+        toolbar.set_content(self.stack)
+
+        self.toast_overlay = Adw.ToastOverlay()
+        self.toast_overlay.set_child(toolbar)
+        self.set_content(self.toast_overlay)
+
+    def make_page(self, groups) -> Gtk.ScrolledWindow:
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        body.set_margin_top(18)
+        body.set_margin_bottom(24)
+        body.set_margin_start(18)
+        body.set_margin_end(18)
+        for group in groups:
+            body.append(group)
+
+        clamp = Adw.Clamp(maximum_size=760, tightening_threshold=620)
+        clamp.set_child(body)
+
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_child(clamp)
+        return scrolled
+
+
+    def populate(self, settings: dict):
+        self.settings = settings
+        self.populate_bar(settings)
+        self.populate_mango(settings)
+        self.populate_apps(settings)
+        self.populate_wallpaper(settings)
+
+        if getattr(self, "preset_dropdown", None):
+            self.preset_dropdown.set_selected(0)
+        self.dirty = {key: False for key in self.dirty}
+        self.apply_button.remove_css_class("suggested-action")
+
+    def on_preset(self, dropdown, _param):
+        index = dropdown.get_selected()
+        if index <= 0 or index > len(self.presets):
+            return
+        preset = self.presets[index - 1]
+        colors = preset.get("colors", {})
+        for key, row in self.color_rows.items():
+            if key in colors:
+                row.set_hex(colors[key])
+        for key, row in self.mango_color_rows.items():
+            role = wp.MANGO_FROM_PALETTE.get(key)
+            if role and role in colors:
+                row.set_hex(colors[role])
+        self.mark_dirty("colors")
+        self.mark_dirty("mango")
+        dropdown.set_selected(0)
+        name = preset.get("name", "preset")
+        self.toast(f"Applying {name}…")
+        self.on_apply(None)
+
+    def on_reset(self):
+        self.settings = gen.load_settings(self.settings_path)
+        self.saved_text = json.dumps(self.settings, indent=2) + "\n"
+        self.populate(self.settings)
+        self.toast("Reverted to the saved settings")
+
+
+    def collect(self) -> dict:
+        data = copy.deepcopy(self.settings)
+        self.collect_bar(data)
+        self.collect_mango(data)
+        self.collect_apps(data)
+        self.collect_wallpaper(data)
+        return gen.sanitize(data)
+
+    def toast(self, message: str):
+        toast = Adw.Toast(title=message, timeout=5)
+        self.toast_overlay.add_toast(toast)
+
+    def on_apply(self, _button):
+        if not self.apply_button.get_sensitive():
+            return
+        if not any(self.dirty.values()):
+            self.toast("Nothing to apply")
+            return
+        data = self.collect()
+        previous_text = self.saved_text
+        dirty = dict(self.dirty)
+        self.apply_button.set_sensitive(False)
+        self.apply_button.set_label("Applying…")
+        threading.Thread(
+            target=self.apply_worker,
+            args=(data, previous_text, dirty),
+            daemon=True,
+        ).start()
+
+    # ---- wallpaper events ---------------------------------------------
+
+    def apply_worker(self, data: dict, previous_text: str, dirty: dict):
+        try:
+            success, message = self._apply(data, previous_text, dirty)
+        except Exception as exc:  # noqa: BLE001 - report anything to the UI
+            success, message = False, f"Unexpected error: {exc}"
+        GLib.idle_add(self.apply_done, success, message)
+
+    def _restore(self, dirs: gen.TargetDirs, previous_text: str) -> None:
+        gen.atomic_write(self.settings_path, previous_text)
+        run(
+            [
+                sys.executable,
+                str(GEN_SCRIPT),
+                "--settings",
+                str(self.settings_path),
+                "--restore-backup",
+            ]
+        )
+
+    def _apply(self, data: dict, previous_text: str, dirty: dict) -> tuple[bool, str]:
+        lock = acquire_apply_lock()
+        if lock is None:
+            return False, "Another Peel apply or wallpaper sync is still running"
+        try:
+            return self._apply_locked(data, previous_text, dirty)
+        finally:
+            release_apply_lock(lock)
+
+    def _apply_locked(
+        self, data: dict, previous_text: str, dirty: dict
+    ) -> tuple[bool, str]:
+        eww = eww_binary()
+        if shutil.which(eww) is None:
+            return False, "eww was not found on PATH"
+
+        dirs = gen.TargetDirs()
+        settings_text = json.dumps(data, indent=2) + "\n"
+
+        # eww watches its config directory and hot-reloads on write. The
+        # generator always rewrites the revision-bearing eww fragment, so stop
+        # the bar before any generated file changes and bring it back after
+        # validation. This is the only way to avoid the dbusmenu/systray crash
+        # that the unreliable hot reload can trigger.
+        bar_stopped = stop_bar(eww)
+        if not bar_stopped:
+            return False, "Could not stop the eww bar; nothing was changed"
+
+        def recover_old_bar() -> None:
+            if not bar_stopped:
+                return
+            restored_revision = file_revision(dirs.eww)
+            if restored_revision is not None:
+                restart_bar(
+                    eww, dirs, self.settings, restored_revision, preflight=False
+                )
+
+        def fail_apply(message: str) -> tuple[bool, str]:
+            try:
+                self._restore(dirs, previous_text)
+            except Exception as exc:  # noqa: BLE001 - always try to revive the bar
+                message += f" (restore failed: {exc})"
+            recover_old_bar()
+            return False, message
+
+        try:
+            gen.atomic_write(self.settings_path, settings_text)
+            revision = int(time.time() * 1000)
+            generated = run(
+                [
+                    sys.executable,
+                    str(GEN_SCRIPT),
+                    "--settings",
+                    str(self.settings_path),
+                    "--revision",
+                    str(revision),
+                    "--no-system-commit",
+                ],
+                timeout=120,
+            )
+        except Exception as exc:  # noqa: BLE001 - restore the old bar below
+            return fail_apply(f"Generator failed: {exc}")
+        if generated.returncode != 0:
+            return fail_apply(
+                f"Generator failed: {generated.stderr.strip() or generated.stdout.strip()}"
+            )
+
+        try:
+            validation = validate_generated(dirs)
+        except Exception as exc:  # noqa: BLE001 - restore the old bar below
+            return fail_apply(f"Validation failed: {exc}")
+        if validation:
+            return fail_apply("Rejected: " + "; ".join(validation))
+
+        summary: list[str] = []
+
+        applied, detail = restart_bar(eww, dirs, data, revision)
+        if not applied:
+            return fail_apply("eww did not start with the new config: " + detail)
+        summary.append("Bar")
+
+        if any(dirty[key] for key in ("mango", "colors", "wallpaper")):
+            if reload_mango():
+                summary.append("Mango")
+            else:
+                summary.append("Mango (saved)")
+
+        if any(dirty[key] for key in ("colors", "apps", "wallpaper")):
+            summary.append("kitty")
+            summary.append("fuzzel")
+
+        if dirty["apps"] and data["apps"]["yazi"]["enabled"]:
+            summary.append("Yazi (next launch)")
+
+        if any(dirty[key] for key in ("colors", "apps", "wallpaper")) and data["apps"][
+            "nvim"
+        ]["enabled"]:
+            status = apply_neovim_theme(dirs)
+            summary.append("Neovim" if status == "live" else "Neovim (next launch)")
+        elif (
+            dirty["apps"]
+            and self.settings["apps"]["nvim"]["enabled"]
+            and not data["apps"]["nvim"]["enabled"]
+        ):
+            summary.append("Neovim (theme removed)")
+
+        if any(dirty[key] for key in ("colors", "apps", "wallpaper")) and data["apps"][
+            "copyq"
+        ]["enabled"]:
+            status = apply_copyq_theme(dirs)
+            if status == "live":
+                summary.append("CopyQ")
+            elif status == "saved":
+                summary.append("CopyQ (next launch)")
+
+        if dirty["apps"] and data["apps"]["swaync"]["enabled"]:
+            if reload_swaync():
+                summary.append("SwayNC")
+            else:
+                summary.append("SwayNC (next launch)")
+        elif dirty["apps"] and self.settings["apps"]["swaync"]["enabled"]:
+            reload_swaync()
+            summary.append("SwayNC (restored)")
+
+        if dirty["apps"] and data["apps"]["strata"]["enabled"]:
+            if restart_strata():
+                summary.append("Strata")
+            else:
+                summary.append("Strata (next launch)")
+
+        if dirty["apps"] and data["apps"]["floorp"]["enabled"]:
+            summary.append(
+                "Floorp (restart to apply)" if floorp_running() else "Floorp"
+            )
+
+        if dirty["apps"] and data["apps"]["gtk"]["enabled"]:
+            apply_gtk(data)
+            summary.append("GTK")
+
+        if dirty["apps"] and data["apps"]["gtklock"]["enabled"]:
+            status = apply_gtklock(dirs, True)
+            summary.append("Lock screen" if status == "live" else "Lock screen (next login)")
+        elif dirty["apps"] and self.settings["apps"]["gtklock"]["enabled"]:
+            apply_gtklock(dirs, False)
+            summary.append("Lock screen (removed)")
+
+        sddm_changed = dirty["apps"] and (
+            data["apps"]["sddm"] != self.settings["apps"]["sddm"]
+        )
+        limine_changed = dirty["apps"] and (
+            data["apps"]["limine"] != self.settings["apps"]["limine"]
+        )
+        system_dirty = (
+            any(dirty[key] for key in ("colors", "wallpaper"))
+            or sddm_changed
+            or limine_changed
+        )
+        if system_dirty:
+            installed = system_sync_installed()
+            if data["apps"]["sddm"]["enabled"]:
+                summary.append(
+                    "SDDM (next logout)" if installed else "SDDM (root setup pending)"
+                )
+            elif sddm_changed:
+                summary.append("SDDM (restored)")
+            if data["apps"]["limine"]["enabled"]:
+                summary.append(
+                    "Limine (next reboot)" if installed else "Limine (root setup pending)"
+                )
+            elif limine_changed:
+                summary.append("Limine (restored)")
+
+        if dirty["wallpaper"]:
+            if data["wallpaper"]["auto_sync"]:
+                wp.install_units(LAUNCHER)
+            else:
+                wp.remove_units()
+
+        if not summary:
+            summary.append("settings")
+        # The generator rewrites the staged manifest on every run, so commit
+        # the marker on every successful apply to keep ready and manifest in
+        # sync. The root helper is idempotent.
+        try:
+            gen.commit_system_stage(dirs, revision)
+        except Exception as exc:  # noqa: BLE001 - staged output is optional
+            summary.append(f"SDDM/Limine pending ({exc})")
+        return True, "Applied: " + ", ".join(summary)
+
+    def apply_done(self, success: bool, message: str):
+        self.apply_button.set_sensitive(True)
+        self.apply_button.set_label("Apply")
+        if success:
+            self.saved_text = json.dumps(self.settings, indent=2) + "\n"
+            self.settings = gen.load_settings(self.settings_path)
+            self.saved_text = json.dumps(self.settings, indent=2) + "\n"
+            self.populate(self.settings)
+        else:
+            self.apply_button.add_css_class("suggested-action")
+        self.toast(message)
+        return False

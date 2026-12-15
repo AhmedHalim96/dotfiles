@@ -1,0 +1,19 @@
+{
+  "name": "Gruvbox Dark",
+  "colors": {
+    "primary": "#d79921",
+    "secondary": "#689d6a",
+    "background": "#282828",
+    "fg": "#ebdbb2",
+    "info": "#458588",
+    "warning": "#d65d0e",
+    "error": "#cc241d",
+    "text_dim": "#928374",
+    "green": "#98971a",
+    "yellow": "#d79921",
+    "red": "#fb4934",
+    "orange": "#fe8019",
+    "blue": "#458588",
+    "bt_blue": "#83a598"
+  }
+}

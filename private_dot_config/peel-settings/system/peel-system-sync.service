@@ -1,0 +1,12 @@
+[Unit]
+Description=Apply Peel Settings SDDM and Limine themes
+After=local-fs.target
+ConditionPathExists=/home/ahmed/.local/share/peel-settings/system/ready
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/peel-settings/peel-system-sync
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

@@ -1,0 +1,321 @@
+# Peel Settings
+
+One GTK4/libadwaita control center for the Mango session. It edits a single
+`settings.json` and renders that one shared palette into generated fragments
+for every part of the desktop:
+
+```
+~/.config/eww/modules/bar/_generated_tokens.scss
+~/.config/eww/modules/bar/_settings.generated.yuck
+~/.config/eww/modules/bar/_windows.generated.yuck
+~/.config/mango/conf.d/peel.conf
+~/.config/kitty/peel-theme.conf
+~/.config/fuzzel/peel-theme.ini
+~/.config/strata/themes/peel.toml
+~/.config/yazi/theme.toml
+~/.config/nvim/colors/peel.lua
+~/.config/nvim/plugin/peel-theme.lua
+~/.config/copyq/themes/peel.ini
+~/.config/gtklock/config.ini
+~/.config/gtklock/style.css
+~/.config/systemd/user/peel-lock.service
+~/.local/share/peel-settings/wallpaper/lock.jpg
+~/.local/share/peel-settings/system/sddm/
+~/.local/share/peel-settings/system/limine/
+~/.floorp/<profile>/chrome/peel-theme.css
+```
+
+Everything else stays hand-written. The generator never rewrites a config you
+own; the first time it runs it appends one marker-tagged include/source/theme
+line, and after that it only touches its own generated files. Do not edit those
+files by hand — use the app or edit `settings.json`. Neovim needs no edit to
+`init.lua`: its generated `plugin/peel-theme.lua` is auto-sourced after startup
+and applies `colors/peel.lua`.
+
+## Run
+
+```sh
+peel-settings
+```
+
+It also appears in the application menu as **Peel Settings**.
+`eww-settings` remains available as a transitional alias.
+
+## Code layout
+
+`gen_config.py` and `peel_settings.py` are thin entry points that keep the
+existing commands and imports working. The implementation is split by concern:
+
+- `peelgen/schema.py` — defaults, target directories, Floorp resolution and the
+  settings sanitizer.
+- `peelgen/generators/` — one module per generated target (`eww`, `mango`,
+  `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `floorp`, `copyq`, `swaync`,
+  `gtklock`, `sddm`, `limine`).
+- `peelgen/assets.py` — Variety wallpaper discovery and the 1920×1080 JPEG
+  copies for the lock screen, SDDM and Limine.
+- `peelgen/common.py` — shared paths and colour/number helpers.
+- `peelgen/outputs.py` — generated paths, backups, hand-written hooks and the
+  write pipeline.
+- `peelgen/cli.py` — the generator command line.
+- `peelui/eww.py` — bar process control, revisions, windows and apply lock.
+- `peelui/integrations.py` — Mango/Strata/SwayNC/CopyQ/Neovim/GTK reloads,
+  the gtklock bridge switch and output validation.
+- `peelui/lockwatch.py` — the logind `Lock` signal to gtklock bridge.
+- `system/` — the one-time root helper installer, the fixed-scope root helper
+  and the `peel-system-sync` systemd units.
+- `peelui/widgets.py` — reusable colour/number/text/dropdown rows.
+- `peelui/pages/` — one mixin per tab (`bar`, `mango`, `apps`, `wallpaper`) with
+  its `build_*`, `populate_*` and `collect_*` methods.
+- `peelui/window.py` — window shell, populate/collect orchestration and the
+  apply pipeline.
+- `peelui/app.py` — application object, wallpaper sync worker and CLI.
+
+## Tabs
+
+- **Bar** — presets, base colors, accent colors, bar geometry (height, margins,
+  padding, opacity, radius scale, font scale, border), module toggles and the
+  monitor list.
+- **Mango** — border width/radius, inner and outer gaps, focused/unfocused
+  opacity, blur and shadows, plus every window color (focus, urgent, drop,
+  split, maximized, scratchpad, global, overlay, root, shadow).
+- **Apps** — kitty background opacity, font family and size; fuzzel font, icon
+  theme, width, lines and border; the Yazi theme switch; the Neovim/LazyVim
+  colorscheme switch with transparent-background control; the CopyQ theme
+  switch with its accent choice; SwayNC colors, position, size, timeout and
+  opacity; the Strata Peel theme switch; the GTK
+  theme picker, icon theme, font and dark-mode preference; the gtklock switch
+  and logind bridge; the SDDM Astronaut theme switch; the Limine palette and
+  wallpaper switch; and the Floorp chrome palette switch with its accent
+  choice.
+- **Wallpaper** — the current Variety wallpaper with a preview, a one-click
+  *Use wallpaper colors* action, matugen scheme/mode/source-color pickers and
+  the automatic-sync switch.
+
+One **Apply** button at the top of the window applies every dirty tab at once
+and reports exactly which targets were updated.
+
+## How applying works
+
+- **Bar** — module switches alone are applied with `eww update`, without a
+  reload. Colors, appearance, monitors and wallpaper changes are regenerated,
+  compile-checked in an isolated eww instance, and then applied by restarting
+  `eww-bar.service`. Both bar windows are reopened and the loaded revision is
+  verified before the apply is reported as successful.
+- **Mango** — `peel.conf` is sourced last from `config.conf`; the app asks
+  `mmsg dispatch reload_config` to reload it.
+- **kitty / fuzzel** — the generated fragment is included last, so it wins over
+  the hand-written theme. kitty reloads itself; fuzzel picks it up on next
+  launch.
+- **Strata** — `themes/peel.toml` is written and selected in `settings.toml`.
+  Strata reads its theme at startup, so it is restarted when it is running;
+  otherwise the theme applies on next launch.
+- **Yazi** — `theme.toml` is regenerated from the shared palette. Icon glyphs are
+  kept from the selected `sweet` flavor but recoloured to the palette, so
+  directories, archives, media, code and documents all stay in-theme. Yazi
+  reads the theme when it starts, so open file managers keep the old colors
+  until reopened. Your original file is saved once as `theme.toml.peel-backup`.
+- **Neovim / LazyVim** — `colors/peel.lua` contains a base16 colorscheme built
+  from the shared palette, with extra links for LazyVim, Snacks, Noice, Trouble,
+  Bufferline, Neo-tree and WhichKey. `plugin/peel-theme.lua` is auto-sourced by
+  Neovim after startup and applies it, so `init.lua` is not edited. The loader
+  watches the `colors/` directory and reapplies the colorscheme whenever Peel
+  rewrites `peel.lua`; running instances that expose a server socket are also
+  updated live with `:colorscheme peel`. Otherwise the theme applies on the next
+  launch. Disabling the switch removes the loader, so the next launch leaves the
+  stock colorscheme in charge.
+- **SwayNC** — a marker-tagged block at the end of `style.css` defines the
+  notification colors; width, height, position and timeout are merged into
+  `config.json` without touching other keys. `swaync-client --reload-css`
+  and `--reload-config` apply it to the running daemon.
+- **CopyQ** — `themes/peel.ini` holds the item list, editor, tab bar, toolbar,
+  menu and notification colours. Selected list rows use a solid blended accent
+  tint rather than a translucent layer, which CopyQ can paint as a solid accent
+  and hide the text. The running CopyQ loads the theme with `loadTheme()`,
+  which also saves the values under `[Theme]` in `copyq.conf`. When CopyQ is not
+  running, only the `[Theme]` section of `copyq.conf` is updated so the palette
+  is in place at the next launch. Other CopyQ settings, commands and tabs are
+  not touched, and `copyq.conf` is backed up once as `copyq.conf.peel-backup`
+  before the first Peel theme is loaded.
+- **Floorp** — `chrome/peel-theme.css` holds the toolbar, tab, URL bar and menu
+  colors. It sets both the legacy theme variables and the design-system tokens
+  used by current Firefox/Floorp builds, so the selected tab, hover states and
+  panels follow the palette. `chrome/userChrome.css` gets one marker-tagged
+  `@import` of it; `prefs.js`, `user.js` and the existing Sweet theme files are
+  not touched. Floorp only loads `userChrome.css` at startup, so restart it to
+  see the result. The profile is read from `~/.floorp/profiles.ini` on every
+  apply.
+- **GTK** — theme, icons, font and dark preference are written to
+  `gtk-3.0/settings.ini` and `gtk-4.0/settings.ini` and mirrored with
+  `gsettings`. `gtk.css` symlinks are left untouched.
+- **gtklock** — `config.ini` and `style.css` are generated, and the current
+  wallpaper is copied to `~/.local/share/peel-settings/wallpaper/lock.jpg`.
+  The generated `peel-lock.service` listens for the logind `Lock` signal, so
+  both the Mango `SUPER+ALT+L` binding and the Eww lock button (which runs
+  `loginctl lock-session`) start the same gtklock instance. The bridge never
+  starts a second gtklock while one is already running.
+- **SDDM** — a Peel copy of the Astronaut greeter is written under
+  `/usr/share/sddm/themes/peel-astronaut`, and both
+  `/etc/sddm.conf.d/20-peel.conf` and the `[Theme] Current=` key in
+  `/etc/sddm.conf` select it. SDDM reads `/etc/sddm.conf` last, so the latter
+  is required when the file overrides the drop-in. The original
+  `/etc/sddm.conf` is backed up once as `/etc/sddm.conf.peel-backup` and
+  restored when the switch is off. The existing `sddm-astronaut-theme` package
+  stays untouched. SDDM and the active session are never restarted; the new
+  theme appears at the next logout or reboot.
+- **Limine** — a 1920×1080 JPEG replaces `/boot/EFI/limine/bg.jpg` and only the
+  palette keys in `/boot/EFI/limine/limine.conf` are updated. Boot entries,
+  comments and the rest of the file are preserved. The first change stores an
+  original copy as `limine.conf.peel-backup`, and turning the switch off
+  restores it. Changes appear at the next reboot.
+- **Wallpaper** — matugen derives a Material palette from the current Variety
+  wallpaper and maps it onto Peel's palette and Mango colors. The lock, SDDM
+  and Limine background copies are refreshed in the same run.
+
+Every generated eww config carries a revision number. After restarting the
+bar, the app checks that eww actually loaded that revision and that every
+configured window is open, so a failed compile cannot leave the bar and the
+settings window out of sync. If eww rejects the config, the previous generated
+files and settings are restored and the bar is restarted with the old config.
+Mango, fuzzel, Yazi and Strata TOML outputs are validated before anything is
+applied, along with the SwayNC JSON, the CopyQ theme INI, the generated Neovim
+Lua, the gtklock INI/CSS and its background image, the staged SDDM theme
+configuration/metadata, the Limine palette key syntax and the Floorp CSS
+import.
+
+## Bar supervision
+
+`~/.config/systemd/user/eww-bar.service` owns the eww daemon. Mango starts it
+with `systemctl --user restart eww-bar.service`, and systemd restarts it
+automatically if eww crashes (for example in the GTK systray/dbusmenu code that
+occasionally segfaults during window rebuilds). `ExecStartPost` reopens
+`bar_0` and `bar_1`, and the weather poll ships a full `:initial` JSON value so
+window rebuilds never see empty `${weather.*}` fields.
+
+```sh
+systemctl --user status eww-bar.service
+journalctl --user -u eww-bar.service
+```
+
+The GUI Apply and the wallpaper sync share a lock, so two applies can never
+restart the bar at the same time. eww hot-reloads config files as soon as they
+are written, and that in-place reload is what used to crash while rebuilding the
+systray, so Peel stops `eww-bar.service` first, writes the generated files, and
+then starts it again. If generation or the isolated compile check fails, the
+backup is restored and the old bar is started instead.
+
+## Automatic wallpaper sync
+
+Turn on *Update automatically* on the Wallpaper tab. The app installs a
+systemd user path unit that watches
+`~/.config/variety/wallpaper/wallpaper.jpg.txt` and reapplies the palette when
+Variety rotates the wallpaper:
+
+```sh
+systemctl --user status peel-wallpaper.path
+journalctl --user -u peel-wallpaper.service
+```
+
+Variety's own scripts are not patched. The sync waits for the wallpaper
+metadata and image to stop changing, then skips the run entirely when the image
+hash and matugen options are unchanged, so Variety's duplicate triggers no
+longer cause repeated bar restarts. The bar is stopped before the generated
+files are rewritten, which avoids eww's crash-prone hot-reload path. Failures
+roll back the generated files and exit non-zero, which makes them visible in the
+journal instead of silently leaving the old palette in place.
+
+## SDDM, Limine and root sync
+
+SDDM and Limine read system-owned files, so Peel stages their small generated
+set under `~/.local/share/peel-settings/system/` and writes a `ready` marker
+only after the rest of the apply has validated. Install the fixed-scope helper
+once with:
+
+```sh
+sudo ~/.config/peel-settings/system/install-root-helper.sh
+```
+
+That installs `/usr/local/lib/peel-settings/peel-system-sync` plus the
+`peel-system-sync.path` and `peel-system-sync.service` system units, seeds the
+Peel Astronaut theme directory, and enables the path watcher. After that,
+Apply and wallpaper sync update the SDDM theme and Limine boot menu
+automatically, without another password prompt.
+
+The helper only accepts the fixed staging filenames, checks that each is a
+regular file owned by `ahmed`, rejects symlinks, and never executes staged
+content. It writes files atomically and records its last result in
+`/var/lib/peel-settings/system-sync.json`. It updates only
+`/etc/sddm.conf.d/20-peel.conf`, the `[Theme] Current=` line in
+`/etc/sddm.conf`, the Peel Astronaut theme directory and the Limine palette
+keys plus wallpaper. SDDM is not restarted.
+
+```sh
+systemctl status peel-system-sync.path
+journalctl -u peel-system-sync.service
+```
+
+## Manual use
+
+```sh
+cd ~/.config/peel-settings
+./gen_config.py                       # write every generated fragment
+./gen_config.py --print-settings      # show the sanitized settings
+./gen_config.py --restore-backup      # restore the last generated backup
+./gen_config.py --skip-hooks          # write files without touching includes
+peel-settings --sync-wallpaper        # recolour from the current wallpaper
+```
+
+## Presets
+
+Drop a JSON file into `presets/`:
+
+```json
+{
+  "name": "My Theme",
+  "colors": {
+    "primary": "#c50ed2",
+    "secondary": "#00e8c6",
+    "background": "#161925",
+    "fg": "#b8b6b4",
+    "info": "#0096b1",
+    "warning": "#cc5500",
+    "error": "#e6133e",
+    "text_dim": "#6d707b",
+    "green": "#a6e3a1",
+    "yellow": "#f9e2af",
+    "red": "#f38ba8",
+    "orange": "#fab387",
+    "blue": "#89b4fa",
+    "bt_blue": "#017cf0"
+  }
+}
+```
+
+Selecting a preset applies it immediately across every target.
+
+## Notes
+
+- Monitors are generated from `settings.json`; the app lists them but does not
+  edit them yet. Change the `monitors` array and press Apply to regenerate the
+  bar windows.
+- Module order and bar slot placement are still hand-edited in
+  `modules/bar/widget.yuck`.
+- The eww config is a yolk egg (`~/.config/eww` is a symlink into
+  `~/.config/yolk/eggs/eww`), so generated changes show up as yolk diffs.
+- The generated SCSS filename must stay dot-free
+  (`_generated_tokens.scss`): grass cannot resolve partials with a second dot,
+  and a broken import leaves the whole bar unstyled.
+- Floorp applies `chrome/userChrome.css` on start. Peel never restarts the
+  browser, and it never edits `prefs.js` or `user.js`, so a palette change
+  shows up the next time you open Floorp. If a color refuses to change, the
+  relevant Firefox variable may have moved in a new release; add an override
+  below the import in `userChrome.css`.
+- Dark Reader is not managed: its options live in the extension's IndexedDB,
+  not in a config file, and writing them from outside the browser is unsafe.
+  Export/import from Dark Reader's own settings page instead.
+- The Peel Astronaut theme is a copy, not a modification, of
+  `sddm-astronaut-theme`. Package updates to the original do not overwrite the
+  Peel copy; re-run the installer if the upstream static QML files need
+  refreshing.
+- `SUPER+ALT+L` is generated only while the gtklock switch is on. If the
+  logind bridge is disabled, `loginctl lock-session` no longer starts gtklock
+  from the Eww button, but the Mango keybind still works.

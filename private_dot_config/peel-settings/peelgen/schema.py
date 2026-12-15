@@ -1,0 +1,492 @@
+"""Defaults, target directories and the settings sanitizer."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .common import clamp_float, clamp_int, color, deep_merge, text
+
+COLOR_VARS = {
+    "primary": "primary",
+    "secondary": "secondary",
+    "background": "background",
+    "fg": "fg",
+    "info": "info",
+    "warning": "warning",
+    "error": "error",
+    "text_dim": "text-dim",
+    "green": "green",
+    "yellow": "yellow",
+    "red": "red",
+    "orange": "orange",
+    "blue": "blue",
+    "bt_blue": "bt-blue",
+}
+# Unscaled design values. "radius" is the base radius used by $bar-radius.
+RADII = {
+    "xs": 4,
+    "sm": 6,
+    "radius": 8,
+    "md": 9,
+    "lg": 12,
+    "xl": 14,
+    "panel": 18,
+}
+FONT_SIZES = {
+    "2xs": 9,
+    "xs": 10,
+    "sm": 11,
+    "md": 12,
+    "lg": 13,
+    "title": 14,
+    "xl": 18,
+    "hero": 22,
+    "2xl": 26,
+    "display": 38,
+}
+
+MODULE_VARS = {
+    "workspaces": "show_workspaces",
+    "clients": "show_clients",
+    "keymode": "show_keymode",
+    "caps": "show_caps",
+    "timer": "show_timer",
+    "network": "show_network",
+    "sys_stats": "show_sys_stats",
+    "ram": "show_ram",
+    "cpu": "show_cpu",
+    "weather": "show_weather",
+    "control_center": "show_control_center",
+    "clock": "show_clock",
+    "layout": "show_layout",
+    "kbd": "show_kbd",
+}
+
+MANGO_COLOR_KEYS = {
+    "border": "border_color",
+    "focus": "focus_color",
+    "urgent": "urgent_color",
+    "drop": "drop_color",
+    "split": "split_color",
+    "maximized": "maximized_screen_color",
+    "scratchpad": "scratchpad_color",
+    "global": "global_color",
+    "overlay": "overlay_color",
+    "root": "root_color",
+    "shadow": "shadows_color",
+}
+SCHEME_TYPES = [
+    "scheme-tonal-spot",
+    "scheme-content",
+    "scheme-expressive",
+    "scheme-fidelity",
+    "scheme-fruit-salad",
+    "scheme-monochrome",
+    "scheme-neutral",
+    "scheme-rainbow",
+    "scheme-vibrant",
+    "scheme-smart",
+]
+SCHEME_MODES = ["dark", "light", "smart"]
+SCHEME_PREFERS = [
+    "saturation",
+    "less-saturation",
+    "darkness",
+    "lightness",
+    "value",
+    "closest-to-fallback",
+]
+DEFAULTS = {
+    "version": 2,
+    "colors": {
+        "primary": "#c50ed2",
+        "secondary": "#00e8c6",
+        "background": "#161925",
+        "fg": "#B8B6B4",
+        "info": "#0096b1",
+        "warning": "#cc5500",
+        "error": "#e6133e",
+        "text_dim": "#6d707b",
+        "green": "#a6e3a1",
+        "yellow": "#f9e2af",
+        "red": "#f38ba8",
+        "orange": "#fab387",
+        "blue": "#89b4fa",
+        "bt_blue": "#017cf0",
+    },
+    "appearance": {
+        "height": 28,
+        "margin": 5,
+        "margin_bottom": 0,
+        "padding": 2,
+        "opacity": 0.8,
+        "radius_scale": 1.0,
+        "font_scale": 1.0,
+        "border_width": 2,
+        "border_alpha": 0.1,
+    },
+    "modules": {name: True for name in MODULE_VARS},
+    "monitors": [
+        {"name": "eDP-1", "id": 0, "window": "bar_0"},
+        {"name": "HDMI-A-1", "id": 1, "window": "bar_1"},
+    ],
+    "mango": {
+        "border_width": 4,
+        "border_radius": 5,
+        "gaps_inner": 5,
+        "gaps_outer": 5,
+        "focused_opacity": 1.0,
+        "unfocused_opacity": 1.0,
+        "blur": True,
+        "shadow": True,
+        "colors": {
+            "border": "#6d707b",
+            "focus": "#c50ed2",
+            "urgent": "#e6133e",
+            "drop": "#f4acf9",
+            "split": "#cc5500",
+            "maximized": "#00e8c6",
+            "scratchpad": "#0096b1",
+            "global": "#dd3ee8",
+            "overlay": "#06d6a0",
+            "root": "#161925",
+            "shadow": "#c50ed2",
+        },
+    },
+    "apps": {
+        "kitty": {
+            "opacity": 0.9,
+            "font_family": "FiraCode Nerd Font",
+            "font_size": 11.0,
+        },
+        "fuzzel": {
+            "font": "FiraCode Nerd Font:size=11",
+            "width": 60,
+            "lines": 15,
+            "border_width": 2,
+            "border_radius": 12,
+            "icon_theme": "Papirus",
+        },
+        "strata": {"enabled": True, "theme": "peel"},
+        "gtk": {
+            "enabled": True,
+            "theme": "Sweet-Dark",
+            "icon_theme": "Papirus-Dark",
+            "font": "Ubuntu Nerd Font 11",
+            "dark": True,
+        },
+        "yazi": {"enabled": True},
+        "nvim": {"enabled": True, "transparent": True},
+        "copyq": {"enabled": True, "accent": "primary"},
+        "floorp": {"enabled": True, "profile": "", "accent": "primary"},
+        "gtklock": {"enabled": True},
+        "sddm": {"enabled": True},
+        "limine": {"enabled": True},
+        "swaync": {
+            "enabled": True,
+            "position_x": "right",
+            "position_y": "top",
+            "width": 500,
+            "height": 600,
+            "notification_width": 500,
+            "timeout": 5,
+            "opacity": 0.9,
+            "border_radius": 12,
+        },
+    },
+    "wallpaper": {
+        "auto_sync": False,
+        "scheme": "scheme-tonal-spot",
+        "mode": "dark",
+        "prefer": "saturation",
+        "last_path": "",
+        "last_hash": "",
+    },
+}
+
+
+@dataclass
+
+
+class TargetDirs:
+    eww: Path = field(default_factory=lambda: Path.home() / ".config/eww")
+    mango: Path = field(default_factory=lambda: Path.home() / ".config/mango")
+    kitty: Path = field(default_factory=lambda: Path.home() / ".config/kitty")
+    fuzzel: Path = field(default_factory=lambda: Path.home() / ".config/fuzzel")
+    strata: Path = field(default_factory=lambda: Path.home() / ".config/strata")
+    yazi: Path = field(default_factory=lambda: Path.home() / ".config/yazi")
+    nvim: Path = field(default_factory=lambda: Path.home() / ".config/nvim")
+    copyq: Path = field(default_factory=lambda: Path.home() / ".config/copyq")
+    swaync: Path = field(default_factory=lambda: Path.home() / ".config/swaync")
+    gtklock: Path = field(default_factory=lambda: Path.home() / ".config/gtklock")
+    systemd_user: Path = field(
+        default_factory=lambda: Path.home() / ".config/systemd/user"
+    )
+    runtime: Path = field(
+        default_factory=lambda: Path.home() / ".local/share/peel-settings"
+    )
+    floorp_base: Path = field(default_factory=lambda: Path.home() / ".floorp")
+    floorp: Path | None = None
+
+    def __post_init__(self):
+        if self.floorp is None:
+            self.floorp = floorp_profile_dirs(self.floorp_base)
+
+
+def floorp_profile_dirs(base: Path, override: str = "") -> Path | None:
+    """Resolve the active Floorp profile, or a pinned relative/absolute path."""
+    base = base.expanduser()
+    if override:
+        candidate = Path(override).expanduser()
+        if not candidate.is_absolute():
+            candidate = base / candidate
+        return candidate if candidate.is_dir() else None
+
+    profiles_ini = base / "profiles.ini"
+    names: dict[str, str] = {}
+    default = ""
+    fallback = ""
+    try:
+        text = profiles_ini.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    section = ""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1]
+            continue
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key, value = key.strip(), value.strip()
+        if section.startswith("Profile") and key == "Path":
+            names[section] = value
+            if not fallback:
+                fallback = value
+        elif section.startswith("Install") and key == "Default":
+            default = value
+        elif section == "General" and key == "Default":
+            default = default or value
+
+    for relative in (default, fallback):
+        if not relative:
+            continue
+        candidate = Path(relative).expanduser()
+        if not candidate.is_absolute():
+            candidate = base / candidate
+        if (candidate / "prefs.js").exists():
+            return candidate
+
+    try:
+        candidates = [
+            child
+            for child in base.iterdir()
+            if child.is_dir() and (child / "prefs.js").exists()
+        ]
+    except OSError:
+        return None
+    if not candidates:
+        return None
+    return max(candidates, key=lambda path: (path / "prefs.js").stat().st_mtime)
+
+
+def resolve_floorp(dirs: TargetDirs, settings: dict) -> Path | None:
+    profile = ((settings.get("apps") or {}).get("floorp") or {}).get("profile") or ""
+    if profile:
+        dirs.floorp = floorp_profile_dirs(dirs.floorp_base, profile)
+    elif dirs.floorp is None:
+        dirs.floorp = floorp_profile_dirs(dirs.floorp_base)
+    return dirs.floorp
+
+
+def load_settings(path: Path) -> dict:
+    if not path.exists():
+        return json.loads(json.dumps(DEFAULTS))
+    with path.open(encoding="utf-8") as handle:
+        loaded = json.load(handle)
+    return sanitize(deep_merge(json.loads(json.dumps(DEFAULTS)), loaded))
+
+
+def sanitize(settings: dict) -> dict:
+    clean = {"version": 2}
+
+    colors = settings.get("colors") or {}
+    clean["colors"] = {
+        key: color(colors.get(key), DEFAULTS["colors"][key]) for key in DEFAULTS["colors"]
+    }
+
+    raw = settings.get("appearance") or {}
+    clean["appearance"] = {
+        "height": clamp_int(raw.get("height"), 16, 80, 28),
+        "margin": clamp_int(raw.get("margin"), 0, 40, 5),
+        "margin_bottom": clamp_int(raw.get("margin_bottom"), 0, 40, 0),
+        "padding": clamp_int(raw.get("padding"), 0, 20, 2),
+        "opacity": round(clamp_float(raw.get("opacity"), 0.0, 1.0, 0.8), 2),
+        "radius_scale": round(clamp_float(raw.get("radius_scale"), 0.2, 3.0, 1.0), 2),
+        "font_scale": round(clamp_float(raw.get("font_scale"), 0.5, 2.5, 1.0), 2),
+        "border_width": clamp_int(raw.get("border_width"), 0, 8, 2),
+        "border_alpha": round(clamp_float(raw.get("border_alpha"), 0.0, 1.0, 0.1), 2),
+    }
+
+    modules = settings.get("modules") or {}
+    clean["modules"] = {name: bool(modules.get(name, True)) for name in MODULE_VARS}
+
+    monitors = []
+    for index, monitor in enumerate(settings.get("monitors") or []):
+        if not isinstance(monitor, dict):
+            continue
+        name = monitor.get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        monitors.append(
+            {
+                "name": name,
+                "id": clamp_int(monitor.get("id"), 0, 64, index),
+                "window": str(monitor.get("window") or f"bar_{index}"),
+            }
+        )
+    clean["monitors"] = monitors or json.loads(json.dumps(DEFAULTS["monitors"]))
+
+    raw_mango = settings.get("mango") or {}
+    raw_mango_colors = raw_mango.get("colors") or {}
+    clean["mango"] = {
+        "border_width": clamp_int(raw_mango.get("border_width"), 0, 20, 4),
+        "border_radius": clamp_int(raw_mango.get("border_radius"), 0, 40, 5),
+        "gaps_inner": clamp_int(raw_mango.get("gaps_inner"), 0, 40, 5),
+        "gaps_outer": clamp_int(raw_mango.get("gaps_outer"), 0, 80, 5),
+        "focused_opacity": round(
+            clamp_float(raw_mango.get("focused_opacity"), 0.0, 1.0, 1.0), 2
+        ),
+        "unfocused_opacity": round(
+            clamp_float(raw_mango.get("unfocused_opacity"), 0.0, 1.0, 1.0), 2
+        ),
+        "blur": bool(raw_mango.get("blur", True)),
+        "shadow": bool(raw_mango.get("shadow", True)),
+        "colors": {
+            key: color(raw_mango_colors.get(key), DEFAULTS["mango"]["colors"][key])
+            for key in MANGO_COLOR_KEYS
+        },
+    }
+
+    raw_apps = settings.get("apps") or {}
+    raw_kitty = raw_apps.get("kitty") or {}
+    raw_fuzzel = raw_apps.get("fuzzel") or {}
+    raw_strata = raw_apps.get("strata") or {}
+    raw_gtk = raw_apps.get("gtk") or {}
+    raw_nvim = raw_apps.get("nvim") or {}
+    clean["apps"] = {
+        "kitty": {
+            "opacity": round(clamp_float(raw_kitty.get("opacity"), 0.0, 1.0, 0.9), 2),
+            "font_family": text(
+                raw_kitty.get("font_family"), DEFAULTS["apps"]["kitty"]["font_family"], 80
+            ),
+            "font_size": round(clamp_float(raw_kitty.get("font_size"), 6.0, 40.0, 11.0), 1),
+        },
+        "fuzzel": {
+            "font": text(raw_fuzzel.get("font"), DEFAULTS["apps"]["fuzzel"]["font"], 100),
+            "width": clamp_int(raw_fuzzel.get("width"), 10, 200, 60),
+            "lines": clamp_int(raw_fuzzel.get("lines"), 1, 50, 15),
+            "border_width": clamp_int(raw_fuzzel.get("border_width"), 0, 10, 2),
+            "border_radius": clamp_int(raw_fuzzel.get("border_radius"), 0, 40, 12),
+            "icon_theme": text(
+                raw_fuzzel.get("icon_theme"), DEFAULTS["apps"]["fuzzel"]["icon_theme"], 80
+            ),
+        },
+        "strata": {
+            "enabled": bool(raw_strata.get("enabled", True)),
+            "theme": text(raw_strata.get("theme"), "peel", 40),
+        },
+        "gtk": {
+            "enabled": bool(raw_gtk.get("enabled", True)),
+            "theme": text(raw_gtk.get("theme"), DEFAULTS["apps"]["gtk"]["theme"], 80),
+            "icon_theme": text(
+                raw_gtk.get("icon_theme"), DEFAULTS["apps"]["gtk"]["icon_theme"], 80
+            ),
+            "font": text(raw_gtk.get("font"), DEFAULTS["apps"]["gtk"]["font"], 80),
+            "dark": bool(raw_gtk.get("dark", True)),
+        },
+        "yazi": {
+            "enabled": bool((raw_apps.get("yazi") or {}).get("enabled", True)),
+        },
+        "nvim": {
+            "enabled": bool(raw_nvim.get("enabled", True)),
+            "transparent": bool(raw_nvim.get("transparent", True)),
+        },
+        "copyq": {
+            "enabled": bool((raw_apps.get("copyq") or {}).get("enabled", True)),
+            "accent": (
+                (raw_apps.get("copyq") or {}).get("accent")
+                if (raw_apps.get("copyq") or {}).get("accent") in ("primary", "secondary")
+                else "primary"
+            ),
+        },
+        "floorp": {
+            "enabled": bool((raw_apps.get("floorp") or {}).get("enabled", True)),
+            "profile": text(
+                (raw_apps.get("floorp") or {}).get("profile"), "", 300
+            ),
+            "accent": (
+                (raw_apps.get("floorp") or {}).get("accent")
+                if (raw_apps.get("floorp") or {}).get("accent") in ("primary", "secondary")
+                else "primary"
+            ),
+        },
+        "swaync": {
+            "enabled": bool((raw_apps.get("swaync") or {}).get("enabled", True)),
+            "position_x": (
+                (raw_apps.get("swaync") or {}).get("position_x")
+                if (raw_apps.get("swaync") or {}).get("position_x") in ("left", "right")
+                else "right"
+            ),
+            "position_y": (
+                (raw_apps.get("swaync") or {}).get("position_y")
+                if (raw_apps.get("swaync") or {}).get("position_y") in ("top", "bottom")
+                else "top"
+            ),
+            "width": clamp_int(
+                (raw_apps.get("swaync") or {}).get("width"), 200, 1600, 500
+            ),
+            "height": clamp_int(
+                (raw_apps.get("swaync") or {}).get("height"), 200, 1600, 600
+            ),
+            "notification_width": clamp_int(
+                (raw_apps.get("swaync") or {}).get("notification_width"), 200, 1600, 500
+            ),
+            "timeout": clamp_int(
+                (raw_apps.get("swaync") or {}).get("timeout"), 0, 120, 5
+            ),
+            "opacity": round(
+                clamp_float((raw_apps.get("swaync") or {}).get("opacity"), 0.0, 1.0, 0.9),
+                2,
+            ),
+            "border_radius": clamp_int(
+                (raw_apps.get("swaync") or {}).get("border_radius"), 0, 40, 12
+            ),
+        },
+        "gtklock": {
+            "enabled": bool((raw_apps.get("gtklock") or {}).get("enabled", True)),
+        },
+        "sddm": {
+            "enabled": bool((raw_apps.get("sddm") or {}).get("enabled", True)),
+        },
+        "limine": {
+            "enabled": bool((raw_apps.get("limine") or {}).get("enabled", True)),
+        },
+    }
+
+    raw_wallpaper = settings.get("wallpaper") or {}
+    scheme = raw_wallpaper.get("scheme")
+    mode = raw_wallpaper.get("mode")
+    prefer = raw_wallpaper.get("prefer")
+    clean["wallpaper"] = {
+        "auto_sync": bool(raw_wallpaper.get("auto_sync", False)),
+        "scheme": scheme if scheme in SCHEME_TYPES else DEFAULTS["wallpaper"]["scheme"],
+        "mode": mode if mode in SCHEME_MODES else DEFAULTS["wallpaper"]["mode"],
+        "prefer": prefer if prefer in SCHEME_PREFERS else DEFAULTS["wallpaper"]["prefer"],
+        "last_path": text(raw_wallpaper.get("last_path"), "", 400),
+        "last_hash": text(raw_wallpaper.get("last_hash"), "", 64),
+    }
+    return clean

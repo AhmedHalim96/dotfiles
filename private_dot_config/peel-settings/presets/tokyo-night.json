@@ -1,0 +1,19 @@
+{
+  "name": "Tokyo Night",
+  "colors": {
+    "primary": "#7aa2f7",
+    "secondary": "#7dcfff",
+    "background": "#1a1b26",
+    "fg": "#c0caf5",
+    "info": "#2ac3de",
+    "warning": "#e0af68",
+    "error": "#f7768e",
+    "text_dim": "#565f89",
+    "green": "#9ece6a",
+    "yellow": "#e0af68",
+    "red": "#f7768e",
+    "orange": "#ff9e64",
+    "blue": "#7aa2f7",
+    "bt_blue": "#2ac3de"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "Midnight",
+  "colors": {
+    "primary": "#c50ed2",
+    "secondary": "#00e8c6",
+    "background": "#161925",
+    "fg": "#B8B6B4",
+    "info": "#0096b1",
+    "warning": "#cc5500",
+    "error": "#e6133e",
+    "text_dim": "#6d707b",
+    "green": "#a6e3a1",
+    "yellow": "#f9e2af",
+    "red": "#f38ba8",
+    "orange": "#fab387",
+    "blue": "#89b4fa",
+    "bt_blue": "#017cf0"
+  }
+}

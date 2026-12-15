@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch Peel Settings staging for SDDM and Limine
+Documentation=file:///home/ahmed/.config/peel-settings/README.md
+
+[Path]
+PathChanged=/home/ahmed/.local/share/peel-settings/system/ready
+Unit=peel-system-sync.service
+
+[Install]
+WantedBy=multi-user.target

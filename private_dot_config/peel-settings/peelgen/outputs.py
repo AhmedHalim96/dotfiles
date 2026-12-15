@@ -1,0 +1,425 @@
+"""Generated paths, backups, hand-written hooks and the write pipeline."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from pathlib import Path
+
+from .assets import render_target_wallpapers
+from .common import BACKUP_DIR, CACHE_DIR, atomic_write
+from .generators.copyq import copyq_theme
+from .generators.eww import (
+    SETTINGS_FILE,
+    TOKENS_FILE,
+    WINDOWS_FILE,
+    settings_yuck,
+    tokens_scss,
+    windows_yuck,
+)
+from .generators.floorp import floorp_css
+from .generators.fuzzel import fuzzel_conf
+from .generators.gtklock import gtklock_config, gtklock_service, gtklock_style
+from .generators.kitty import kitty_conf
+from .generators.limine import limine_keys
+from .generators.mango import mango_conf
+from .generators.neovim import NEOVIM_LOADER, neovim_colorscheme
+from .generators.sddm import sddm_metadata, sddm_theme_conf
+from .generators.strata import strata_theme
+from .generators.swaync import (
+    SWAYNC_BEGIN,
+    SWAYNC_END,
+    swaync_config,
+    swaync_style_block,
+)
+from .generators.yazi import yazi_theme
+from .schema import TargetDirs, resolve_floorp, sanitize
+
+
+def generated_paths(dirs: TargetDirs) -> dict[str, Path]:
+    paths = {
+        "eww_tokens": dirs.eww / TOKENS_FILE,
+        "eww_settings": dirs.eww / SETTINGS_FILE,
+        "eww_windows": dirs.eww / WINDOWS_FILE,
+        "mango": dirs.mango / "conf.d/peel.conf",
+        "kitty": dirs.kitty / "peel-theme.conf",
+        "fuzzel": dirs.fuzzel / "peel-theme.ini",
+        "strata": dirs.strata / "themes/peel.toml",
+        "yazi": dirs.yazi / "theme.toml",
+        "copyq": dirs.copyq / "themes/peel.ini",
+    }
+    if dirs.floorp is not None:
+        paths["floorp_css"] = dirs.floorp / "chrome/peel-theme.css"
+    return paths
+
+
+def swaync_paths(dirs: TargetDirs) -> dict[str, Path]:
+    return {
+        "swaync_style": dirs.swaync / "style.css",
+        "swaync_config": dirs.swaync / "config.json",
+    }
+
+
+def neovim_paths(dirs: TargetDirs) -> dict[str, Path]:
+    return {
+        "nvim_colors": dirs.nvim / "colors/peel.lua",
+        "nvim_loader": dirs.nvim / "plugin/peel-theme.lua",
+    }
+
+
+def gtklock_paths(dirs: TargetDirs) -> dict[str, Path]:
+    return {
+        "gtklock_config": dirs.gtklock / "config.ini",
+        "gtklock_style": dirs.gtklock / "style.css",
+        "gtklock_service": dirs.systemd_user / "peel-lock.service",
+    }
+
+
+def system_stage_paths(dirs: TargetDirs) -> dict[str, Path]:
+    stage = dirs.runtime / "system"
+    return {
+        "sddm_conf": stage / "sddm/peel.conf",
+        "sddm_metadata": stage / "sddm/metadata.desktop",
+        "limine_keys": stage / "limine/keys.conf",
+        "manifest": stage / "manifest.json",
+        "ready": stage / "ready",
+    }
+
+
+def build_outputs(settings: dict, dirs: TargetDirs, revision: int) -> dict[str, str]:
+    outputs = {
+        "eww_tokens": tokens_scss(settings),
+        "eww_settings": settings_yuck(settings, revision),
+        "eww_windows": windows_yuck(settings),
+        "mango": mango_conf(settings),
+        "kitty": kitty_conf(settings),
+        "fuzzel": fuzzel_conf(settings),
+        "strata": strata_theme(settings),
+        "yazi": yazi_theme(settings, dirs),
+        "copyq": copyq_theme(settings, dirs),
+        "gtklock_config": gtklock_config(settings, dirs),
+        "gtklock_style": gtklock_style(settings, dirs),
+        "gtklock_service": gtklock_service(),
+        "sddm_conf": sddm_theme_conf(settings, dirs),
+        "sddm_metadata": sddm_metadata(),
+        "limine_keys": limine_keys(settings),
+    }
+    if dirs.floorp is not None:
+        outputs["floorp_css"] = floorp_css(settings)
+    return outputs
+
+
+def backup_targets(dirs: TargetDirs) -> None:
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    for key, path in {
+        **generated_paths(dirs),
+        **swaync_paths(dirs),
+        **neovim_paths(dirs),
+        **gtklock_paths(dirs),
+    }.items():
+        if path.exists():
+            shutil.copy2(path, BACKUP_DIR / key)
+
+
+def restore_backup(dirs: TargetDirs) -> int:
+    restored = 0
+    for key, path in {
+        **generated_paths(dirs),
+        **swaync_paths(dirs),
+        **neovim_paths(dirs),
+        **gtklock_paths(dirs),
+    }.items():
+        saved = BACKUP_DIR / key
+        if saved.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(saved, path)
+            restored += 1
+    try:
+        (dirs.runtime / "system/ready").unlink()
+    except OSError:
+        pass
+    return restored
+
+
+def _replace_marked_block(path: Path, begin: str, end: str, block: str) -> bool:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    start = text.find(begin)
+    stop = text.find(end, start + len(begin)) if start != -1 else -1
+    if start != -1 and stop != -1:
+        new_text = text[:start] + block + text[stop + len(end) :]
+    else:
+        suffix = "" if not text or text.endswith("\n") else "\n"
+        new_text = text + suffix + block + "\n"
+    if new_text == text:
+        return False
+    _backup_once(path)
+    atomic_write(path, new_text)
+    return True
+
+
+def write_swaync(settings: dict, dirs: TargetDirs) -> list[Path]:
+    swaync = settings["apps"]["swaync"]
+    style_path = dirs.swaync / "style.css"
+    written: list[Path] = []
+    if swaync["enabled"]:
+        _replace_marked_block(
+            style_path, SWAYNC_BEGIN, SWAYNC_END, swaync_style_block(settings)
+        )
+        written.append(style_path)
+
+        config_path = dirs.swaync / "config.json"
+        existing = None
+        try:
+            existing = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            existing = None
+        updated = swaync_config(settings, existing)
+        if updated != existing:
+            _backup_once(config_path)
+            atomic_write(config_path, json.dumps(updated, indent=2) + "\n")
+            written.append(config_path)
+    else:
+        try:
+            text = style_path.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        if SWAYNC_BEGIN in text:
+            start = text.find(SWAYNC_BEGIN)
+            stop = text.find(SWAYNC_END, start + len(SWAYNC_BEGIN))
+            if stop != -1:
+                _backup_once(style_path)
+                cleaned = (text[:start] + text[stop + len(SWAYNC_END) :]).rstrip() + "\n"
+                atomic_write(style_path, cleaned)
+                written.append(style_path)
+    return written
+
+
+def _peel_generated(path: Path) -> bool:
+    try:
+        return "Generated by Peel Settings" in path.read_text(encoding="utf-8")[:256]
+    except OSError:
+        return False
+
+
+def write_neovim(settings: dict, dirs: TargetDirs) -> list[Path]:
+    """Write the Neovim colorscheme and auto-load hook; remove the hook if disabled."""
+    if not dirs.nvim.is_dir():
+        return []
+
+    nvim = settings["apps"]["nvim"]
+    palette = dirs.nvim / "colors/peel.lua"
+    loader = dirs.nvim / "plugin/peel-theme.lua"
+    written: list[Path] = []
+
+    if nvim["enabled"]:
+        atomic_write(palette, neovim_colorscheme(settings))
+        written.append(palette)
+        if not loader.exists() or _peel_generated(loader):
+            atomic_write(loader, NEOVIM_LOADER)
+            written.append(loader)
+    elif loader.exists() and _peel_generated(loader):
+        loader.unlink()
+        written.append(loader)
+    return written
+
+
+def write_gtklock(settings: dict, dirs: TargetDirs) -> list[Path]:
+    """Write the lock-screen theme and its logind bridge, or remove them."""
+    paths = gtklock_paths(dirs)
+    written: list[Path] = []
+    if settings["apps"]["gtklock"]["enabled"]:
+        atomic_write(paths["gtklock_config"], gtklock_config(settings, dirs))
+        atomic_write(paths["gtklock_style"], gtklock_style(settings, dirs))
+        atomic_write(paths["gtklock_service"], gtklock_service())
+        written.extend(paths.values())
+        return written
+
+    for path in paths.values():
+        if path.exists() and _peel_generated(path):
+            path.unlink()
+            written.append(path)
+    return written
+
+
+def write_system_stage(
+    settings: dict, dirs: TargetDirs, revision: int
+) -> list[Path]:
+    paths = system_stage_paths(dirs)
+    manifest = {
+        "revision": revision,
+        "gtklock": bool(settings["apps"]["gtklock"]["enabled"]),
+        "sddm": bool(settings["apps"]["sddm"]["enabled"]),
+        "limine": bool(settings["apps"]["limine"]["enabled"]),
+    }
+    atomic_write(paths["sddm_conf"], sddm_theme_conf(settings, dirs))
+    atomic_write(paths["sddm_metadata"], sddm_metadata())
+    atomic_write(paths["limine_keys"], limine_keys(settings))
+    atomic_write(paths["manifest"], json.dumps(manifest, indent=2) + "\n")
+    return [
+        paths["sddm_conf"],
+        paths["sddm_metadata"],
+        paths["limine_keys"],
+        paths["manifest"],
+    ]
+
+
+def commit_system_stage(dirs: TargetDirs, revision: int) -> Path:
+    """Ask the root helper to mirror the latest staged system files."""
+    paths = system_stage_paths(dirs)
+    try:
+        manifest = json.loads(paths["manifest"].read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"system stage is not ready: {exc}") from exc
+    if manifest.get("revision") != revision:
+        raise RuntimeError("system stage revision does not match the apply")
+    atomic_write(paths["ready"], f"{revision}\n")
+    return paths["ready"]
+
+
+def tilde_path(path: Path) -> str:
+    """Prefer ~/.config/... in hand-written configs, like the originals do."""
+    try:
+        relative = path.expanduser().resolve().relative_to(Path.home())
+    except (ValueError, OSError):
+        return str(path)
+    return f"~/{relative}"
+
+
+def _backup_once(path: Path) -> None:
+    backup = path.with_name(path.name + ".peel-backup")
+    if not backup.exists():
+        try:
+            shutil.copy2(path, backup)
+        except OSError:
+            pass
+
+
+def _append_once(path: Path, marker: str, block: str) -> bool:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if marker in text:
+        return False
+    _backup_once(path)
+    suffix = "" if text.endswith("\n") or not text else "\n"
+    path.write_text(text + suffix + block, encoding="utf-8")
+    return True
+
+
+def install_hooks(dirs: TargetDirs, settings: dict) -> list[str]:
+    hooks: list[str] = []
+
+    mango_config = dirs.mango / "config.conf"
+    mango_include = dirs.mango / "conf.d/peel.conf"
+    mango_hook = f"source={tilde_path(mango_include)}"
+    if mango_config.exists() and mango_hook not in mango_config.read_text(encoding="utf-8"):
+        if _append_once(
+            mango_config,
+            "# peel-settings: generated overrides",
+            "# peel-settings: generated overrides\n" + mango_hook + "\n",
+        ):
+            hooks.append("Mango source hook")
+
+    kitty_config = dirs.kitty / "kitty.conf"
+    if kitty_config.exists():
+        if _append_once(
+            kitty_config,
+            "# peel-settings: generated theme",
+            "# peel-settings: generated theme\ninclude peel-theme.conf\n",
+        ):
+            hooks.append("kitty include hook")
+
+    fuzzel_config = dirs.fuzzel / "fuzzel.ini"
+    fuzzel_include = dirs.fuzzel / "peel-theme.ini"
+    if fuzzel_config.exists():
+        if _append_once(
+            fuzzel_config,
+            "# peel-settings: generated theme",
+            "# peel-settings: generated theme\n[main]\n"
+            f"include={tilde_path(fuzzel_include)}\n",
+        ):
+            hooks.append("fuzzel include hook")
+
+    if settings["apps"]["yazi"]["enabled"]:
+        _backup_once(dirs.yazi / "theme.toml")
+
+    if settings["apps"]["floorp"]["enabled"] and dirs.floorp is not None:
+        chrome_dir = dirs.floorp / "chrome"
+        user_chrome = chrome_dir / "userChrome.css"
+        block = (
+            "/* >>> peel-settings theme */\n"
+            '@import url("peel-theme.css");\n'
+            "/* <<< peel-settings theme */\n"
+        )
+        if not user_chrome.exists():
+            chrome_dir.mkdir(parents=True, exist_ok=True)
+            header = (
+                "/* Peel Settings: generated palette for the Floorp interface.\n"
+                "   Hand-written rules can go below the imported theme. */\n\n"
+            )
+            user_chrome.write_text(header + block, encoding="utf-8")
+            hooks.append("Floorp userChrome hook")
+        elif 'peel-theme.css' not in user_chrome.read_text(encoding="utf-8"):
+            if _append_once(user_chrome, "peel-theme.css", block):
+                hooks.append("Floorp userChrome hook")
+    elif dirs.floorp is not None:
+        user_chrome = dirs.floorp / "chrome/userChrome.css"
+        if user_chrome.exists():
+            text = user_chrome.read_text(encoding="utf-8")
+            start = text.find("/* >>> peel-settings theme */")
+            stop = text.find("/* <<< peel-settings theme */")
+            if start != -1 and stop != -1:
+                cleaned = (
+                    text[:start] + text[stop + len("/* <<< peel-settings theme */") :]
+                ).rstrip() + "\n"
+                atomic_write(user_chrome, cleaned)
+                hooks.append("Floorp userChrome hook removed")
+
+    if settings["apps"]["strata"]["enabled"]:
+        strata_settings = dirs.strata / "settings.toml"
+        if strata_settings.exists():
+            text = strata_settings.read_text(encoding="utf-8")
+            theme = settings["apps"]["strata"]["theme"] or "peel"
+            new_text, count = re.subn(
+                r'(?m)^theme\s*=\s*"[^"]*"',
+                f'theme = "{theme}"',
+                text,
+            )
+            if count == 0:
+                suffix = "" if text.endswith("\n") or not text else "\n"
+                new_text = text + suffix + f'theme = "{theme}"\n'
+            if new_text != text:
+                _backup_once(strata_settings)
+                strata_settings.write_text(new_text, encoding="utf-8")
+                hooks.append("Strata theme selection")
+
+    return hooks
+
+
+def generate(
+    settings: dict,
+    dirs: TargetDirs,
+    revision: int,
+    install_hooks_too: bool = True,
+) -> tuple[list[Path], list[str]]:
+    settings = sanitize(settings)
+    resolve_floorp(dirs, settings)
+    backup_targets(dirs)
+    hooks = install_hooks(dirs, settings) if install_hooks_too else []
+    render_target_wallpapers(settings, dirs)
+    outputs = build_outputs(settings, dirs, revision)
+    written = []
+    for key, path in generated_paths(dirs).items():
+        atomic_write(path, outputs[key])
+        written.append(path)
+    written.extend(write_swaync(settings, dirs))
+    written.extend(write_neovim(settings, dirs))
+    written.extend(write_gtklock(settings, dirs))
+    written.extend(write_system_stage(settings, dirs, revision))
+    atomic_write(CACHE_DIR / "last-revision", str(revision) + "\n")
+    return written, hooks
