@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Cyberpunk2077
+Exec=/home/ahmed/.local/bin/launch-game "/mnt/windows/Users/Ahmed/Games/Cyberpunk 2077/bin/x64/Cyberpunk2077.exe" 
+Type=Application
+Terminal=false
+Categories=Game;
+Comment=Launched via custom python script
