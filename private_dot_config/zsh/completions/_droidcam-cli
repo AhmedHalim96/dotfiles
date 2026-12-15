@@ -1,0 +1,38 @@
+#compdef droidcam-cli
+
+_droidcam-cli() {
+  local -a subcmds resolutions
+
+  subcmds=(
+    'adb:Connect via adb to Android device'
+    'ios:Connect via usbmuxd to iDevice'
+  )
+
+  resolutions=(
+    '640x480'
+    '800x600'
+    '1280x720'
+    '1920x1080'
+  )
+
+  _arguments -s -S \
+    '(-a)-a[Enable Audio]' \
+    '(-v)-v[Enable Video (only -v by default)]' \
+    '(-vflip)-vflip[Apply vertical flip]' \
+    '(-hflip)-hflip[Apply horizontal flip]' \
+    '(-nocontrols)-nocontrols[Disable controls and avoid reading from stdin]' \
+    '(-l)-l[Listen on port for connections (video only)]:port:' \
+    '(-dev=)-dev=[Specify v4l2loopback device to use]:device path:_files -g "/dev/video*"' \
+    '(-size=)-size=[Specify video size (e.g. 640x480, 1280x720, 1920x1080)]:resolution:(($resolutions))' \
+    '1:target or host:->target' \
+    '2:port:'
+
+  case "$state" in
+    target)
+      _describe -t subcommands 'connection mode' subcmds
+      _hosts
+      ;;
+  esac
+}
+
+_droidcam-cli "$@"

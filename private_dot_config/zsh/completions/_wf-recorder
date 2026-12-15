@@ -1,0 +1,28 @@
+#compdef wf-recorder
+
+_arguments -s \
+  '(-a --audio)'{-a,--audio}'[Starts recording the screen with audio (optional device)]:audio device:' \
+  '(-b --bframes)'{-b,--bframes}'[Sets the maximum number of B-Frames to use]:max b frames:' \
+  '(-B --buffrate)'{-B,--buffrate}'[Tells the encoder a prediction of what framerate to expect]:buffrate:' \
+  '(-c --codec)'{-c,--codec}'[Specifies the codec of the video]:output codec:' \
+  '(-r --framerate)'{-r,--framerate}'[Sets hard constant framerate]:framerate:' \
+  '(-d --device)'{-d,--device}'[Selects the device to use when encoding the video]:encoding device:_files' \
+  '--no-dmabuf[Disable GPU copy and force a CPU one]' \
+  '(-D --no-damage)'{-D,--no-damage}'[Continuously records new frames, even if no updates]' \
+  '(-f --file)'{-f,--file}'[Output filename]:filename:_files' \
+  '(-F --filter)'{-F,--filter}'[Set the ffmpeg filter to use]:filter string:' \
+  '(-g --geometry)'{-g,--geometry}'[Selects a specific part of the screen (format: x,y WxH)]:geometry:' \
+  '(-h --help)'{-h,--help}'[Prints the help screen]' \
+  '(-l --log)'{-l,--log}'[Generates a log on the current terminal]' \
+  '(-m --muxer)'{-m,--muxer}'[Set the output format to a specific muxer]:muxer:' \
+  '(-L --list-output)'{-L,--list-output}'[List the available outputs]' \
+  '(-o --output)'{-o,--output}'[Specify the output where the video is to be recorded]:output:' \
+  '(-p --codec-param)'{-p,--codec-param}'[Change a codec parameter]:option name=value:' \
+  '(-v --version)'{-v,--version}'[Print the version of wf-recorder]' \
+  '(-x --pixel-format)'{-x,--pixel-format}'[Set the output pixel format]:pixel format:' \
+  '--audio-backend[Specifies the audio backend to be used when -a is set]:audio backend:' \
+  '(-C --audio-codec)'{-C,--audio-codec}'[Specifies the codec of the audio]:output audio codec:' \
+  '(-P --audio-codec-param)'{-P,--audio-codec-param}'[Change the audio codec parameters]:option name=value:' \
+  '(-R --sample-rate)'{-R,--sample-rate}'[Changes the audio sample rate, in HZ]:sample rate:(44100 48000 96000)' \
+  '(-X --sample-format)'{-X,--sample-format}'[Set the output audio sample format]:sample format:' \
+  '(-y --overwrite)'{-y,--overwrite}'[Force overwriting the output file without prompting]'

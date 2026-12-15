@@ -1,0 +1,6 @@
+# ~/.config/zsh/.zshenv — read by every zsh because ZDOTDIR points here.
+# Ensure ~/.local/bin is on PATH, exactly once.
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$HOME/.local/bin:$PATH" ;;
+esac

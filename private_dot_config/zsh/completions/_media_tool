@@ -1,0 +1,97 @@
+#compdef media_tool media-tool media_tool.py
+
+# Auto-generated Zsh completion function for media_tool
+
+_media_tool() {
+    local context state line
+    typeset -A opt_args
+
+    _arguments -C \
+        '1: :->command' \
+        '*:: :->args'
+
+    case $state in
+        command)
+            local -a commands
+            commands=(
+                'summary:Scan directory and render video duration/size tree report'
+                'duplicates:Scan for duplicate videos (by size and duration)'
+                'query:Query video library by size, duration, extension, or corruption'
+                'cache:Manage the video metadata cache'
+            )
+            _describe -t commands 'media_tool commands' commands
+            ;;
+        args)
+            case $words[1] in
+                summary)
+                    _arguments \
+                        '1:Directory:_files -/' \
+                        '(-m --maxdepth)'{-m,--maxdepth}'[Search depth (1 for current dir, >1 for nested, -1 for unlimited)]:depth:' \
+                        '--no-cache[Bypass reading from cache]' \
+                        '(-e --export-md)'{-e,--export-md}'[Export report to Markdown file]:file:_files -g "*.md"'
+                    ;;
+                duplicates)
+                    _arguments \
+                        '1:Directory:_files -/' \
+                        '(-m --maxdepth)'{-m,--maxdepth}'[Search depth (default: -1)]:depth:' \
+                        '(-d --delete)'{-d,--delete}'[Permanently delete detected duplicate files]' \
+                        '(-f --dest-folder)'{-f,--dest-folder}'[Subfolder name to move duplicates into (default: duplicates)]:folder:_files -/'
+                    ;;
+                query)
+                    local -a query_commands
+                    query_commands=(
+                        'top-size:Get the N largest video files in the directory'
+                        'top-duration:Get the N longest video files by duration'
+                        'by-ext:Group duration and disk space usage by file extension'
+                        'corrupt:Find video files with 0-second duration or unreadable metadata'
+                    )
+                    if (( CURRENT == 2 )); then
+                        _describe -t query_commands 'query subcommands' query_commands
+                    else
+                        case $words[2] in
+                            top-size|top-duration)
+                                _arguments \
+                                    '1:Directory:_files -/' \
+                                    '(-n --limit)'{-n,--limit}'[Number of files to output (default: 10)]:limit:' \
+                                    '(-m --maxdepth)'{-m,--maxdepth}'[Search depth]:depth:'
+                                ;;
+                            by-ext)
+                                _arguments \
+                                    '1:Directory:_files -/' \
+                                    '(-m --maxdepth)'{-m,--maxdepth}'[Search depth]:depth:'
+                                ;;
+                            corrupt)
+                                _arguments \
+                                    '1:Directory:_files -/' \
+                                    '(-m --maxdepth)'{-m,--maxdepth}'[Search depth]:depth:' \
+                                    '(-d --delete)'{-d,--delete}'[Permanently delete detected corrupt files]' \
+                                    '--move[Move detected corrupt files to a subfolder]' \
+                                    '(-f --dest-folder)'{-f,--dest-folder}'[Subfolder name to move corrupt files into]:folder:_files -/'
+                                ;;
+                        esac
+                    fi
+                    ;;
+                cache)
+                    local -a cache_commands
+                    cache_commands=(
+                        'stats:Display cache database information'
+                        'prune:Remove entries from cache that no longer exist on disk'
+                        'clear:Clear all records from the metadata cache'
+                    )
+                    if (( CURRENT == 2 )); then
+                        _describe -t cache_commands 'cache subcommands' cache_commands
+                    else
+                        case $words[2] in
+                            clear)
+                                _arguments \
+                                    '(-f --force)'{-f,--force}'[Force clear without confirmation prompt]'
+                                ;;
+                        esac
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
+}
+
+_media_tool "$@"

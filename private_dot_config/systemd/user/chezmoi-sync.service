@@ -1,0 +1,6 @@
+[Unit]
+Description=Automated Chezmoi Dotfiles Sync
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/chezmoi-sync

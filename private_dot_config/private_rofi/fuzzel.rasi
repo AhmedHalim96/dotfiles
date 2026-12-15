@@ -1,0 +1,119 @@
+/**
+ * Rofi theme — derived from ~/.config/fuzzel/fuzzel.ini
+ * Palette: midnight #161925 · text #C3C7D1 · accent #C50ED2
+ *          match #00E8C6 · muted #6D707B
+ * Modern flat look: soft radius, translucent surfaces, no scrollbar.
+ */
+
+* {
+    background-color: transparent;
+    text-color:       #C3C7D1;
+    border-color:     #C50ED2;
+    font:             "FiraCode Nerd Font 11";
+    spacing:          0;
+    margin:           0;
+    padding:          0;
+}
+
+window {
+    width:            60ch;
+    padding:          14px;
+    background-color: #161925E6;
+    border:           2px;
+    border-color:     #C50ED2;
+    border-radius:    14px;
+    location:         center;
+    anchor:           center;
+}
+
+mainbox {
+    spacing:  12px;
+    children: [ inputbar, listview ];
+}
+
+inputbar {
+    children:          [ prompt, entry ];
+    spacing:           10px;
+    padding:           10px 14px;
+    background-color:  #1E2233;
+    border:            1px;
+    border-color:      #2A2F45;
+    border-radius:     10px;
+}
+
+prompt {
+    text-color:     #C50ED2;
+    vertical-align: 0.5;
+}
+
+entry {
+    text-color:        #FEFEFE;
+    placeholder:       "Type to search...";
+    placeholder-color: #6D707B;
+    cursor:            text;
+}
+
+listview {
+    lines:        10;
+    columns:      1;
+    spacing:      3px;
+    scrollbar:    false;
+    fixed-height: false;
+    dynamic:      false;
+}
+
+element {
+    padding:       8px 10px;
+    spacing:       10px;
+    border-radius: 8px;
+    cursor:        pointer;
+}
+
+element normal.normal {
+    background-color: transparent;
+    text-color:       #C3C7D1;
+}
+
+element normal.urgent {
+    background-color: transparent;
+    text-color:       #E6133E;
+}
+
+element selected.normal {
+    background-color: #C50ED233;
+    text-color:       #FEFEFE;
+}
+
+element selected.urgent {
+    background-color: #E6133E33;
+    text-color:       #FEFEFE;
+}
+
+element alternate.normal {
+    background-color: transparent;
+    text-color:       #C3C7D1;
+}
+
+element-text {
+    vertical-align: 0.5;
+    highlight:      bold #00E8C6;
+}
+
+element-icon {
+    size:         22px;
+    padding:      0 4px 0 0;
+    border-radius: 6px;
+}
+
+message {
+    padding:          10px 12px;
+    background-color: #1E2233;
+    border:           1px;
+    border-color:     #2A2F45;
+    border-radius:    10px;
+}
+
+num-filtered-rows, num-rows, textbox-num-sep {
+    text-color: #6D707B;
+    expand:     false;
+}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Gallery-DL Centralized Manager Daemon
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /home/ahmed/.local/bin/gdlctl --daemon
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

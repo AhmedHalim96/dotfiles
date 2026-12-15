@@ -1,0 +1,46 @@
+configuration {
+    show-icons: true;
+}
+
+
+* {
+    background-color: transparent;
+}
+
+window {
+    fullscreen: true;
+    background-color: #181b28EE; /* Dark transparent overlay */
+    padding: 43% 30% 35% ; /* Centers the grid on screen */
+}
+
+mainbox {
+    children: [ listview ];
+}
+
+listview {
+    columns: 5;
+    lines: 1;
+    spacing: 5px;
+    cycle: true;
+    layout: vertical;
+}
+
+element {
+    orientation: horizontal;
+    padding: 20px;
+    border-radius: 12px;
+    text-color: #FFFFFF; /* Change to your preference */
+}
+
+
+
+element-text {
+    font: "JetBrainsMono Nerd Font 70";
+    text-color:  inherit;
+}
+
+element selected  {
+    background-color:#c50ed2ee; /* Highlight effect */
+}
+
+

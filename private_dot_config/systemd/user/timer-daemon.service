@@ -1,0 +1,12 @@
+[Unit]
+Description=Pomodoro Timer Daemon (Python)
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/timer-daemon
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

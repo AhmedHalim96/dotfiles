@@ -1,0 +1,21 @@
+#compdef timerctl
+
+_timerctl() {
+    local -a commands
+    commands=(
+        'toggle:Start, pause, or resume current timer'
+        'skip:Skip current work session or break stage'
+        'reset:Reset current stage back to initial duration'
+        'reset_all:Reset entire Pomodoro cycle to Work 1'
+        'notify-toggle:Enable or disable desktop notifications'
+        'sound-toggle:Enable or disable audio chimes'
+        'add:Add seconds to current timer (default: 60s)'
+        'sub:Subtract seconds from current timer (default: 60s)'
+        'reload:Reload configuration from ~/.config/timer.json'
+        'status:Print current JSON state'
+    )
+
+    _describe -t commands 'timerctl command' commands
+}
+
+_timerctl "$@"

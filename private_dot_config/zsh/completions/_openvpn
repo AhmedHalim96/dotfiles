@@ -1,0 +1,64 @@
+#compdef openvpn
+
+_openvpn() {
+  local curcontext="$curcontext" state line ret=1
+  typeset -A opt_args
+
+  local -a args=(
+    # Generic Options
+    '--help[Show options]'
+    '--auth-nocache[Do not cache askpass or auth-user-pass credentials in virtual memory]'
+    '--cd[Change directory prior to reading files]:directory:_files -/'
+    '--chroot[Chroot to directory after initialization]:directory:_files -/'
+    '--compat-mode[Alter defaults for compatibility with older OpenVPN versions]:version:(2.5.x 2.4.x 2.3.x 2.3.6)'
+    '--config[Load options from configuration file]:config file:_files'
+    '--daemon[Become a daemon after initialization]:program name'
+    '--disable-occ[Disable options consistency check (deprecated)]'
+    '--engine[Enable OpenSSL hardware-based crypto engine]:engine name'
+    '--group[Change group ID after initialization]:group:_groups'
+    '--ignore-unknown-option[Ignore unknown options in configuration file]:options'
+    '--iproute[Set alternate iproute2 command]:command:_command_names'
+    '--keying-material-exporter[Save exported keying material (RFC5705)]:label and length'
+    '--mlock[Disable paging using mlockall]'
+    '--nice[Change process priority]:nice level'
+    '--providers[Load list of OpenSSL providers]:provider list'
+    '--remap-usr1[Remap SIGUSR1 signals]:signal:(SIGHUP SIGTERM)'
+    '--script-security[Policy-level control for external programs/scripts]:level:(0 1 2 3)'
+    '--setcon[Apply SELinux context after initialization]:SELinux context'
+    '--status[Write status to file every n seconds]:status file:_files'
+    '--status-version[Set status file format version]:version:(1 2 3)'
+    '--test-crypto[Self-test crypto options]'
+    '--tmp-dir[Directory for temporary files]:directory:_files -/'
+    '--use-prediction-resistance[Enable prediction resistance on mbed TLS RNG]'
+    '--user[Change user ID after initialization]:user:_users'
+    '--writepid[Write process ID to file]:pid file:_files'
+
+    # Log Options
+    '--echo[Echo parameters to log output]:parameters'
+    '--errors-to-stderr[Output errors to stderr instead of stdout]'
+    '--log[Output logging messages to file (truncate)]:log file:_files'
+    '--log-append[Output logging messages to file (append)]:log file:_files'
+    '--machine-readable-output[Write timestamps and message flags to log]'
+    '--mute[Limit consecutive repetitive log messages]:max count'
+    '--mute-replay-warnings[Silence replay warnings]'
+    '--suppress-timestamps[Suppress timestamps in log messages]'
+    '--syslog[Direct log output to system logger]:program name'
+    '--verb[Set output verbosity level]:verbosity level:(0 1 2 3 4 5 6 7 8 9 10 11)'
+
+    # Protocol Options
+    '--allow-compression[Control handling of compressed packets]:mode:(asym no yes)'
+    '--auth[Data/control channel HMAC algorithm]:digest algorithm:(SHA1 SHA256 SHA384 SHA512 none)'
+    '--cipher[Data channel cipher (legacy/compat)]:cipher algorithm'
+    '--compress[Enable compression algorithm (deprecated)]:algorithm:(lzo lz4 lz4-v2 stub stub-v2 migrate)'
+    '--comp-lzo[Enable LZO compression (deprecated)]:mode:(yes no adaptive)'
+
+    # Default file argument if no -- prefixed option is given
+    '*:config file:_files'
+  )
+
+  _arguments -s -S $args && ret=0
+
+  return ret
+}
+
+_openvpn "$@"

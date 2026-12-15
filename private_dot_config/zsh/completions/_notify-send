@@ -1,0 +1,25 @@
+#compdef notify-send
+
+_notify-send() {
+    _arguments -s -S \
+        '(-?)'{-?,--help}'[Show help and exit]' \
+        '(-a --app-name)'{-a,--app-name}'[Specifies the app name for the notification]:app name:' \
+        '(-A --action)'{-A,--action}'[Specifies the actions to display to the user]:action:[NAME=]Text:' \
+        '--selected-action-fd+[File descriptor where to write the action chosen by the user]:file descriptor:' \
+        '--activation-token-fd+[File descriptor where to write the action activation token]:file descriptor:' \
+        '(-u --urgency)'{-u,--urgency}'[Specifies the urgency level]:urgency level:(low normal critical)' \
+        '(-t --expire-time)'{-t,--expire-time}'[The duration, in milliseconds, for the notification to appear on screen]:duration (ms):' \
+        '(-i --icon)'{-i,--icon}'[Specifies an icon filename or stock icon to display]:icon:_files' \
+        '(-n --app-icon)'{-n,--app-icon}'[Specifies an application icon filename or app icon name]:app icon:_files' \
+        '(-c --category)'{-c,--category}'[Specifies the notification category]:category:' \
+        '(-h --hint)'{-h,--hint}'[Specifies basic extra data to pass]:hint (TYPE:NAME:VALUE):' \
+        '(-p --print-id)'{-p,--print-id}'[Print the notification ID]' \
+        '--id-fd+[File descriptor where to write the notification ID]:file descriptor:' \
+        '(-r --replace-id)'{-r,--replace-id}'[The ID of the notification to replace]:replace ID:' \
+        '(-w --wait)'{-w,--wait}'[Wait for the notification to be closed before exiting]' \
+        '(-e --transient)'{-e,--transient}'[Show a transient notification]' \
+        '1:summary:_message "summary"' \
+        '2:body:_message "body"'
+}
+
+_notify-send "$@"

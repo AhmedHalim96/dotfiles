@@ -1,0 +1,104 @@
+#compdef copyq
+
+_copyq() {
+    local curcontext="$curcontext" state line ret=1
+    typeset -A opt_args
+
+    local -a commands
+    commands=(
+        'show:Show main window and optionally open tab with given name'
+        'hide:Hide main window'
+        'toggle:Show or hide main window'
+        'menu:Open context menu'
+        'exit:Exit server'
+        'disable:Disable clipboard content storing'
+        'enable:Enable clipboard content storing'
+        'clipboard:Print clipboard content'
+        'selection:Print X11 selection content'
+        'paste:Paste clipboard to current window'
+        'copy:Set clipboard content'
+        'count:Print amount of items in current tab'
+        'select:Copy item in the row to clipboard'
+        'next:Copy next item from current tab to clipboard'
+        'previous:Copy previous item from current tab to clipboard'
+        'add:Add text into clipboard history'
+        'insert:Insert text into given row'
+        'remove:Remove items in given rows'
+        'edit:Edit items or edit a new one'
+        'separator:Set separator for items on output'
+        'read:Print raw data of clipboard or item in row'
+        'write:Write raw data to given row'
+        'action:Show action dialog or run program on row text'
+        'popup:Show tray popup message'
+        'tab:List or run command on tab'
+        'removetab:Remove tab'
+        'renametab:Rename tab'
+        'exporttab:Export items to file'
+        'importtab:Import items from file'
+        'config:Get or set option value'
+        'eval:Evaluate ECMAScript program'
+        '-e:Evaluate ECMAScript program'
+        'session:Starts or connects to application instance'
+        '-s:Starts or connects to application instance'
+        '--session:Starts or connects to application instance'
+        'help:Print help for command'
+        '-h:Print help'
+        '--help:Print help'
+    )
+
+    _arguments -C \
+        '(-s --session)'{-s,--session}'[Starts or connects to session]:session name' \
+        '(-e)-e[Evaluate ECMAScript program]:script' \
+        '(-h --help)'{-h,--help}'[Print help]' \
+        '1: :->command' \
+        '*: :->args' && ret=0
+
+    case $state in
+        command)
+            _describe -t commands 'copyq command' commands && ret=0
+            ;;
+        args)
+            case $words[1] in
+                show|tab|removetab|renametab)
+                    _copyq_tabs && ret=0
+                    ;;
+                exporttab|importtab)
+                    _files && ret=0
+                    ;;
+                config)
+                    if (( CURRENT == 2 )); then
+                        _copyq_config_options && ret=0
+                    fi
+                    ;;
+                help|-h|--help)
+                    _describe -t commands 'copyq command' commands && ret=0
+                    ;;
+                clipboard|selection|read)
+                    _mimetypes && ret=0
+                    ;;
+            esac
+            ;;
+    esac
+
+    return ret
+}
+
+# Helper function to complete tab names dynamically
+_copyq_tabs() {
+    local -a tabs
+    tabs=(${(f)"$(_call_program tabs copyq tab 2>/dev/null)"})
+    if (( ${#tabs} > 0 )); then
+        _describe -t tabs 'tab name' tabs
+    fi
+}
+
+# Helper function to complete config option keys dynamically
+_copyq_config_options() {
+    local -a options
+    options=(${(f)"$(_call_program config_options copyq config 2>/dev/null | cut -d'=' -f1)"})
+    if (( ${#options} > 0 )); then
+        _compadd "$@" -a options
+    fi
+}
+
+_copyq "$@"
