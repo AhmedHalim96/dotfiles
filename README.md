@@ -50,8 +50,9 @@ launch, logout or reboot.
 
 ## What the 4-hour sync captures
 
-`chezmoi-sync` (user timer, every 4 hours) only ever copies `$HOME` → repo; it
-never overwrites live files.
+`chezmoi-sync` (user timer at 00:00, 04:00, 08:00, 12:00, 16:00 and 20:00,
+with `Persistent=true` to catch a missed slot) only ever copies `$HOME` → repo;
+it never overwrites live files.
 
 1. `chezmoi re-add` refreshes every tracked file, including re-encrypting
    changed secrets.
