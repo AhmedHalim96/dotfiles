@@ -107,7 +107,9 @@ and reports exactly which targets were updated.
   `mmsg dispatch reload_config` to reload it.
 - **kitty / fuzzel** — the generated fragment is included last, so it wins over
   the hand-written theme. kitty reloads itself; fuzzel picks it up on next
-  launch.
+  launch. kitty's ANSI colours are contrast-checked against the background and
+  kept visibly distinct; magenta is synthesised when the palette has no purple
+  accent, and bright variants are lightened from the normal colours.
 - **Strata** — `themes/peel.toml` is written and selected in `settings.toml`.
   Strata reads its theme at startup, so it is restarted when it is running;
   otherwise the theme applies on next launch.
@@ -184,8 +186,11 @@ and reports exactly which targets were updated.
   original copy as `limine.conf.peel-backup`, and turning the switch off
   restores it. Changes appear at the next reboot.
 - **Wallpaper** — matugen derives a Material palette from the current Variety
-  wallpaper and maps it onto Peel's palette and Mango colors. The lock, SDDM
-  and Limine background copies are refreshed in the same run.
+  wallpaper and maps it onto Peel's palette and Mango colors. Material only
+  exposes a few accent hues, so `red`/`green`/`yellow`/`blue`/`info` are rebuilt
+  from fixed hue anchors, tinted by the wallpaper and contrast-checked against
+  the background; `primary`/`secondary` stay the raw wallpaper accents. The
+  lock, SDDM and Limine background copies are refreshed in the same run.
 
 Every generated eww config carries a revision number. After restarting the
 bar, the app checks that eww actually loaded that revision and that every
