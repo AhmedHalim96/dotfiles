@@ -1,20 +1,20 @@
 {
   "version": 2,
   "colors": {
-    "primary": "#f7b1de",
-    "secondary": "#ddbecf",
-    "background": "#181215",
-    "fg": "#eddfe4",
-    "info": "#f4b9a0",
-    "warning": "#030b12",
+    "primary": "#7fd1f4",
+    "secondary": "#f6b8a9",
+    "background": "#1b1013",
+    "fg": "#f3dde1",
+    "info": "#6ad0e7",
+    "warning": "#e7bc6a",
     "error": "#ffb4ab",
-    "text_dim": "#9b8d94",
-    "green": "#f4b9a0",
-    "yellow": "#f4b9a0",
-    "red": "#0c0c1a",
-    "orange": "#030b12",
-    "blue": "#f7b1de",
-    "bt_blue": "#f4b9a0"
+    "text_dim": "#a48a8f",
+    "green": "#6ae7aa",
+    "yellow": "#e7e56a",
+    "red": "#e76e6a",
+    "orange": "#e7956a",
+    "blue": "#867fea",
+    "bt_blue": "#6a9ce7"
   },
   "appearance": {
     "height": 25,
@@ -65,17 +65,17 @@
     "blur": true,
     "shadow": false,
     "colors": {
-      "border": "#9b8d94",
-      "focus": "#f7b1de",
+      "border": "#a48a8f",
+      "focus": "#7fd1f4",
       "urgent": "#ffb4ab",
-      "drop": "#ddbecf",
-      "split": "#030b12",
-      "maximized": "#ddbecf",
-      "scratchpad": "#f4b9a0",
-      "global": "#f7b1de",
-      "overlay": "#f4b9a0",
-      "root": "#181215",
-      "shadow": "#f7b1de"
+      "drop": "#f6b8a9",
+      "split": "#e7bc6a",
+      "maximized": "#f6b8a9",
+      "scratchpad": "#6ad0e7",
+      "global": "#7fd1f4",
+      "overlay": "#6ae7aa",
+      "root": "#1b1013",
+      "shadow": "#7fd1f4"
     }
   },
   "apps": {
@@ -146,10 +146,10 @@
   },
   "wallpaper": {
     "auto_sync": true,
-    "scheme": "scheme-tonal-spot",
+    "scheme": "scheme-expressive",
     "mode": "dark",
     "prefer": "saturation",
-    "last_path": "/home/ahmed/.config/variety/Downloaded/wallhaven_wallhaven_cc_search_categories_100_purity_100_atleast_1920x1080_sorting_date_added_order_desc_colors_993399/wallhaven-2112dx.jpg",
-    "last_hash": "ef102c24dc2a16cf4e3ae961e54612fda4cb606532df945fe2c750921bdc8c40"
+    "last_path": "/home/ahmed/.config/variety/Downloaded/wallhaven_wallhaven_cc_search_categories_100_purity_100_atleast_1920x1080_sorting_date_added_order_desc_colors_993399/wallhaven-rrm5v1.png",
+    "last_hash": "618a46caace9e2dd170025c74a15112acd5834c3fd5846443513176c5605decb"
   }
 }

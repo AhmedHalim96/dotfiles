@@ -14,6 +14,14 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from peelgen.common import (
+    ensure_contrast,
+    hex_to_hsl,
+    hsl_to_hex,
+    relative_luminance,
+    shortest_hue_delta,
+)
+
 VARIETY_WALLPAPER = Path.home() / ".config/variety/wallpaper/wallpaper.jpg.txt"
 VARIETY_FALLBACK = Path.home() / ".config/variety/wallpaper/wallpaper.jpg"
 UNIT_DIR = Path.home() / ".config/systemd/user"
@@ -36,6 +44,22 @@ PALETTE_KEYS = [
     "blue",
     "bt_blue",
 ]
+
+# Material schemes only provide three accent hues (plus error). These anchors
+# fill the semantic slots so terminals and syntax highlighting get recognisable,
+# distinct colours while borrowing the wallpaper's saturation and a small hue
+# tint. Without them matugen's low-chroma base16 red/green/yellow collapse into
+# near-background greys and become unreadable.
+SEMANTIC_HUES = {
+    "red": 5.0,
+    "orange": 25.0,
+    "warning": 45.0,
+    "yellow": 65.0,
+    "green": 145.0,
+    "info": 185.0,
+    "bt_blue": 210.0,
+    "blue": 240.0,
+}
 
 # Which palette role drives each Mango colour.
 MANGO_FROM_PALETTE = {
@@ -79,6 +103,28 @@ def _color(entry) -> str | None:
     return None
 
 
+def _semantic_palette(
+    background: str,
+    primary: str,
+    secondary: str,
+    tertiary: str,
+    error: str,
+    source: str,
+) -> dict[str, str]:
+    """Build readable, distinct semantic colours tinted by the wallpaper."""
+    accents = [primary, secondary, tertiary, error]
+    saturations = sorted(hex_to_hsl(value)[1] for value in accents)
+    saturation = max(0.42, min(0.72, saturations[len(saturations) // 2]))
+    source_hue = hex_to_hsl(source)[0]
+    lightness = 0.66 if relative_luminance(background) < 0.5 else 0.38
+    palette = {}
+    for key, anchor in SEMANTIC_HUES.items():
+        tint = max(-6.0, min(6.0, shortest_hue_delta(anchor, source_hue) * 0.06))
+        value = hsl_to_hex(anchor + tint, saturation, lightness)
+        palette[key] = ensure_contrast(value, background, 5.5)
+    return palette
+
+
 def matugen_palette(
     image: Path,
     scheme: str = "scheme-tonal-spot",
@@ -114,8 +160,6 @@ def matugen_palette(
         raise RuntimeError(f"matugen returned invalid JSON: {exc}") from exc
 
     colors = data.get("colors") or {}
-    base16 = data.get("base16") or {}
-    mode_key = "light" if mode == "light" else "dark"
 
     def role(name: str, fallback: str) -> str:
         value = _color(colors.get(name))
@@ -123,30 +167,31 @@ def matugen_palette(
             return value
         return fallback
 
-    def base(name: str, fallback: str) -> str:
-        value = _color(base16.get(name))
-        if value:
-            return value
-        return fallback
-
     background = role("background", "#161925")
-    foreground = role("on_background", "#b8b6b4")
+    foreground = ensure_contrast(role("on_background", "#b8b6b4"), background, 7.0)
+    primary = ensure_contrast(role("primary", "#c50ed2"), background, 3.0)
     tertiary = role("tertiary", "#00e8c6")
+    secondary = ensure_contrast(role("secondary", tertiary), background, 3.0)
+    error = ensure_contrast(role("error", "#e6133e"), background, 4.5)
+    source = role("source_color", primary)
+    semantic = _semantic_palette(
+        background, primary, secondary, tertiary, error, source
+    )
     palette = {
-        "primary": role("primary", "#c50ed2"),
-        "secondary": role("secondary", tertiary),
+        "primary": primary,
+        "secondary": secondary,
         "background": background,
         "fg": foreground,
-        "info": base("base0C", role("tertiary", "#0096b1")),
-        "warning": base("base09", role("tertiary", "#cc5500")),
-        "error": role("error", "#e6133e"),
-        "text_dim": role("outline", "#6d707b"),
-        "green": base("base0B", tertiary),
-        "yellow": base("base0A", tertiary),
-        "red": base("base08", role("error", "#f38ba8")),
-        "orange": base("base09", tertiary),
-        "blue": base("base0D", role("primary", "#89b4fa")),
-        "bt_blue": base("base0C", tertiary),
+        "info": semantic["info"],
+        "warning": semantic["warning"],
+        "error": error,
+        "text_dim": ensure_contrast(role("outline", "#6d707b"), background, 4.5),
+        "green": semantic["green"],
+        "yellow": semantic["yellow"],
+        "red": semantic["red"],
+        "orange": semantic["orange"],
+        "blue": semantic["blue"],
+        "bt_blue": semantic["bt_blue"],
     }
     # Keep only valid six-digit hex values.
     result_palette = {}

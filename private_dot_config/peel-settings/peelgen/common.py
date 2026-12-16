@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import colorsys
 import os
 import re
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-DEFAULT_SETTINGS = BASE_DIR / "settings.json"
+DEFAULT_SETTINGS = BASE_DIR.parent / "settings.json"
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "peel-settings"
 BACKUP_DIR = CACHE_DIR / "backup"
 
@@ -93,6 +94,77 @@ def readable_on(background: str, dark: str, light: str) -> str:
     if contrast_ratio(background, dark) >= contrast_ratio(background, light):
         return dark
     return light
+
+
+def hex_to_hsl(value: str) -> tuple[float, float, float]:
+    """Return (hue degrees, saturation 0-1, lightness 0-1) for a #rrggbb colour."""
+    red, green, blue = (int(value[i : i + 2], 16) / 255 for i in (1, 3, 5))
+    hue, lightness, saturation = colorsys.rgb_to_hls(red, green, blue)
+    return hue * 360.0, saturation, lightness
+
+
+def hsl_to_hex(hue: float, saturation: float, lightness: float) -> str:
+    """Build a #rrggbb colour from HSL values; hue wraps and S/L are clamped."""
+    red, green, blue = colorsys.hls_to_rgb(
+        (hue % 360.0) / 360.0,
+        max(0.0, min(1.0, lightness)),
+        max(0.0, min(1.0, saturation)),
+    )
+    return "#" + "".join(f"{round(channel * 255):02x}" for channel in (red, green, blue))
+
+
+def hue_distance(first: float, second: float) -> float:
+    """Shortest distance between two hue angles, in degrees (0-180)."""
+    delta = abs((first - second) % 360.0)
+    return min(delta, 360.0 - delta)
+
+
+def shortest_hue_delta(origin: float, target: float) -> float:
+    """Signed shortest rotation from origin to target, in degrees (-180-180)."""
+    return (target - origin + 180.0) % 360.0 - 180.0
+
+
+def ensure_contrast(value: str, background: str, minimum: float = 4.5) -> str:
+    """Keep ``value`` when it is readable, otherwise nudge its lightness.
+
+    Hue and saturation are preserved so wallpaper-derived colours stay
+    recognisable; only the smallest lightness change needed to reach
+    ``minimum`` WCAG contrast is applied.
+    """
+    if contrast_ratio(value, background) >= minimum:
+        return value
+
+    hue, saturation, lightness = hex_to_hsl(value)
+
+    def reaches(level: float) -> bool:
+        return contrast_ratio(hsl_to_hex(hue, saturation, level), background) >= minimum
+
+    # Prefer the direction that needs the smaller change; either endpoint is
+    # enough to prove the target is reachable.
+    extremes = [level for level in (1.0, 0.0) if reaches(level)]
+    if not extremes:
+        endpoint = 1.0 if relative_luminance(background) < 0.5 else 0.0
+        return hsl_to_hex(hue, saturation, endpoint)
+
+    extreme = min(extremes, key=lambda level: abs(level - lightness))
+    if extreme > lightness:
+        low, high = lightness, extreme
+        for _ in range(24):
+            middle = (low + high) / 2.0
+            if reaches(middle):
+                high = middle
+            else:
+                low = middle
+        return hsl_to_hex(hue, saturation, high)
+
+    low, high = extreme, lightness
+    for _ in range(24):
+        middle = (low + high) / 2.0
+        if reaches(middle):
+            low = middle
+        else:
+            high = middle
+    return hsl_to_hex(hue, saturation, low)
 
 
 def alpha_hex(value: str, alpha: float) -> str:
