@@ -34,7 +34,6 @@ from .integrations import (
     reload_mango,
     reload_swaync,
     validate_generated,
-    apply_qbittorrent_theme,
 )
 from .window import PeelSettingsWindow
 

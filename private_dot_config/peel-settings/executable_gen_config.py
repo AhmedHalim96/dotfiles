@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate Peel Settings fragments for eww, Mango, kitty, fuzzel, Strata,
-CopyQ, Yazi, SwayNC, Neovim/LazyVim and Floorp.
+CopyQ, qBittorrent, Yazi, SwayNC, Neovim/LazyVim and Floorp.
 
 One shared palette drives every target. Generated files are written atomically;
 hand-written configuration only ever receives a single, marker-tagged
@@ -17,6 +17,7 @@ include/source/theme line the first time.
     ~/.config/nvim/colors/peel.lua
     ~/.config/nvim/plugin/peel-theme.lua
     ~/.config/copyq/themes/peel.ini
+    ~/.local/share/qBittorrent/themes/peel.qbtheme
     ~/.config/swaync/style.css
     ~/.config/swaync/config.json
     ~/.config/gtklock/config.ini

@@ -480,7 +480,10 @@ class AppsPageMixin:
     def build_qbittorrent_group(self):
         group = Adw.PreferencesGroup(
             title="qBittorrent",
-            description="Compiles peel.qbtheme from the shared palette using rcc. Restart qBittorrent if running.",
+            description=(
+                "Compiles peel.qbtheme with rcc. Enable “Use custom UI theme” "
+                "in qBittorrent once and pick this file; restart it to reload."
+            ),
         )
         qb = self.settings["apps"].get("qbittorrent") or {"accent": "primary"}
 

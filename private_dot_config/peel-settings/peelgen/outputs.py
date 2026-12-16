@@ -132,6 +132,7 @@ def backup_targets(dirs: TargetDirs) -> None:
         **swaync_paths(dirs),
         **neovim_paths(dirs),
         **gtklock_paths(dirs),
+        **qbittorrent_paths(dirs),
     }.items():
         if path.exists():
             shutil.copy2(path, BACKUP_DIR / key)
@@ -144,6 +145,7 @@ def restore_backup(dirs: TargetDirs) -> int:
         **swaync_paths(dirs),
         **neovim_paths(dirs),
         **gtklock_paths(dirs),
+        **qbittorrent_paths(dirs),
     }.items():
         saved = BACKUP_DIR / key
         if saved.exists():

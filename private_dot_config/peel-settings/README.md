@@ -16,6 +16,7 @@ for every part of the desktop:
 ~/.config/nvim/colors/peel.lua
 ~/.config/nvim/plugin/peel-theme.lua
 ~/.config/copyq/themes/peel.ini
+~/.local/share/qBittorrent/themes/peel.qbtheme
 ~/.config/gtklock/config.ini
 ~/.config/gtklock/style.css
 ~/.config/systemd/user/peel-lock.service
@@ -49,8 +50,8 @@ existing commands and imports working. The implementation is split by concern:
 - `peelgen/schema.py` — defaults, target directories, Floorp resolution and the
   settings sanitizer.
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
-  `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `floorp`, `copyq`, `swaync`,
-  `gtklock`, `sddm`, `limine`).
+  `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `floorp`, `copyq`, `qbittorrent`,
+  `swaync`, `gtklock`, `sddm`, `limine`).
 - `peelgen/assets.py` — Variety wallpaper discovery and the 1920×1080 JPEG
   copies for the lock screen, SDDM and Limine.
 - `peelgen/common.py` — shared paths and colour/number helpers.
@@ -81,7 +82,8 @@ existing commands and imports working. The implementation is split by concern:
 - **Apps** — kitty background opacity, font family and size; fuzzel font, icon
   theme, width, lines and border; the Yazi theme switch; the Neovim/LazyVim
   colorscheme switch with transparent-background control; the CopyQ theme
-  switch with its accent choice; SwayNC colors, position, size, timeout and
+  switch with its accent choice; the qBittorrent theme switch with its accent
+  choice; SwayNC colors, position, size, timeout and
   opacity; the Strata Peel theme switch; the GTK
   theme picker, icon theme, font and dark-mode preference; the gtklock switch
   and logind bridge; the SDDM Astronaut theme switch; the Limine palette and
@@ -136,6 +138,20 @@ and reports exactly which targets were updated.
   is in place at the next launch. Other CopyQ settings, commands and tabs are
   not touched, and `copyq.conf` is backed up once as `copyq.conf.peel-backup`
   before the first Peel theme is loaded.
+- **qBittorrent** — `peel.qbtheme` is a Qt resource bundle compiled with `rcc`
+  from `config.json` and `stylesheet.qss`. qBittorrent 5.x registers the bundle
+  at `/uitheme` and reads `:/uitheme/config.json`, so both files are stored at
+  the archive root; a `/uitheme` qrc prefix would hide them and the theme would
+  be silently ignored. `config.json` sets every colour ID qBittorrent knows —
+  the complete `Palette.*` map (5.x applies it to the whole application),
+  transfer-list states, log levels, RSS, the pieces bar and the progress
+  chunk — so menus, dialogs and disabled states follow the palette too. The
+  stylesheet is deliberately small (progress chunk, tab underline, headers,
+  tooltips) and avoids a global `QWidget` rule that would fight qBittorrent's
+  own hover/disabled painting. Enable *Use custom UI theme* in
+  qBittorrent's Preferences and select the file once; the app loads it at
+  startup, so restart qBittorrent to see a new palette. Peel never restarts it.
+  The previous bundle is kept in the backup directory and restored on rollback.
 - **Floorp** — `chrome/peel-theme.css` holds the toolbar, tab, URL bar and menu
   colors. It sets both the legacy theme variables and the design-system tokens
   used by current Firefox/Floorp builds, so the selected tab, hover states and

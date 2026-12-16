@@ -180,7 +180,7 @@ DEFAULTS = {
         "yazi": {"enabled": True},
         "nvim": {"enabled": True, "transparent": True},
         "copyq": {"enabled": True, "accent": "primary"},
-        "qbittorrent": {"enabled": True},
+        "qbittorrent": {"enabled": True, "accent": "primary"},
         "floorp": {"enabled": True, "profile": "", "accent": "primary"},
         "gtklock": {"enabled": True},
         "sddm": {"enabled": True},
@@ -381,10 +381,16 @@ def sanitize(settings: dict) -> dict:
     raw_strata = raw_apps.get("strata") or {}
     raw_gtk = raw_apps.get("gtk") or {}
     raw_nvim = raw_apps.get("nvim") or {}
+    raw_qbittorrent = raw_apps.get("qbittorrent") or {}
     clean["apps"] = {
-      "qbittorrent": {
-                  "enabled": bool((raw_apps.get("qbittorrent") or {}).get("enabled", True)),
-              },
+        "qbittorrent": {
+            "enabled": bool(raw_qbittorrent.get("enabled", True)),
+            "accent": (
+                "secondary"
+                if raw_qbittorrent.get("accent") == "secondary"
+                else "primary"
+            ),
+        },
         "kitty": {
             "opacity": round(clamp_float(raw_kitty.get("opacity"), 0.0, 1.0, 0.9), 2),
             "font_family": text(

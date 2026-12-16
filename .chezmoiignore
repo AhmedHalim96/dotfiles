@@ -23,6 +23,7 @@ README.md
 .config/strata/themes/peel.toml
 .config/yazi/theme.toml
 .config/copyq/themes/peel.ini
+.local/share/qBittorrent/themes/**
 .config/nvim/colors/peel.lua
 .config/nvim/plugin/peel-theme.lua
 .config/gtklock/config.ini

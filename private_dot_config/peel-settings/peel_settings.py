@@ -3,8 +3,8 @@
 
 The app owns ~/.config/peel-settings/settings.json. One shared palette is
 rendered into generated fragments for eww, Mango, kitty, fuzzel, Strata,
-CopyQ, Yazi, LazyVim, SwayNC, Floorp, gtklock, SDDM and Limine, with optional
-wallpaper-derived colours from Variety + matugen.
+CopyQ, qBittorrent, Yazi, LazyVim, SwayNC, Floorp, gtklock, SDDM and Limine,
+with optional wallpaper-derived colours from Variety + matugen.
 
 The implementation lives in the ``peelui`` package. This module stays as the
 stable launcher and re-exports the names used by scripts and tests.

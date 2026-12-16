@@ -1,4 +1,11 @@
-"""qBittorrent theme generator."""
+"""qBittorrent UI theme generator.
+
+qBittorrent 5.x loads a ``.qbtheme`` by calling
+``QResource::registerResource(file, "/uitheme")`` and then reading
+``:/uitheme/config.json`` and ``:/uitheme/stylesheet.qss``. The qrc therefore
+has to store both files at the archive root: with a ``/uitheme`` prefix they
+end up at ``:/uitheme/uitheme/...`` and the theme is silently ignored.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +13,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -18,17 +26,30 @@ _HEADER_COMMENT = (
     " * Do not edit by hand: your changes will be overwritten.\n"
     " */"
 )
+_QRC = """<RCC>
+  <qresource>
+    <file>config.json</file>
+    <file>stylesheet.qss</file>
+  </qresource>
+</RCC>
+"""
+
+# Colour IDs understood by qBittorrent 5.x: "colors" applies to both colour
+# schemes ("colors.dark" would only override dark mode). Unknown IDs are
+# ignored, so this list intentionally covers every ID from uithemecommon.h.
 
 
 def _find_rcc() -> str | None:
-    for candidate in ("rcc", "rcc-qt6", "/usr/lib/qt6/libexec/rcc"):
-        found = (
-            shutil.which(candidate)
-            if "/" not in candidate
-            else (candidate if Path(candidate).exists() else None)
-        )
-        if found:
-            return found
+    # qt6-base ships rcc outside $PATH; plain `rcc` on Arch is Qt 5. Its
+    # resource format is compatible, so it is a usable last resort.
+    for candidate in ("/usr/lib/qt6/rcc", "/usr/lib/qt6/libexec/rcc", "rcc-qt6", "rcc"):
+        if "/" in candidate:
+            if Path(candidate).is_file():
+                return candidate
+        else:
+            found = shutil.which(candidate)
+            if found:
+                return found
     return None
 
 
@@ -40,6 +61,7 @@ def _atomic_write_bytes(target: Path, data: bytes) -> None:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+            os.chmod(tmp_path, 0o644)
         except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
@@ -48,89 +70,143 @@ def _atomic_write_bytes(target: Path, data: bytes) -> None:
 
 def qbittorrent_path(dirs: TargetDirs | None = None) -> Path:
     dirs = dirs or TargetDirs()
-    configured = getattr(dirs, "qbittorrent", None)
-    if isinstance(configured, Path):
-        return configured if configured.suffix == ".qbtheme" else configured / "peel.qbtheme"
-    return Path.home() / ".local/share/qBittorrent/themes/peel.qbtheme"
+    path = dirs.qbittorrent
+    return path if path.suffix == ".qbtheme" else path / "peel.qbtheme"
+
+
+def _colors(settings: dict) -> dict[str, str]:
+    return {**DEFAULTS["colors"], **(settings.get("colors") or {})}
+
+
+def _accent(settings: dict, colors: dict[str, str]) -> str:
+    app = (settings.get("apps") or {}).get("qbittorrent") or {}
+    return colors["secondary"] if app.get("accent") == "secondary" else colors["primary"]
+
+
+def _theme_colors(settings: dict) -> dict[str, str]:
+    """Every colour ID qBittorrent understands, derived from the Peel palette."""
+    c = _colors(settings)
+    bg = c["background"]
+    fg = c["fg"]
+    accent = _accent(settings, c)
+    accent_fg = readable_on(accent, dark=bg, light="#f8f8f8")
+
+    surface = mix_hex(bg, fg, 0.08)
+    surface_alt = mix_hex(bg, fg, 0.14)
+    border = mix_hex(bg, fg, 0.22)
+    disabled = mix_hex(fg, bg, 0.55)
+    dim = c["text_dim"]
+    download = c["green"]
+    upload = c["bt_blue"]
+    queued = c["yellow"]
+    danger = c["error"]
+
+    colors = {
+        # Palette (qBittorrent 5.x applies these to the whole application).
+        "Palette.Window": bg,
+        "Palette.WindowText": fg,
+        "Palette.Base": surface,
+        "Palette.AlternateBase": surface_alt,
+        "Palette.Text": fg,
+        "Palette.ToolTipBase": surface_alt,
+        "Palette.ToolTipText": fg,
+        "Palette.BrightText": "#ffffff",
+        "Palette.Highlight": accent,
+        "Palette.HighlightedText": accent_fg,
+        "Palette.Button": surface,
+        "Palette.ButtonText": fg,
+        "Palette.Link": c["blue"],
+        "Palette.LinkVisited": c["secondary"],
+        "Palette.Light": mix_hex(bg, fg, 0.30),
+        "Palette.Midlight": mix_hex(bg, fg, 0.20),
+        "Palette.Mid": mix_hex(bg, fg, 0.12),
+        "Palette.Dark": mix_hex(bg, "#000000", 0.30),
+        "Palette.Shadow": mix_hex(bg, "#000000", 0.55),
+        "Palette.WindowTextDisabled": disabled,
+        "Palette.TextDisabled": disabled,
+        "Palette.ToolTipTextDisabled": disabled,
+        "Palette.BrightTextDisabled": mix_hex(fg, bg, 0.70),
+        "Palette.HighlightedTextDisabled": mix_hex(accent_fg, bg, 0.45),
+        "Palette.ButtonTextDisabled": disabled,
+        # Log
+        "Log.TimeStamp": dim,
+        "Log.Normal": fg,
+        "Log.Info": c["info"],
+        "Log.Warning": queued,
+        "Log.Critical": danger,
+        "Log.BannedPeer": danger,
+        # RSS
+        "RSS.ReadArticle": dim,
+        "RSS.UnreadArticle": fg,
+        # Transfer list
+        "TransferList.Downloading": download,
+        "TransferList.StalledDownloading": mix_hex(download, bg, 0.40),
+        "TransferList.DownloadingMetadata": download,
+        "TransferList.ForcedDownloadingMetadata": download,
+        "TransferList.ForcedDownloading": download,
+        "TransferList.Uploading": upload,
+        "TransferList.StalledUploading": mix_hex(upload, bg, 0.40),
+        "TransferList.ForcedUploading": upload,
+        "TransferList.QueuedDownloading": queued,
+        "TransferList.QueuedUploading": queued,
+        "TransferList.CheckingDownloading": download,
+        "TransferList.CheckingUploading": download,
+        "TransferList.CheckingResumeData": download,
+        "TransferList.StoppedDownloading": dim,
+        "TransferList.StoppedUploading": upload,
+        "TransferList.Moving": download,
+        "TransferList.MissingFiles": danger,
+        "TransferList.Error": danger,
+        # Progress / pieces
+        "PiecesBar.Border": border,
+        "PiecesBar.Piece": accent,
+        "PiecesBar.PartialPiece": mix_hex(accent, bg, 0.50),
+        "PiecesBar.MissingPiece": surface,
+        "ProgressBar": accent,
+    }
+    return colors
 
 
 def qbittorrent_stylesheet(settings: dict) -> str:
-    colors = settings.get("colors") or DEFAULTS["colors"]
+    colors = _theme_colors(settings)
     appearance = settings.get("appearance") or DEFAULTS["appearance"]
 
-    bg = colors["background"]
-    fg = colors["fg"]
-    primary = colors["primary"]
-    secondary = colors["secondary"]
-    accent_fg = readable_on(primary, light="#fefefe", dark=bg)
-
-    surface = mix_hex(bg, fg, 0.07)
-    surface_alt = mix_hex(bg, fg, 0.12)
-    border = mix_hex(bg, fg, 0.18)
+    fg = colors["Palette.WindowText"]
+    accent = colors["Palette.Highlight"]
+    surface = colors["Palette.Base"]
+    border = colors["PiecesBar.Border"]
 
     radius_scale = float(appearance.get("radius_scale", 1.0))
     panel_radius = max(0, round(RADII["radius"] * radius_scale))
     ctrl_radius = max(0, round(RADII["xs"] * radius_scale))
 
+    # Palette entries do most of the work. Keep the stylesheet limited to
+    # details Qt cannot express through QPalette; a global `QWidget` rule would
+    # override hover/disabled states and fight qBittorrent's own widgets.
     return "\n".join([
         _HEADER_COMMENT,
         "",
-        "QWidget {",
-        f"    background-color: {bg};",
-        f"    color: {fg};",
-        "}",
-        "",
-        "QTreeView, QListView, QTableView {",
+        "QProgressBar {",
         f"    background-color: {surface};",
-        f"    alternate-background-color: {surface_alt};",
-        f"    color: {fg};",
         f"    border: 1px solid {border};",
+        f"    border-radius: {ctrl_radius}px;",
+        f"    color: {fg};",
+        "    text-align: center;",
+        "    min-height: 16px;",
+        "}",
+        "",
+        "QProgressBar::chunk {",
+        f"    background-color: {accent};",
         f"    border-radius: {ctrl_radius}px;",
         "}",
         "",
-        "QTreeView::item:hover, QListView::item:hover, QTableView::item:hover {",
-        f"    background-color: {surface_alt};",
+        "QTabBar::tab {",
+        "    border-bottom: 2px solid transparent;",
+        "    padding: 6px 12px;",
         "}",
         "",
-        "QTreeView::item:selected, QListView::item:selected, QTableView::item:selected {",
-        f"    background-color: {primary};",
-        f"    color: {accent_fg};",
-        "}",
-        "",
-        "QHeaderView::section {",
-        f"    background-color: {surface_alt};",
-        f"    color: {fg};",
-        f"    border: 1px solid {border};",
-        "    padding: 4px 8px;",
-        "}",
-        "",
-        "QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {",
-        f"    background-color: {surface};",
-        f"    color: {fg};",
-        f"    border: 1px solid {border};",
-        f"    border-radius: {ctrl_radius}px;",
-        "    padding: 4px 6px;",
-        "}",
-        "",
-        "QLineEdit:focus, QComboBox:focus, QSpinBox:focus {",
-        f"    border-color: {primary};",
-        "}",
-        "",
-        "QPushButton {",
-        f"    background-color: {surface_alt};",
-        f"    color: {fg};",
-        f"    border: 1px solid {border};",
-        f"    border-radius: {ctrl_radius}px;",
-        "    padding: 5px 12px;",
-        "}",
-        "",
-        "QPushButton:hover {",
-        f"    border-color: {secondary};",
-        "}",
-        "",
-        "QPushButton:pressed {",
-        f"    background-color: {primary};",
-        f"    color: {accent_fg};",
+        "QTabBar::tab:selected {",
+        f"    border-bottom: 2px solid {accent};",
         "}",
         "",
         "QTabWidget::pane {",
@@ -138,59 +214,35 @@ def qbittorrent_stylesheet(settings: dict) -> str:
         f"    border-radius: {panel_radius}px;",
         "}",
         "",
-        "QTabBar::tab {",
-        f"    background-color: {surface};",
-        f"    color: {fg};",
-        f"    border: 1px solid {border};",
-        "    padding: 6px 12px;",
-        "}",
-        "",
-        "QTabBar::tab:selected {",
-        f"    background-color: {primary};",
-        f"    color: {accent_fg};",
-        "}",
-        "",
-        "QScrollBar:vertical, QScrollBar:horizontal {",
-        "    background: transparent;",
+        "QHeaderView::section {",
         "    border: none;",
+        f"    border-right: 1px solid {border};",
+        f"    border-bottom: 1px solid {border};",
+        "    padding: 4px 8px;",
         "}",
         "",
-        "QScrollBar::handle:vertical, QScrollBar::handle:horizontal {",
-        f"    background: {border};",
-        f"    border-radius: {ctrl_radius}px;",
-        "    min-height: 24px;",
-        "    min-width: 24px;",
+        "QToolTip {",
+        f"    background-color: {colors['Palette.ToolTipBase']};",
+        f"    color: {colors['Palette.ToolTipText']};",
+        f"    border: 1px solid {border};",
+        "    padding: 4px 6px;",
         "}",
         "",
-        "QScrollBar::handle:hover {",
-        f"    background: {primary};",
+        "QMenu::separator {",
+        "    height: 1px;",
+        f"    background-color: {border};",
+        "    margin: 4px 8px;",
         "}",
         "",
     ])
 
 
 def qbittorrent_config_json(settings: dict) -> str:
-    colors = settings.get("colors") or DEFAULTS["colors"]
-    payload = {
-        "colors": {
-            "TransferList.Downloading": colors.get("bt_blue", colors["blue"]),
-            "TransferList.Seeding": colors["green"],
-            "TransferList.Paused": colors["text_dim"],
-            "TransferList.Errored": colors["error"],
-            "Log.Normal": colors["fg"],
-            "Log.Info": colors["info"],
-            "Log.Warning": colors.get("yellow", colors["warning"]),
-            "Log.Critical": colors["red"],
-        }
-    }
-    return json.dumps(payload, indent=2) + "\n"
+    return json.dumps({"colors": _theme_colors(settings)}, indent=2) + "\n"
 
 
-def write_qbittorrent_sources(
-    settings: dict,
-    out_dir: Path,
-) -> tuple[Path, Path]:
-    """Write raw stylesheet.qss and config.json if inspecting or debugging."""
+def write_qbittorrent_sources(settings: dict, out_dir: Path) -> tuple[Path, Path]:
+    """Write the raw stylesheet.qss and config.json for inspection or debugging."""
     qss_path = out_dir / "stylesheet.qss"
     cfg_path = out_dir / "config.json"
     atomic_write(qss_path, qbittorrent_stylesheet(settings))
@@ -199,39 +251,39 @@ def write_qbittorrent_sources(
 
 
 def qbittorrent_theme(settings: dict, dirs: TargetDirs | None = None) -> Path | None:
-    """Build and write peel.qbtheme; returns output path or None if disabled/rcc missing."""
+    """Build and write peel.qbtheme; returns output path or None if disabled."""
     app_cfg = (settings.get("apps") or {}).get("qbittorrent") or {"enabled": True}
     if not app_cfg.get("enabled", True):
         return None
 
     rcc = _find_rcc()
     if not rcc:
+        print("qBittorrent: rcc not found (install qt6-base); theme skipped", file=sys.stderr)
         return None
 
     target = qbittorrent_path(dirs)
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_dir = Path(tmp)
-        qss_file = tmp_dir / "stylesheet.qss"
-        cfg_file = tmp_dir / "config.json"
-        qrc_file = tmp_dir / "theme.qrc"
-        staged_bundle = tmp_dir / "peel.qbtheme"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            (tmp_dir / "stylesheet.qss").write_text(
+                qbittorrent_stylesheet(settings), encoding="utf-8"
+            )
+            (tmp_dir / "config.json").write_text(
+                qbittorrent_config_json(settings), encoding="utf-8"
+            )
+            (tmp_dir / "theme.qrc").write_text(_QRC, encoding="utf-8")
+            staged_bundle = tmp_dir / "peel.qbtheme"
+            subprocess.run(
+                [rcc, "-binary", str(tmp_dir / "theme.qrc"), "-o", str(staged_bundle)],
+                check=True,
+                capture_output=True,
+                timeout=60,
+            )
+            data = staged_bundle.read_bytes()
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"qBittorrent: theme build failed: {exc}", file=sys.stderr)
+        return None
 
-        qss_file.write_text(qbittorrent_stylesheet(settings), encoding="utf-8")
-        cfg_file.write_text(qbittorrent_config_json(settings), encoding="utf-8")
-        qrc_file.write_text(
-            "<RCC>\n"
-            '  <qresource prefix="/uitheme">\n'
-            "    <file>stylesheet.qss</file>\n"
-            "    <file>config.json</file>\n"
-            "  </qresource>\n"
-            "</RCC>\n",
-            encoding="utf-8",
-        )
-        subprocess.run(
-            [rcc, "-binary", str(qrc_file), "-o", str(staged_bundle)],
-            check=True,
-        )
-        _atomic_write_bytes(target, staged_bundle.read_bytes())
-
+    _atomic_write_bytes(target, data)
     return target
