@@ -83,10 +83,10 @@ if ((${#new_files[@]} > 0)); then
   # This repo is public. If the secret scanner flags any file, refuse the whole
   # batch and retry individually so one risky file cannot block the rest; the
   # flagged paths stay unmanaged and are printed for a manual --encrypt.
-  if ! chezmoi add --include files --secrets=error "${new_files[@]}"; then
+  if ! chezmoi add --secrets=error "${new_files[@]}"; then
     echo "chezmoi-sync: batch refused by secret scan; retrying one by one" >&2
     for f in "${new_files[@]}"; do
-      chezmoi add --include files --secrets=error "$f" \
+      chezmoi add --secrets=error "$f" \
         || echo "chezmoi-sync: left unmanaged (secret or read error): $f" >&2
     done
   fi

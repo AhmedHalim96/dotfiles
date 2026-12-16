@@ -57,10 +57,11 @@ never overwrites live files.
    changed secrets.
 2. New hand-written files under the roots listed in the script (`mango`,
    `kitty`, `eww`, `fuzzel`, `nvim`, `yazi`, `mpv`, `btop`, `zsh`, `local/bin`,
-   `peel-settings`, ...) are added automatically. Only regular files ≤ 1 MiB
-   are considered; directories, symlinks and `.chezmoiignore` matches are
-   skipped. Files flagged by chezmoi's secret scanner are left unmanaged and
-   reported, because this repo is public — encrypt those by hand.
+   `peel-settings`, ...) are added automatically. New directories are walked;
+   symlinks and `.chezmoiignore` matches are skipped, and regular files over
+   1 MiB are refused. Files flagged by chezmoi's secret scanner are left
+   unmanaged and reported, because this repo is public — encrypt those by
+   hand.
 3. `pacman -Qqen` / `-Qqem` refresh `native.txt` and `foreign.txt`.
 4. Anything left is committed and pushed.
 
