@@ -42,9 +42,28 @@ AUTOADD_MAX=$((1024 * 1024)) # 1 MiB: refuse accidental blobs
 
 new_files=()
 
+# Best-effort guard on top of chezmoi's secret scanner: never auto-add files
+# whose name suggests credentials. They must be added with --encrypt by hand.
+looks_sensitive() {
+  local name=${1##*/}
+  shopt -s nocasematch
+  local hit=1
+  case $name in
+  *secret* | *credential* | *token* | *password* | *apikey* | *api-key* | *.env | .env* | \
+    id_rsa* | id_ed25519* | id_ecdsa* | *.pem | *.key | *.p12 | *.pfx | \
+    hosts.yml | .netrc | .git-credentials) hit=0 ;;
+  esac
+  shopt -u nocasematch
+  return $hit
+}
+
 consider() {
   local path=$1 size
   [[ -f $path && ! -L $path ]] || return 0 # regular files only
+  if looks_sensitive "$path"; then
+    echo "chezmoi-sync: skipped sensitive-looking file: $path" >&2
+    return 0
+  fi
   size=$(stat -c %s "$path" 2>/dev/null) || return 0
   if ((size > AUTOADD_MAX)); then
     echo "chezmoi-sync: skipped large file (${size}B): $path" >&2
@@ -84,7 +103,7 @@ if ((${#new_files[@]} > 0)); then
   # batch and retry individually so one risky file cannot block the rest; the
   # flagged paths stay unmanaged and are printed for a manual --encrypt.
   if ! chezmoi add --secrets=error "${new_files[@]}"; then
-    echo "chezmoi-sync: batch refused by secret scan; retrying one by one" >&2
+    echo "chezmoi-sync: batch add failed (secret scan or parent dir); retrying one by one" >&2
     for f in "${new_files[@]}"; do
       chezmoi add --secrets=error "$f" \
         || echo "chezmoi-sync: left unmanaged (secret or read error): $f" >&2
