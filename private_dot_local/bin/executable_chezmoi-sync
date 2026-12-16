@@ -1,18 +1,106 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 1. Update chezmoi tracked files from $HOME
+# 1. Refresh already-tracked files from $HOME (edits, rotating palettes).
 chezmoi re-add
 
-# 2. Refresh the package inventories used by .chezmoiscripts/10-packages.sh
 SOURCE_DIR="$(chezmoi source-path)"
-PKG_DIR="$SOURCE_DIR/.repo/packages"
-if [[ -d $PKG_DIR ]]; then
-  pacman -Qqen | LC_ALL=C sort > "$PKG_DIR/native.txt"
-  pacman -Qqem | LC_ALL=C sort > "$PKG_DIR/foreign.txt"
+
+# 2. Auto-add new hand-written files under the roots this repo owns.
+#    Generated output and runtime state are in .chezmoiignore, so they never
+#    reach this list. Secret-bearing roots (gh, fb-notifier, rofi-spotify) are
+#    deliberately absent: those must be added with `chezmoi add --encrypt`.
+AUTOADD_ROOTS=(
+  "$HOME/.config/btop"
+  "$HOME/.config/conf-editor"
+  "$HOME/.config/environment.d"
+  "$HOME/.config/eww"
+  "$HOME/.config/fontconfig"
+  "$HOME/.config/fuzzel"
+  "$HOME/.config/gallery-dl"
+  "$HOME/.config/gtk-3.0"
+  "$HOME/.config/gtk-4.0"
+  "$HOME/.config/kitty"
+  "$HOME/.config/mango"
+  "$HOME/.config/mpv"
+  "$HOME/.config/nvim"
+  "$HOME/.config/peel-settings"
+  "$HOME/.config/rofi"
+  "$HOME/.config/swaync"
+  "$HOME/.config/systemd/user"
+  "$HOME/.config/xdg-desktop-portal"
+  "$HOME/.config/yazi"
+  "$HOME/.config/yt-dlp"
+  "$HOME/.config/zed"
+  "$HOME/.config/zopen"
+  "$HOME/.config/zsh"
+  "$HOME/.config/zsh-abbr"
+  "$HOME/.local/bin"
+)
+
+AUTOADD_MAX=$((1024 * 1024)) # 1 MiB: refuse accidental blobs
+
+new_files=()
+
+consider() {
+  local path=$1 size
+  [[ -f $path && ! -L $path ]] || return 0 # regular files only
+  size=$(stat -c %s "$path" 2>/dev/null) || return 0
+  if ((size > AUTOADD_MAX)); then
+    echo "chezmoi-sync: skipped large file (${size}B): $path" >&2
+    return 0
+  fi
+  new_files+=("$path")
+}
+
+existing=()
+for root in "${AUTOADD_ROOTS[@]}"; do
+  if [[ -d $root ]]; then existing+=("$root"); fi
+done
+
+if ((${#existing[@]} > 0)); then
+  while IFS= read -r path; do
+    if [[ -d $path && ! -L $path ]]; then
+      # `chezmoi unmanaged` reports a wholly unmanaged directory instead of
+      # its contents, so walk it and let chezmoi confirm each file is neither
+      # managed nor ignored.
+      while IFS= read -r file; do
+        if [[ -n $(chezmoi unmanaged --path-style absolute --include files "$file" 2>/dev/null) ]]; then
+          consider "$file"
+        fi
+      done < <(find "$path" \
+        \( -name .git -o -name .venv -o -name node_modules -o -name __pycache__ \) -prune -o \
+        -type f -print 2>/dev/null)
+    else
+      consider "$path"
+    fi
+  done < <(chezmoi unmanaged --path-style absolute "${existing[@]}" 2>/dev/null || true)
 fi
 
-# 3. Check chezmoi source repository for changes
+if ((${#new_files[@]} > 0)); then
+  echo "chezmoi-sync: adding ${#new_files[@]} new file(s):"
+  printf '  %s\n' "${new_files[@]}"
+  # This repo is public. If the secret scanner flags any file, refuse the whole
+  # batch and retry individually so one risky file cannot block the rest; the
+  # flagged paths stay unmanaged and are printed for a manual --encrypt.
+  if ! chezmoi add --include files --secrets=error "${new_files[@]}"; then
+    echo "chezmoi-sync: batch refused by secret scan; retrying one by one" >&2
+    for f in "${new_files[@]}"; do
+      chezmoi add --include files --secrets=error "$f" \
+        || echo "chezmoi-sync: left unmanaged (secret or read error): $f" >&2
+    done
+  fi
+fi
+
+# 3. Refresh the package inventories used by .chezmoiscripts/10-packages.sh
+PKG_DIR="$SOURCE_DIR/.repo/packages"
+if [[ -d $PKG_DIR ]]; then
+  pacman -Qqen | LC_ALL=C sort >"$PKG_DIR/native.txt"
+  pacman -Qqem | LC_ALL=C sort >"$PKG_DIR/foreign.txt"
+fi
+
+# 4. Commit anything left over (adds already auto-commit; this catches the
+#    package lists and anything written outside a chezmoi command).
 cd "$SOURCE_DIR"
 
 if [[ -n $(git status --porcelain) ]]; then

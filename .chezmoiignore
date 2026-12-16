@@ -95,6 +95,19 @@ README.md
 .config/systemd/user/**/*.wants/**
 .config/systemd/user/**/.#*
 
+# --- Legacy GTK theming and media-player runtime state --------------------
+# gtk.css / noctalia.css belong to the archived Noctalia setup; the live theme
+# comes from settings.ini (Sweet-Dark). mpv's watch_later and unused/ are
+# playback state and script backups, not configuration.
+.config/gtk-3.0/*.css
+.config/gtk-4.0/*.css
+.config/gtk-3.0/*.back
+.config/gtk-4.0/*.back
+.config/btop/themes/**
+.config/mpv/watch_later/**
+.config/mpv/unused/**
+.config/mpv/*.json
+
 # --- Generated plugin/theme checkouts -------------------------------------
 .config/zsh/antidote/**
 .config/zsh/.zcompdump*

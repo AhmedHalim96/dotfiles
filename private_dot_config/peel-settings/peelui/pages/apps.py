@@ -1,5 +1,5 @@
 """The Apps tab: kitty, fuzzel, Yazi, CopyQ, SwayNC, Strata, GTK, gtklock,
-SDDM, Limine and Floorp."""
+SDDM, Limine, Floorp and qBittorrent."""
 
 from __future__ import annotations
 
@@ -33,9 +33,9 @@ class AppsPageMixin:
                 self.build_sddm_group(),
                 self.build_limine_group(),
                 self.build_floorp_group(),
+                self.build_qbittorrent_group(),
             ]
         )
-
 
     def build_kitty_group(self):
         group = Adw.PreferencesGroup(
@@ -153,10 +153,14 @@ class AppsPageMixin:
         self.gtk_switch.connect("notify::active", lambda *_: self.mark_dirty("apps"))
         group.add(self.gtk_switch)
 
-        theme_row = Adw.ActionRow(title="GTK theme", subtitle="Installed in ~/.themes or /usr/share/themes")
+        theme_row = Adw.ActionRow(
+            title="GTK theme", subtitle="Installed in ~/.themes or /usr/share/themes"
+        )
         themes = installed_gtk_themes(gtk["theme"])
         self.gtk_theme_dropdown = make_dropdown(themes, gtk["theme"])
-        self.gtk_theme_dropdown.connect("notify::selected", lambda *_: self.mark_dirty("apps"))
+        self.gtk_theme_dropdown.connect(
+            "notify::selected", lambda *_: self.mark_dirty("apps")
+        )
         theme_row.add_suffix(self.gtk_theme_dropdown)
         group.add(theme_row)
 
@@ -165,14 +169,18 @@ class AppsPageMixin:
         )
         group.add(self.gtk_icon_row)
 
-        self.gtk_font_row = TextRow("Font", gtk["font"], lambda: self.mark_dirty("apps"))
+        self.gtk_font_row = TextRow(
+            "Font", gtk["font"], lambda: self.mark_dirty("apps")
+        )
         group.add(self.gtk_font_row)
 
         self.gtk_dark_switch = Adw.SwitchRow(
             title="Prefer dark",
             subtitle="Set the GTK colour scheme to dark",
         )
-        self.gtk_dark_switch.connect("notify::active", lambda *_: self.mark_dirty("apps"))
+        self.gtk_dark_switch.connect(
+            "notify::active", lambda *_: self.mark_dirty("apps")
+        )
         group.add(self.gtk_dark_switch)
         return group
 
@@ -189,7 +197,9 @@ class AppsPageMixin:
             title="Use Peel lock screen",
             subtitle="Writes config.ini, style.css and the peel-lock user service",
         )
-        self.gtklock_switch.connect("notify::active", lambda *_: self.mark_dirty("apps"))
+        self.gtklock_switch.connect(
+            "notify::active", lambda *_: self.mark_dirty("apps")
+        )
         group.add(self.gtklock_switch)
 
         keybind = Adw.ActionRow(
@@ -241,7 +251,9 @@ class AppsPageMixin:
             title="Match Limine to the palette",
             subtitle="Copies a 1920x1080 wallpaper and updates only palette keys",
         )
-        self.limine_switch.connect("notify::active", lambda *_: self.mark_dirty("apps"))
+        self.limine_switch.connect(
+            "notify::active", lambda *_: self.mark_dirty("apps")
+        )
         group.add(self.limine_switch)
 
         row = Adw.ActionRow(title="Boot menu sync")
@@ -272,8 +284,6 @@ class AppsPageMixin:
                 "live-reloaded on apply."
             ),
         )
-        nvim = self.settings["apps"]["nvim"]
-
         self.nvim_switch = Adw.SwitchRow(
             title="Apply Peel theme",
             subtitle=(
@@ -345,7 +355,9 @@ class AppsPageMixin:
             title="Apply Peel theme",
             subtitle="Reloads CSS and config with swaync-client",
         )
-        self.swaync_switch.connect("notify::active", lambda *_: self.mark_dirty("apps"))
+        self.swaync_switch.connect(
+            "notify::active", lambda *_: self.mark_dirty("apps")
+        )
         group.add(self.swaync_switch)
 
         self.swaync_number_rows = {}
@@ -377,7 +389,9 @@ class AppsPageMixin:
             group.add(row)
 
         number("width", "Panel width", "Control center width", 200, 1600, 10, 0, "px")
-        number("height", "Panel height", "Control center height", 200, 1600, 10, 0, "px")
+        number(
+            "height", "Panel height", "Control center height", 200, 1600, 10, 0, "px"
+        )
         number(
             "notification_width",
             "Notification width",
@@ -388,8 +402,26 @@ class AppsPageMixin:
             0,
             "px",
         )
-        number("timeout", "Timeout", "Seconds before a notification hides", 0, 120, 1, 0, "s")
-        number("border_radius", "Corner radius", "Notification rounding", 0, 40, 1, 0, "px")
+        number(
+            "timeout",
+            "Timeout",
+            "Seconds before a notification hides",
+            0,
+            120,
+            1,
+            0,
+            "s",
+        )
+        number(
+            "border_radius",
+            "Corner radius",
+            "Notification rounding",
+            0,
+            40,
+            1,
+            0,
+            "px",
+        )
 
         opacity = NumberRow(
             "Panel opacity",
@@ -418,7 +450,9 @@ class AppsPageMixin:
             title="Match browser chrome",
             subtitle="Writes chrome/peel-theme.css and imports it from userChrome.css",
         )
-        self.floorp_switch.connect("notify::active", lambda *_: self.mark_dirty("apps"))
+        self.floorp_switch.connect(
+            "notify::active", lambda *_: self.mark_dirty("apps")
+        )
         group.add(self.floorp_switch)
 
         accent_row = Adw.ActionRow(
@@ -443,7 +477,37 @@ class AppsPageMixin:
         group.add(profile_row)
         return group
 
-    # ---- Wallpaper ----------------------------------------------------
+    def build_qbittorrent_group(self):
+        group = Adw.PreferencesGroup(
+            title="qBittorrent",
+            description="Compiles peel.qbtheme from the shared palette using rcc. Restart qBittorrent if running.",
+        )
+        qb = self.settings["apps"].get("qbittorrent") or {"accent": "primary"}
+
+        self.qbittorrent_switch = Adw.SwitchRow(
+            title="Use Peel theme",
+            subtitle="Writes ~/.local/share/qBittorrent/themes/peel.qbtheme",
+        )
+        self.qbittorrent_switch.connect(
+            "notify::active", lambda *_: self.mark_dirty("apps")
+        )
+        group.add(self.qbittorrent_switch)
+
+        accent_row = Adw.ActionRow(
+            title="Accent", subtitle="Selection highlight and active controls"
+        )
+        self.qbittorrent_accent_dropdown = make_dropdown(
+            ["Primary", "Secondary"],
+            "Primary" if qb.get("accent", "primary") == "primary" else "Secondary",
+        )
+        self.qbittorrent_accent_dropdown.connect(
+            "notify::selected", lambda *_: self.mark_dirty("apps")
+        )
+        accent_row.add_suffix(self.qbittorrent_accent_dropdown)
+        group.add(accent_row)
+        return group
+
+    # ---- Populate / Collect -----------------------------------------
 
     def populate_apps(self, settings: dict):
         kitty = settings["apps"]["kitty"]
@@ -532,6 +596,12 @@ class AppsPageMixin:
         )
         self.floorp_profile_label.set_text(profile.name if profile else "not found")
 
+        qb = settings["apps"].get("qbittorrent") or {}
+        self.qbittorrent_switch.set_active(bool(qb.get("enabled", True)))
+        self.qbittorrent_accent_dropdown.set_selected(
+            0 if qb.get("accent", "primary") == "primary" else 1
+        )
+
     def collect_apps(self, data: dict):
         themes = installed_gtk_themes(
             self.settings["apps"]["gtk"].get("theme", "Sweet-Dark")
@@ -619,5 +689,11 @@ class AppsPageMixin:
                 "border_radius": round(
                     self.swaync_number_rows["border_radius"].get_value()
                 ),
+            },
+            "qbittorrent": {
+                "enabled": self.qbittorrent_switch.get_active(),
+                "accent": "primary"
+                if self.qbittorrent_accent_dropdown.get_selected() == 0
+                else "secondary",
             },
         }

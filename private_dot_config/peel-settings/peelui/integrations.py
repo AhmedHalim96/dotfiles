@@ -20,6 +20,16 @@ from .common import process_running, run
 # Mango / Strata / GTK
 # ---------------------------------------------------------------------------
 
+def qbittorrent_running() -> bool:
+    return process_running("qbittorrent")
+
+
+def apply_qbittorrent_theme(dirs: gen.TargetDirs) -> str:
+    """Check generated qBittorrent bundle; return 'live' if not running or 'saved' if running."""
+    theme = gen.qbittorrent_path(dirs)
+    if not theme.is_file():
+        return ""
+    return "saved" if qbittorrent_running() else "live"
 
 def reload_mango() -> bool:
     mmsg = shutil.which("mmsg")
@@ -30,6 +40,8 @@ def reload_mango() -> bool:
     except subprocess.TimeoutExpired:
         return False
     return result.returncode == 0
+
+
 
 
 def restart_strata() -> bool:
@@ -306,6 +318,14 @@ def apply_gtk(settings: dict) -> None:
 
 def validate_generated(dirs: gen.TargetDirs) -> list[str]:
     errors: list[str] = []
+
+    qb_theme = gen.qbittorrent_path(dirs)
+    if qb_theme.exists():
+            try:
+                if qb_theme.stat().st_size == 0:
+                    errors.append("qBittorrent: peel.qbtheme is empty")
+            except OSError as exc:
+                errors.append(f"qBittorrent: {exc}")
 
     mango = shutil.which("mango")
     mango_config = dirs.mango / "config.conf"

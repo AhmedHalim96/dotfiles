@@ -124,6 +124,14 @@ from peelgen.outputs import (  # noqa: F401
     write_swaync,
     write_system_stage,
 )
+
+from peelgen.generators.qbittorrent import (  # noqa: F401
+    qbittorrent_config_json,
+    qbittorrent_path,
+    qbittorrent_stylesheet,
+    qbittorrent_theme,
+)
+
 from peelgen.schema import (  # noqa: F401
     COLOR_VARS,
     DEFAULTS,

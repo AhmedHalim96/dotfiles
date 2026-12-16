@@ -34,6 +34,7 @@ from .integrations import (
     reload_mango,
     reload_swaync,
     validate_generated,
+    apply_qbittorrent_theme,
 )
 from .window import PeelSettingsWindow
 
@@ -189,6 +190,7 @@ def _sync_wallpaper(settings_path: Path) -> int:
     )
     reload_mango()
     reload_swaync()
+
     if updated["apps"]["nvim"]["enabled"]:
         apply_neovim_theme(dirs)
     if updated["apps"]["copyq"]["enabled"]:

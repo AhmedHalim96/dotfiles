@@ -48,6 +48,26 @@ One owner per path, no exceptions:
 Scripts never restart Floorp or SDDM. Theme changes show up at the next
 launch, logout or reboot.
 
+## What the 4-hour sync captures
+
+`chezmoi-sync` (user timer, every 4 hours) only ever copies `$HOME` → repo; it
+never overwrites live files.
+
+1. `chezmoi re-add` refreshes every tracked file, including re-encrypting
+   changed secrets.
+2. New hand-written files under the roots listed in the script (`mango`,
+   `kitty`, `eww`, `fuzzel`, `nvim`, `yazi`, `mpv`, `btop`, `zsh`, `local/bin`,
+   `peel-settings`, ...) are added automatically. Only regular files ≤ 1 MiB
+   are considered; directories, symlinks and `.chezmoiignore` matches are
+   skipped. Files flagged by chezmoi's secret scanner are left unmanaged and
+   reported, because this repo is public — encrypt those by hand.
+3. `pacman -Qqen` / `-Qqem` refresh `native.txt` and `foreign.txt`.
+4. Anything left is committed and pushed.
+
+Deletions are never propagated automatically: `re-add` skips missing files, so
+a file removed from `$HOME` stays in the repo until you run
+`chezmoi forget --force <path>`.
+
 ## Package lists
 
 `native.txt` / `foreign.txt` are refreshed on every `chezmoi-sync` run, so a

@@ -180,6 +180,7 @@ DEFAULTS = {
         "yazi": {"enabled": True},
         "nvim": {"enabled": True, "transparent": True},
         "copyq": {"enabled": True, "accent": "primary"},
+        "qbittorrent": {"enabled": True},
         "floorp": {"enabled": True, "profile": "", "accent": "primary"},
         "gtklock": {"enabled": True},
         "sddm": {"enabled": True},
@@ -220,6 +221,9 @@ class TargetDirs:
     nvim: Path = field(default_factory=lambda: Path.home() / ".config/nvim")
     copyq: Path = field(default_factory=lambda: Path.home() / ".config/copyq")
     swaync: Path = field(default_factory=lambda: Path.home() / ".config/swaync")
+    qbittorrent: Path = field(
+            default_factory=lambda: Path.home() / ".local/share/qBittorrent/themes/peel.qbtheme"
+    )
     gtklock: Path = field(default_factory=lambda: Path.home() / ".config/gtklock")
     systemd_user: Path = field(
         default_factory=lambda: Path.home() / ".config/systemd/user"
@@ -378,6 +382,9 @@ def sanitize(settings: dict) -> dict:
     raw_gtk = raw_apps.get("gtk") or {}
     raw_nvim = raw_apps.get("nvim") or {}
     clean["apps"] = {
+      "qbittorrent": {
+                  "enabled": bool((raw_apps.get("qbittorrent") or {}).get("enabled", True)),
+              },
         "kitty": {
             "opacity": round(clamp_float(raw_kitty.get("opacity"), 0.0, 1.0, 0.9), 2),
             "font_family": text(
