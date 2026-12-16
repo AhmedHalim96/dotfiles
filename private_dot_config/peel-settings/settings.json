@@ -1,20 +1,20 @@
 {
   "version": 2,
   "colors": {
-    "primary": "#ffb1c5",
-    "secondary": "#e3bdc5",
-    "background": "#191113",
-    "fg": "#efdfe1",
-    "info": "#eebd93",
-    "warning": "#261a12",
+    "primary": "#f7b1de",
+    "secondary": "#ddbecf",
+    "background": "#181215",
+    "fg": "#eddfe4",
+    "info": "#f4b9a0",
+    "warning": "#030b12",
     "error": "#ffb4ab",
-    "text_dim": "#9e8c90",
-    "green": "#eebd93",
-    "yellow": "#eebd93",
-    "red": "#6a6478",
-    "orange": "#261a12",
-    "blue": "#ffb1c5",
-    "bt_blue": "#eebd93"
+    "text_dim": "#9b8d94",
+    "green": "#f4b9a0",
+    "yellow": "#f4b9a0",
+    "red": "#0c0c1a",
+    "orange": "#030b12",
+    "blue": "#f7b1de",
+    "bt_blue": "#f4b9a0"
   },
   "appearance": {
     "height": 25,
@@ -65,22 +65,23 @@
     "blur": true,
     "shadow": false,
     "colors": {
-      "border": "#9e8c90",
-      "focus": "#ffb1c5",
+      "border": "#9b8d94",
+      "focus": "#f7b1de",
       "urgent": "#ffb4ab",
-      "drop": "#e3bdc5",
-      "split": "#261a12",
-      "maximized": "#e3bdc5",
-      "scratchpad": "#eebd93",
-      "global": "#ffb1c5",
-      "overlay": "#eebd93",
-      "root": "#191113",
-      "shadow": "#ffb1c5"
+      "drop": "#ddbecf",
+      "split": "#030b12",
+      "maximized": "#ddbecf",
+      "scratchpad": "#f4b9a0",
+      "global": "#f7b1de",
+      "overlay": "#f4b9a0",
+      "root": "#181215",
+      "shadow": "#f7b1de"
     }
   },
   "apps": {
     "qbittorrent": {
-      "enabled": true
+      "enabled": true,
+      "accent": "primary"
     },
     "kitty": {
       "opacity": 0.9,
@@ -148,7 +149,7 @@
     "scheme": "scheme-tonal-spot",
     "mode": "dark",
     "prefer": "saturation",
-    "last_path": "/home/ahmed/.config/variety/Downloaded/wallhaven_wallhaven_cc_search_categories_100_purity_100_atleast_1920x1080_sorting_date_added_order_desc_colors_993399/wallhaven-ml3v28.png",
-    "last_hash": "db968fd2b2f3d998da43c02824b8a5d661cbcbe7c6008b9b036420ed516c6f37"
+    "last_path": "/home/ahmed/.config/variety/Downloaded/wallhaven_wallhaven_cc_search_categories_100_purity_100_atleast_1920x1080_sorting_date_added_order_desc_colors_993399/wallhaven-2112dx.jpg",
+    "last_hash": "ef102c24dc2a16cf4e3ae961e54612fda4cb606532df945fe2c750921bdc8c40"
   }
 }
