@@ -2,11 +2,11 @@
 Description=Periodic Chezmoi Auto-Sync Timer
 
 [Timer]
-# OnStartupSec is measured from the user manager start, not kernel boot.
-# With OnBootSec, logging in more than 5 minutes after boot made systemd
-# consider the deadline already elapsed and never schedule a run.
-OnStartupSec=5min
-OnUnitActiveSec=4h
+# Wall-clock schedule: 00:00, 04:00, 08:00, 12:00, 16:00, 20:00.
+# Persistent=true runs a missed slot once after login. Monotonic OnBootSec /
+# OnStartupSec were unreliable here: logging in long after boot left the
+# deadline in the past and systemd parked the timer in state "elapsed".
+OnCalendar=*-*-* 00/4:00:00
 Persistent=true
 
 [Install]
