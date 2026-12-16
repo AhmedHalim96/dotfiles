@@ -2,7 +2,10 @@
 Description=Periodic Chezmoi Auto-Sync Timer
 
 [Timer]
-OnBootSec=5min
+# OnStartupSec is measured from the user manager start, not kernel boot.
+# With OnBootSec, logging in more than 5 minutes after boot made systemd
+# consider the deadline already elapsed and never schedule a run.
+OnStartupSec=5min
 OnUnitActiveSec=4h
 Persistent=true
 
