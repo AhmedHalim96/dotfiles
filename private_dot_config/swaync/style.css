@@ -34,23 +34,23 @@
 }
 /* >>> peel-settings theme (generated) */
 :root {
-  --cc-bg: rgba(23, 18, 22, 0.9);
-  --noti-bg: 23, 18, 22;
+  --cc-bg: rgba(21, 18, 23, 0.9);
+  --noti-bg: 21, 18, 23;
   --noti-bg-alpha: 0.9;
-  --noti-bg-hover: #282227;
-  --noti-bg-focus: rgba(240, 179, 232, 0.2);
-  --noti-border-color: rgba(240, 179, 232, 0.4);
+  --noti-bg-hover: #262228;
+  --noti-bg-focus: rgba(221, 185, 248, 0.2);
+  --noti-border-color: rgba(221, 185, 248, 0.4);
   --noti-close-bg: rgba(255, 180, 171, 0.2);
   --noti-close-bg-hover: #ffb4ab;
-  --text-color: #ebdfe6;
-  --text-color-disabled: #9a8d96;
-  --bg-selected: #f0b3e8;
+  --text-color: #e8e0e8;
+  --text-color-disabled: #968e98;
+  --bg-selected: #ddb9f8;
   --border-radius: 12px;
 }
 
-@define-color cc-bg rgba(23, 18, 22, 0.9);
-@define-color noti-bg rgba(23, 18, 22, 0.9);
-@define-color noti-border-color rgba(240, 179, 232, 0.4);
-@define-color text-color #ebdfe6;
-@define-color bg-selected #f0b3e8;
+@define-color cc-bg rgba(21, 18, 23, 0.9);
+@define-color noti-bg rgba(21, 18, 23, 0.9);
+@define-color noti-border-color rgba(221, 185, 248, 0.4);
+@define-color text-color #e8e0e8;
+@define-color bg-selected #ddb9f8;
 /* <<< peel-settings theme */
