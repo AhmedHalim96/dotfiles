@@ -1,20 +1,20 @@
 {
   "version": 2,
   "colors": {
-    "primary": "#c8cc78",
-    "secondary": "#c9c9a5",
-    "background": "#14140c",
-    "fg": "#e5e3d6",
-    "info": "#81cfce",
-    "warning": "#cfbd81",
+    "primary": "#85d2e7",
+    "secondary": "#b2cbd3",
+    "background": "#0f1416",
+    "fg": "#dee3e6",
+    "info": "#6ed8e2",
+    "warning": "#e2d16e",
     "error": "#ffb4ab",
-    "text_dim": "#929182",
-    "green": "#81cf9b",
-    "yellow": "#c9cf81",
-    "red": "#cf8c81",
-    "orange": "#cfa581",
-    "blue": "#8189cf",
-    "bt_blue": "#81b0cf"
+    "text_dim": "#899295",
+    "green": "#6ee2a4",
+    "yellow": "#cde26e",
+    "red": "#e26e70",
+    "orange": "#e2aa6e",
+    "blue": "#7d83e5",
+    "bt_blue": "#6eabe2"
   },
   "appearance": {
     "height": 25,
@@ -65,17 +65,17 @@
     "blur": true,
     "shadow": false,
     "colors": {
-      "border": "#929182",
-      "focus": "#c8cc78",
+      "border": "#899295",
+      "focus": "#85d2e7",
       "urgent": "#ffb4ab",
-      "drop": "#c9c9a5",
-      "split": "#cfbd81",
-      "maximized": "#c9c9a5",
-      "scratchpad": "#81cfce",
-      "global": "#c8cc78",
-      "overlay": "#81cf9b",
-      "root": "#14140c",
-      "shadow": "#c8cc78"
+      "drop": "#b2cbd3",
+      "split": "#e2d16e",
+      "maximized": "#b2cbd3",
+      "scratchpad": "#6ed8e2",
+      "global": "#85d2e7",
+      "overlay": "#6ee2a4",
+      "root": "#0f1416",
+      "shadow": "#85d2e7"
     }
   },
   "apps": {
@@ -150,7 +150,7 @@
     "scheme": "scheme-tonal-spot",
     "mode": "dark",
     "prefer": "saturation",
-    "last_path": "/home/ahmed/.config/variety/Downloaded/wallhaven_wallhaven_cc_search_categories_100_purity_100_atleast_1920x1080_sorting_date_added_order_desc_colors_993399/wallhaven-xee6d3.jpg",
-    "last_hash": "081828da2ead606ba3e881fb12a073ab194b72daf3c9ae178a8b2cdb968e310b"
+    "last_path": "/home/ahmed/wallpapers/wallhaven-6drz76.jpg",
+    "last_hash": "334e43a632ac59b60185a63412a9add24e20b761b1a6cea87acf4e201b8ce3bd"
   }
 }

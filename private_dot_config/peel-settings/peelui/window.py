@@ -378,6 +378,12 @@ class PeelSettingsWindow(
             apply_gtk(data)
             summary.append("GTK (next launch)")
 
+        if any(dirty[key] for key in ("apps", "colors", "wallpaper")):
+            if data["apps"].get("kvantum", {}).get("enabled", True):
+                summary.append("Qt (next launch)")
+            elif self.settings["apps"].get("kvantum", {}).get("enabled", True):
+                summary.append("Qt (theme removed)")
+
         if dirty["apps"] and data["apps"]["gtklock"]["enabled"]:
             status = apply_gtklock(dirs, True)
             summary.append("Lock screen" if status == "live" else "Lock screen (next login)")

@@ -1,5 +1,5 @@
-"""The Apps tab: kitty, fuzzel, Yazi, CopyQ, SwayNC, Strata, GTK, gtklock,
-SDDM, Limine, Floorp and qBittorrent."""
+"""The Apps tab: kitty, fuzzel, Yazi, CopyQ, SwayNC, Strata, GTK, Kvantum,
+gtklock, SDDM, Limine, Floorp and qBittorrent."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ class AppsPageMixin:
                 self.build_swaync_group(),
                 self.build_strata_group(),
                 self.build_gtk_group(),
+                self.build_kvantum_group(),
                 self.build_gtklock_group(),
                 self.build_sddm_group(),
                 self.build_limine_group(),
@@ -203,6 +204,27 @@ class AppsPageMixin:
             "notify::active", lambda *_: self.mark_dirty("apps")
         )
         group.add(self.gtk_dark_switch)
+        return group
+
+    def build_kvantum_group(self):
+        group = Adw.PreferencesGroup(
+            title="Qt (Kvantum)",
+            description=(
+                "Generates a Kvantum theme from the palette and selects it in "
+                "kvantum.kvconfig. Qt apps load it on next launch."
+            ),
+        )
+        self.kvantum_switch = Adw.SwitchRow(
+            title="Use generated Peel Qt theme",
+            subtitle=(
+                "Writes ~/.config/Kvantum/Peel/ and kvantum.kvconfig; disabling "
+                "restores LavandaDark"
+            ),
+        )
+        self.kvantum_switch.connect(
+            "notify::active", lambda *_: self.mark_dirty("apps")
+        )
+        group.add(self.kvantum_switch)
         return group
 
     def _on_gtk_generate_toggled(self, *_args):
@@ -573,6 +595,9 @@ class AppsPageMixin:
         self.gtk_icon_row.set_text_value(gtk.get("icon_theme", ""))
         self.gtk_font_row.set_text_value(gtk.get("font", ""))
         self.gtk_dark_switch.set_active(bool(gtk.get("dark", True)))
+        self.kvantum_switch.set_active(
+            bool((settings["apps"].get("kvantum") or {}).get("enabled", True))
+        )
 
         gtklock = settings["apps"]["gtklock"]
         self.gtklock_switch.set_active(bool(gtklock.get("enabled", True)))
@@ -686,6 +711,7 @@ class AppsPageMixin:
                 "font": self.gtk_font_row.get_text_value(),
                 "dark": self.gtk_dark_switch.get_active(),
             },
+            "kvantum": {"enabled": self.kvantum_switch.get_active()},
             "gtklock": {"enabled": self.gtklock_switch.get_active()},
             "sddm": {"enabled": self.sddm_switch.get_active()},
             "limine": {"enabled": self.limine_switch.get_active()},

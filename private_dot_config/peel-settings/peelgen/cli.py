@@ -30,6 +30,7 @@ def main(argv: list[str]) -> int:
         default=TargetDirs().qbittorrent,
         help="output .qbtheme path (or directory)",
     )
+    parser.add_argument("--kvantum-dir", type=Path, default=TargetDirs().kvantum)
     parser.add_argument("--swaync-dir", type=Path, default=TargetDirs().swaync)
     parser.add_argument("--gtklock-dir", type=Path, default=TargetDirs().gtklock)
     parser.add_argument(
@@ -81,6 +82,7 @@ def main(argv: list[str]) -> int:
         nvim=args.nvim_dir.expanduser(),
         copyq=args.copyq_dir.expanduser(),
         qbittorrent=args.qbittorrent_theme.expanduser(),
+        kvantum=args.kvantum_dir.expanduser(),
         swaync=args.swaync_dir.expanduser(),
         gtklock=args.gtklock_dir.expanduser(),
         systemd_user=args.systemd_user_dir.expanduser(),

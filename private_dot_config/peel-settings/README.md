@@ -17,6 +17,8 @@ for every part of the desktop:
 ~/.config/nvim/plugin/peel-theme.lua
 ~/.config/copyq/themes/peel.ini
 ~/.local/share/qBittorrent/themes/peel.qbtheme
+~/.config/Kvantum/Peel/
+~/.config/Kvantum/kvantum.kvconfig
 ~/.config/gtklock/config.ini
 ~/.config/gtklock/style.css
 ~/.config/systemd/user/peel-lock.service
@@ -88,10 +90,10 @@ existing commands and imports working. The implementation is split by concern:
   choice; SwayNC colors, position, size, timeout and
   opacity; the Strata Peel theme switch; the GTK “Use generated Peel theme”
   switch, theme picker (locked to Peel-Dark while generation is on), icon
-  theme, font and dark-mode preference; the gtklock switch
-  and logind bridge; the SDDM Astronaut theme switch; the Limine palette and
-  wallpaper switch; and the Floorp chrome palette switch with its accent
-  choice.
+  theme, font and dark-mode preference; the Kvantum “Use generated Peel Qt
+  theme” switch; the gtklock switch and logind bridge; the SDDM Astronaut theme
+  switch; the Limine palette and wallpaper switch; and the Floorp chrome
+  palette switch with its accent choice.
 - **Wallpaper** — the current Variety wallpaper with a preview, a one-click
   *Use wallpaper colors* action, matugen scheme/mode/source-color pickers and
   the automatic-sync switch.
@@ -204,6 +206,30 @@ and reports exactly which targets were updated.
   validated in isolated GTK3 and GTK4 subprocesses with `Gtk.CssProvider`;
   referenced assets must exist and core palette and libadwaita contrast pairs
   must pass, otherwise the apply is rejected and rolled back.
+- **Qt (Kvantum)** — with the generated theme on (the default), Peel writes a
+  full Kvantum theme to `~/.config/Kvantum/Peel/`:
+  `Peel.kvconfig` keeps the installed `LavandaDark` layout options with every
+  `[GeneralColors]` and section text colour rewritten from the Peel palette,
+  and `Peel.svg` is recoloured with the same semantic mapping (including the
+  darker titlebar shades, neutrals, gradients and accent/error/blue roles).
+  The palette also drives the `highlight.text` choice so checks, radios and
+  other solid glyphs on accent backgrounds stay readable, while translucent
+  overlays follow the foreground. It writes `theme=Peel` under `[General]` in
+  `~/.config/Kvantum/kvantum.kvconfig`, preserving any other keys. A marker in
+  the theme tree records a hash of the palette, generator code and base
+  LavandaDark files, so an apply that changes neither colours nor Kvantum
+  settings reuses the existing tree. Turning the switch off removes only the
+  marked `Peel` tree, leaves any unmarked directory untouched, and restores
+  the `LavandaDark` theme selection if Peel was selected; Peel refuses to
+  overwrite an unmarked `Peel` directory. Qt apps pick up the theme on next
+  launch (Peel never restarts them); the hand-written `qt5ct.conf` /
+  `qt6ct.conf` style-selection keys still choose Kvantum for Qt5/Qt6 and are
+  not modified. Applied themes are validated as XML/SVG and INI, required
+  `[GeneralColors]` keys and `#rrggbb` values must be present, core text,
+  button, highlight, disabled and link contrast pairs must pass, and the SVG
+  must contain the palette's window/accent/text colours and no stale
+  LavandaDark accent/window colours, otherwise the apply is rejected and
+  rolled back.
 - **gtklock** — `config.ini` and `style.css` are generated, and the current
   wallpaper is copied to `~/.local/share/peel-settings/wallpaper/lock.jpg`.
   The generated `peel-lock.service` listens for the logind `Lock` signal, so
@@ -238,9 +264,10 @@ settings window out of sync. If eww rejects the config, the previous generated
 files and settings are restored and the bar is restarted with the old config.
 Mango, fuzzel, Yazi and Strata TOML outputs are validated before anything is
 applied, along with the SwayNC JSON, the CopyQ theme INI, the generated Neovim
-Lua, the GTK theme CSS/assets and contrast, the gtklock INI/CSS and its
-background image, the staged SDDM theme configuration/metadata, the Limine
-palette key syntax and the Floorp CSS import.
+Lua, the GTK theme CSS/assets and contrast, the Kvantum theme INI/SVG and
+contrast, the gtklock INI/CSS and its background image, the staged SDDM theme
+configuration/metadata, the Limine palette key syntax and the Floorp CSS
+import.
 
 ## Bar supervision
 

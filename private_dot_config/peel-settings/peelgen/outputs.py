@@ -31,6 +31,14 @@ from .generators.gtk import (
     gtk_theme_is_current,
 )
 from .generators.kitty import kitty_conf
+from .generators.kvantum import (
+    KVANTUM_FALLBACK_THEME,
+    KVANTUM_THEME_NAME,
+    build_kvantum_theme,
+    kvantum_theme_is_current,
+    read_kvantum_theme,
+    set_kvantum_theme,
+)
 from .generators.limine import limine_keys
 from .generators.mango import mango_conf
 from .generators.neovim import NEOVIM_LOADER, neovim_colorscheme
@@ -62,6 +70,18 @@ def gtk_paths(dirs: TargetDirs) -> dict[str, Path]:
         "gtk_theme": gtk_theme_dir(dirs),
         "gtk_overrides": gtk_overrides_path(dirs),
     }
+
+
+def kvantum_theme_dir(dirs: TargetDirs) -> Path:
+    return dirs.kvantum / KVANTUM_THEME_NAME
+
+
+def kvantum_selector_path(dirs: TargetDirs) -> Path:
+    return dirs.kvantum / "kvantum.kvconfig"
+
+
+def kvantum_paths(dirs: TargetDirs) -> dict[str, Path]:
+    return {"kvantum_selector": kvantum_selector_path(dirs)}
 
 
 def write_qbittorrent(settings: dict, dirs: TargetDirs) -> list[Path]:
@@ -195,19 +215,23 @@ def backup_targets(dirs: TargetDirs) -> None:
         **neovim_paths(dirs),
         **gtklock_paths(dirs),
         **qbittorrent_paths(dirs),
+        **kvantum_paths(dirs),
     }.items():
         if path.exists():
             shutil.copy2(path, BACKUP_DIR / key)
-    theme = gtk_theme_dir(dirs)
-    theme_backup = BACKUP_DIR / "gtk_theme"
-    if _marked_theme_dir(theme):
-        if theme_backup.is_dir() and not theme_backup.is_symlink():
+    for theme, backup_name in (
+        (gtk_theme_dir(dirs), "gtk_theme"),
+        (kvantum_theme_dir(dirs), "kvantum_theme"),
+    ):
+        theme_backup = BACKUP_DIR / backup_name
+        if _marked_theme_dir(theme):
+            if theme_backup.is_dir() and not theme_backup.is_symlink():
+                shutil.rmtree(theme_backup)
+            elif theme_backup.exists() or theme_backup.is_symlink():
+                theme_backup.unlink()
+            shutil.copytree(theme, theme_backup)
+        elif theme_backup.is_dir() and not theme_backup.is_symlink():
             shutil.rmtree(theme_backup)
-        elif theme_backup.exists() or theme_backup.is_symlink():
-            theme_backup.unlink()
-        shutil.copytree(theme, theme_backup)
-    elif theme_backup.is_dir() and not theme_backup.is_symlink():
-        shutil.rmtree(theme_backup)
 
 
 def restore_backup(dirs: TargetDirs) -> int:
@@ -218,26 +242,31 @@ def restore_backup(dirs: TargetDirs) -> int:
         **neovim_paths(dirs),
         **gtklock_paths(dirs),
         **qbittorrent_paths(dirs),
+        **kvantum_paths(dirs),
     }.items():
         saved = BACKUP_DIR / key
         if saved.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(saved, path)
             restored += 1
-    theme = gtk_theme_dir(dirs)
-    theme_backup = BACKUP_DIR / "gtk_theme"
-    if _marked_theme_dir(theme_backup):
-        if theme.exists() or theme.is_symlink():
-            if not _marked_theme_dir(theme):
-                raise RuntimeError(
-                    f"Refusing to overwrite unmanaged theme directory: {theme}"
-                )
-        _replace_tree(theme_backup, theme)
-        restored += 1
-    elif _marked_theme_dir(theme):
-        # No previous generated theme was backed up: rollback removes the new one.
-        shutil.rmtree(theme)
-        restored += 1
+    for theme, backup_name, label in (
+        (gtk_theme_dir(dirs), "gtk_theme", "GTK"),
+        (kvantum_theme_dir(dirs), "kvantum_theme", "Kvantum"),
+    ):
+        theme_backup = BACKUP_DIR / backup_name
+        if _marked_theme_dir(theme_backup):
+            if theme.exists() or theme.is_symlink():
+                if not _marked_theme_dir(theme):
+                    raise RuntimeError(
+                        f"Refusing to overwrite unmanaged {label} theme directory: "
+                        f"{theme}"
+                    )
+            _replace_tree(theme_backup, theme)
+            restored += 1
+        elif _marked_theme_dir(theme):
+            # No previous generated theme was backed up: rollback removes the new one.
+            shutil.rmtree(theme)
+            restored += 1
     try:
         (dirs.runtime / "system/ready").unlink()
     except OSError:
@@ -400,6 +429,88 @@ def write_gtk_theme(settings: dict, dirs: TargetDirs) -> list[Path]:
         if stage is not None and stage.exists():
             shutil.rmtree(stage, ignore_errors=True)
     return [target]
+
+
+def write_kvantum(settings: dict, dirs: TargetDirs) -> list[Path]:
+    """Write the generated Peel Kvantum theme and select it in kvantum.kvconfig."""
+    kvantum = (settings.get("apps") or {}).get("kvantum") or {"enabled": True}
+    target = kvantum_theme_dir(dirs)
+    selector = kvantum_selector_path(dirs)
+    written: list[Path] = []
+
+    if not kvantum.get("enabled", True):
+        if _marked_theme_dir(target):
+            shutil.rmtree(target)
+            written.append(target)
+        try:
+            text = selector.read_text(encoding="utf-8")
+        except OSError:
+            text = None
+        if text is not None and read_kvantum_theme(text) == KVANTUM_THEME_NAME:
+            atomic_write(selector, set_kvantum_theme(text, KVANTUM_FALLBACK_THEME))
+            written.append(selector)
+        return written
+
+    if (target.exists() or target.is_symlink()) and not _marked_theme_dir(target):
+        raise RuntimeError(
+            f"Refusing to overwrite unmanaged Kvantum theme directory: {target}"
+        )
+
+    current = _marked_theme_dir(target) and kvantum_theme_is_current(settings, target)
+    if not current:
+        files = build_kvantum_theme(settings)
+        dirs.kvantum.mkdir(parents=True, exist_ok=True)
+        stage: Path | None = Path(
+            tempfile.mkdtemp(
+                prefix=f".{KVANTUM_THEME_NAME}-", dir=str(dirs.kvantum)
+            )
+        )
+        try:
+            os.chmod(stage, 0o755)
+            for relative, data in files.items():
+                path = stage / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                os.chmod(path, 0o644)
+            for directory in stage.rglob("*"):
+                if directory.is_dir():
+                    os.chmod(directory, 0o755)
+            old: Path | None = None
+            if target.exists() or target.is_symlink():
+                old = target.with_name(
+                    f".{KVANTUM_THEME_NAME}-old-{os.getpid()}"
+                )
+                if old.is_dir() and not old.is_symlink():
+                    shutil.rmtree(old, ignore_errors=True)
+                elif old.exists() or old.is_symlink():
+                    old.unlink()
+                target.rename(old)
+            try:
+                stage.rename(target)
+            except BaseException:
+                if old is not None and old.exists() and not target.exists():
+                    old.rename(target)
+                raise
+            stage = None
+            if old is not None:
+                if old.is_dir() and not old.is_symlink():
+                    shutil.rmtree(old, ignore_errors=True)
+                elif old.exists() or old.is_symlink():
+                    old.unlink()
+        finally:
+            if stage is not None and stage.exists():
+                shutil.rmtree(stage, ignore_errors=True)
+    written.append(target)
+
+    try:
+        text = selector.read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+    updated = set_kvantum_theme(text, KVANTUM_THEME_NAME)
+    if updated != text:
+        atomic_write(selector, updated)
+        written.append(selector)
+    return written
 
 
 def write_system_stage(
@@ -579,6 +690,7 @@ def generate(
     written.extend(write_gtklock(settings, dirs))
     written.extend(write_qbittorrent(settings, dirs))
     written.extend(write_gtk_theme(settings, dirs))
+    written.extend(write_kvantum(settings, dirs))
     written.extend(write_system_stage(settings, dirs, revision))
     atomic_write(CACHE_DIR / "last-revision", str(revision) + "\n")
     return written, hooks

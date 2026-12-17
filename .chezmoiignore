@@ -24,6 +24,8 @@ README.md
 .config/yazi/theme.toml
 .config/copyq/themes/peel.ini
 .local/share/qBittorrent/themes/**
+.config/Kvantum/Peel/**
+.config/Kvantum/kvantum.kvconfig
 .config/nvim/colors/peel.lua
 .config/nvim/plugin/peel-theme.lua
 .config/gtklock/config.ini

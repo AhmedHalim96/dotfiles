@@ -42,10 +42,14 @@ One owner per path, no exceptions:
 - **Peel Settings** (`~/.config/peel-settings`): generated outputs. The full
   path list lives in `.chezmoiignore` and `peelgen/outputs.py`. This includes
   the generated `~/.local/share/themes/Peel-Dark/` theme tree and the
-  libadwaita bridge `~/.config/gtk-4.0/peel-gtk.css`. The hand-written
+  libadwaita bridge `~/.config/gtk-4.0/peel-gtk.css`. The generated Kvantum
+  theme `~/.config/Kvantum/Peel/` and the `theme=Peel` selection in
+  `~/.config/Kvantum/kvantum.kvconfig` are also Peel-owned. The hand-written
   `~/.config/gtk-3.0/gtk.css` (VTE padding) and `~/.config/gtk-4.0/gtk.css` /
   `gtk-dark.css` (just importing the bridge) are tracked here; Sweet-Dark stays
-  installed as an unmanaged fallback theme.
+  installed as an unmanaged fallback theme, as do the hand-written
+  `qt5ct.conf`/`qt6ct.conf` style choices and any unmarked Kvantum theme
+  directories.
 - **Root helper** (`/usr/local/lib/peel-settings`): `/etc/sddm.conf`, the
   SDDM theme, Limine entries, system units. Never written by chezmoi.
 - **age**: secrets (`rofi-spotify` credentials, notification tokens).

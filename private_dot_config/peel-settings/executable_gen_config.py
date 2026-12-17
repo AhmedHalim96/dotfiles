@@ -18,6 +18,8 @@ include/source/theme line the first time.
     ~/.config/nvim/plugin/peel-theme.lua
     ~/.config/copyq/themes/peel.ini
     ~/.local/share/qBittorrent/themes/peel.qbtheme
+    ~/.config/Kvantum/Peel/
+    ~/.config/Kvantum/kvantum.kvconfig
     ~/.config/swaync/style.css
     ~/.config/swaync/config.json
     ~/.config/gtklock/config.ini
@@ -97,6 +99,13 @@ from peelgen.generators.gtk import (  # noqa: F401
     gtk_palette,
 )
 from peelgen.generators.kitty import kitty_conf  # noqa: F401
+from peelgen.generators.kvantum import (  # noqa: F401
+    KVANTUM_THEME_NAME,
+    build_kvantum_theme,
+    kvantum_palette,
+    kvantum_theme_is_current,
+    read_kvantum_theme,
+)
 from peelgen.generators.limine import limine_keys  # noqa: F401
 from peelgen.generators.mango import mango_conf  # noqa: F401
 from peelgen.generators.neovim import (  # noqa: F401
@@ -130,6 +139,9 @@ from peelgen.outputs import (  # noqa: F401
     gtk_theme_dir,
     gtklock_paths,
     install_hooks,
+    kvantum_paths,
+    kvantum_selector_path,
+    kvantum_theme_dir,
     neovim_paths,
     restore_backup,
     swaync_paths,
@@ -137,6 +149,7 @@ from peelgen.outputs import (  # noqa: F401
     tilde_path,
     write_gtk_theme,
     write_gtklock,
+    write_kvantum,
     write_neovim,
     write_swaync,
     write_system_stage,

@@ -182,6 +182,7 @@ DEFAULTS = {
         "nvim": {"enabled": True, "transparent": True},
         "copyq": {"enabled": True, "accent": "primary"},
         "qbittorrent": {"enabled": True, "accent": "primary"},
+        "kvantum": {"enabled": True},
         "floorp": {"enabled": True, "profile": "", "accent": "primary"},
         "gtklock": {"enabled": True},
         "sddm": {"enabled": True},
@@ -223,8 +224,10 @@ class TargetDirs:
     copyq: Path = field(default_factory=lambda: Path.home() / ".config/copyq")
     swaync: Path = field(default_factory=lambda: Path.home() / ".config/swaync")
     qbittorrent: Path = field(
-            default_factory=lambda: Path.home() / ".local/share/qBittorrent/themes/peel.qbtheme"
+        default_factory=lambda: Path.home()
+        / ".local/share/qBittorrent/themes/peel.qbtheme"
     )
+    kvantum: Path = field(default_factory=lambda: Path.home() / ".config/Kvantum")
     gtklock: Path = field(default_factory=lambda: Path.home() / ".config/gtklock")
     themes: Path = field(default_factory=lambda: Path.home() / ".local/share/themes")
     gtk3: Path = field(default_factory=lambda: Path.home() / ".config/gtk-3.0")
@@ -386,6 +389,7 @@ def sanitize(settings: dict) -> dict:
     raw_gtk = raw_apps.get("gtk") or {}
     raw_nvim = raw_apps.get("nvim") or {}
     raw_qbittorrent = raw_apps.get("qbittorrent") or {}
+    raw_kvantum = raw_apps.get("kvantum") or {}
     clean["apps"] = {
         "qbittorrent": {
             "enabled": bool(raw_qbittorrent.get("enabled", True)),
@@ -394,6 +398,9 @@ def sanitize(settings: dict) -> dict:
                 if raw_qbittorrent.get("accent") == "secondary"
                 else "primary"
             ),
+        },
+        "kvantum": {
+            "enabled": bool(raw_kvantum.get("enabled", True)),
         },
         "kitty": {
             "opacity": round(clamp_float(raw_kitty.get("opacity"), 0.0, 1.0, 0.9), 2),
