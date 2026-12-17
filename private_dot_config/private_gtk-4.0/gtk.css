@@ -1,0 +1,4 @@
+/* Hand-written GTK4 hook. Peel Settings regenerates peel-gtk.css with the
+ * libadwaita named colours from the shared palette. */
+
+@import url("peel-gtk.css");

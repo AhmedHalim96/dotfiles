@@ -1,0 +1,6 @@
+/* Hand-written GTK3 overrides. The Peel-Dark theme itself is generated in
+ * ~/.local/share/themes/Peel-Dark; keep only session-specific tweaks here. */
+
+VteTerminal, vte-terminal {
+    padding: 15px;
+}
