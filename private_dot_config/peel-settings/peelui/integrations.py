@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import gen_config as gen
@@ -535,8 +536,15 @@ def _validate_gtk_theme(
 
     if overrides.is_file():
         parse_paths[4].append(overrides)
-    for version in (3, 4):
-        errors.extend(_gtk_parse_css_files(parse_paths[version], f"{version}.0"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = {
+            version: pool.submit(
+                _gtk_parse_css_files, parse_paths[version], f"{version}.0"
+            )
+            for version in (3, 4)
+        }
+        for version in (3, 4):
+            errors.extend(pending[version].result())
 
     if not overrides.is_file():
         errors.append("GTK: ~/.config/gtk-4.0/peel-gtk.css is missing")
