@@ -189,7 +189,8 @@ and reports exactly which targets were updated.
   the header intact so the import still resolves) and unlocks the theme
   picker, which lists `~/.local/share/themes`, `~/.themes` and
   `/usr/share/themes` (Sweet-Dark stays installed as an unmanaged option).
-  Peel refuses to overwrite or remove an unmarked `Peel-Dark` directory.
+  Peel refuses to overwrite an unmarked `Peel-Dark` directory and never removes
+  one.
   On apply, the selected theme, icons, font and dark preference are written to
   both `gtk-3.0/settings.ini` and `gtk-4.0/settings.ini` and mirrored with
   `gsettings`, along with `org.gnome.desktop.interface accent-color` set to the

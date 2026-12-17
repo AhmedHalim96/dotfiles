@@ -433,8 +433,19 @@ def _validate_gtk_theme(
     theme_dir = gen.gtk_theme_dir(dirs)
     overrides = gen.gtk_overrides_path(dirs)
     theme_present = theme_dir.exists() or theme_dir.is_symlink()
+    if settings is None:
+        generate = True
+    else:
+        generate = bool(
+            ((settings.get("apps") or {}).get("gtk") or {}).get(
+                "generate", True
+            )
+        )
+    check_theme = theme_present and generate
+    if generate and not theme_present:
+        errors.append("GTK: Peel-Dark theme directory is missing")
 
-    if theme_present:
+    if check_theme:
         if not theme_dir.is_dir() or theme_dir.is_symlink() or not (
             theme_dir / ".peel-generated"
         ).is_file():
@@ -486,8 +497,7 @@ def _validate_gtk_theme(
                     )
 
     if not overrides.is_file():
-        if theme_present:
-            errors.append("GTK: ~/.config/gtk-4.0/peel-gtk.css is missing")
+        errors.append("GTK: ~/.config/gtk-4.0/peel-gtk.css is missing")
         return
     try:
         override_text = overrides.read_text(encoding="utf-8")
@@ -499,7 +509,7 @@ def _validate_gtk_theme(
     parse_error = _gtk_parse_css(overrides, "4.0")
     if parse_error:
         errors.append(parse_error)
-    if not theme_present:
+    if not generate:
         return
     colors: dict[str, str] = {}
     for match in GTK_DEFINE_RE.finditer(override_text):
