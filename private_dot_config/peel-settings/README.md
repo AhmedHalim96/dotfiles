@@ -180,7 +180,11 @@ and reports exactly which targets were updated.
   theme. The source CSS colours are remapped token-by-token onto the Peel
   palette, `@define-color` values are overridden with semantic names, each
   rule is contrast-checked (≥4.5:1, or ≥2.5:1 for disabled/backdrop rules),
-  and referenced PNG/SVG assets are recoloured into versioned
+  and selected rows, labels and selection-mode widgets keep their foreground
+  on the palette's contrasting `on_accent` colour even when Adwaita splits the
+  selected background and colour into separate rules (so a light accent never
+  leaves light selected text), and referenced PNG/SVG assets are recoloured
+  into versioned
   `assets/gtk-3.0/` and `assets/gtk-4.0/` trees so the shared asset names never
   collide. Stylesheet `url()`s are rewritten to those trees. The generated
   tree records a hash of the palette, icon theme, generator code and GTK
@@ -204,7 +208,8 @@ and reports exactly which targets were updated.
   `pink`). Theme changes are never pushed into running apps: they appear the
   next time a GTK app launches or the session logs out. The generated theme is
   validated in isolated GTK3 and GTK4 subprocesses with `Gtk.CssProvider`;
-  referenced assets must exist and core palette and libadwaita contrast pairs
+  referenced assets must exist, selected-state text rules must contrast with
+  their selection background, and core palette and libadwaita contrast pairs
   must pass, otherwise the apply is rejected and rolled back.
 - **Qt (Kvantum)** — with the generated theme on (the default), Peel writes a
   full Kvantum theme to `~/.config/Kvantum/Peel/`:

@@ -515,12 +515,25 @@ def _link_role(selector: str) -> str | None:
     return "link"
 
 
+def _is_selection_selector(selector: str) -> bool:
+    """True when a selector sits on the accent selection background."""
+    lower = selector.lower()
+    if "menubar" in lower and ".selection-mode" not in lower:
+        return False
+    if re.search(r":selected(?=$|[\s,.:\[,>+~])", lower):
+        return True
+    if re.search(r"(?:^|[\s,>+~])selection(?=$|[\s,.:\[{])", lower):
+        return True
+    return ".selection-mode" in lower
+
+
 def _enforce_rule_contrast(css: str, palette: dict[str, str]) -> str:
     fallback_bg = _rgb(palette["background"])
 
     def process_block(match: re.Match) -> str:
         prefix, block = match.group(1), match.group(2)
         selector = re.sub(r"/\*.*?\*/", "", prefix, flags=re.S).split("}")[-1].lower()
+        selected = _is_selection_selector(selector)
 
         color_match = None
         for candidate in COLOR_DECL_RE.finditer(block):
@@ -552,7 +565,7 @@ def _enforce_rule_contrast(css: str, palette: dict[str, str]) -> str:
             for token in _extract_colors(bg_value):
                 backgrounds.append(_composite(token, fallback_bg))
         if not backgrounds:
-            backgrounds = [palette["background"]]
+            backgrounds = [palette["accent"] if selected else palette["background"]]
 
         foregrounds = [_composite(foreground, _rgb(bg)) for bg in backgrounds]
         required = 2.5 if re.search(
@@ -564,13 +577,29 @@ def _enforce_rule_contrast(css: str, palette: dict[str, str]) -> str:
         if worst >= required:
             return prefix + "{" + block + "}"
 
-        best = max(
-            ("text", "on_accent", "background", "deep"),
-            key=lambda candidate: min(
-                contrast_ratio(palette[candidate], bg) for bg in backgrounds
-            ),
-        )
-        new_value = _replace_first_color(value, palette[best])
+        if all(
+            contrast_ratio(palette["on_accent"], bg) >= required for bg in backgrounds
+        ):
+            replacement = palette["on_accent"]
+        else:
+            best = max(
+                ("text", "on_accent", "background", "deep"),
+                key=lambda candidate: min(
+                    contrast_ratio(palette[candidate], bg) for bg in backgrounds
+                ),
+            )
+            if min(
+                contrast_ratio(palette[best], bg) for bg in backgrounds
+            ) >= required:
+                replacement = palette[best]
+            else:
+                replacement = max(
+                    ("#ffffff", "#000000"),
+                    key=lambda candidate: min(
+                        contrast_ratio(candidate, bg) for bg in backgrounds
+                    ),
+                )
+        new_value = _replace_first_color(value, replacement)
         block = (
             block[: color_match.start("value")]
             + new_value
@@ -579,6 +608,48 @@ def _enforce_rule_contrast(css: str, palette: dict[str, str]) -> str:
         return prefix + "{" + block + "}"
 
     return RULE_RE.sub(process_block, css)
+
+
+def gtk_selected_contrast_errors(css: str, palette: dict[str, str]) -> list[str]:
+    """Return contrast failures for selection foregrounds in generated CSS."""
+    errors: list[str] = []
+    for prefix, block in RULE_RE.findall(css):
+        selector = (
+            re.sub(r"/\*.*?\*/", "", prefix, flags=re.S).split("}")[-1].strip()
+        )
+        lower = selector.lower()
+        if not _is_selection_selector(lower):
+            continue
+        color_match = None
+        for candidate in COLOR_DECL_RE.finditer(block):
+            color_match = candidate
+        if color_match is None:
+            continue
+        value = color_match.group("value")
+        foreground = _parse_color(value)
+        if foreground is None:
+            continue
+        backgrounds: list[str] = []
+        fallback_bg = _rgb(palette["background"])
+        for bg_match in BG_DECL_RE.finditer(block):
+            for token in _extract_colors(bg_match.group(1)):
+                backgrounds.append(_composite(token, fallback_bg))
+        if not backgrounds:
+            backgrounds = [palette["accent"]]
+        foregrounds = [_composite(foreground, _rgb(bg)) for bg in backgrounds]
+        required = 2.5 if re.search(
+            r"disabled|insensitive|backdrop", lower
+        ) else 4.5
+        worst = min(
+            contrast_ratio(fg, bg) for fg in foregrounds for bg in backgrounds
+        )
+        if worst < required:
+            snippet = " ".join(selector.split())[:140]
+            errors.append(
+                f"selected text contrast {worst:.2f} < {required} "
+                f"for {snippet} ({value.strip()})"
+            )
+    return errors
 
 
 def _remap_css(source: str, version: int, palette: dict[str, str]) -> str:

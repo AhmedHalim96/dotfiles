@@ -97,6 +97,7 @@ from peelgen.generators.gtk import (  # noqa: F401
     gtk_libadwaita_css,
     gtk_overrides_css,
     gtk_palette,
+    gtk_selected_contrast_errors,
 )
 from peelgen.generators.kitty import kitty_conf  # noqa: F401
 from peelgen.generators.kvantum import (  # noqa: F401
