@@ -128,7 +128,6 @@ _BASE_SIGNATURE_COLORS = (
     "#b74aff",
     "#242932",
     "#0f1115",
-    "#6a58f0",
 )
 
 
