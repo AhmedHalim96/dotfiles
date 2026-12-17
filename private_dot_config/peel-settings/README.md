@@ -113,11 +113,17 @@ and reports exactly which targets were updated.
 - **Strata** — `themes/peel.toml` is written and selected in `settings.toml`.
   Strata reads its theme at startup, so it is restarted when it is running;
   otherwise the theme applies on next launch.
-- **Yazi** — `theme.toml` is regenerated from the shared palette. Icon glyphs are
-  kept from the selected `sweet` flavor but recoloured to the palette, so
-  directories, archives, media, code and documents all stay in-theme. Yazi
-  reads the theme when it starts, so open file managers keep the old colors
-  until reopened. Your original file is saved once as `theme.toml.peel-backup`.
+- **Yazi** — `theme.toml` is regenerated from the shared palette for the
+  current Yazi theme layout: hover highlighting comes from `[indicator]`, and
+  every generated section (tabs, mode blocks, markers, counts, status, popups,
+  completion and help) is emitted with palette colours, so nothing falls back
+  to the flavor's fixed colours. Text and accent colours are contrast-checked
+  against their backgrounds (≥4.5:1 for text, ≥3:1 for borders and
+  separators), and icon glyphs are kept from the selected `sweet` flavor but
+  recoloured to readable palette shades, so directories, archives, media, code
+  and documents all stay in-theme. Yazi reads the theme when it starts, so open
+  file managers keep the old colors until reopened. Your original file is
+  saved once as `theme.toml.peel-backup`.
 - **Neovim / LazyVim** — `colors/peel.lua` contains a base16 colorscheme built
   from the shared palette, with extra links for LazyVim, Snacks, Noice, Trouble,
   Bufferline, Neo-tree and WhichKey. `plugin/peel-theme.lua` is auto-sourced by

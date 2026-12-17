@@ -1,20 +1,20 @@
 {
   "version": 2,
   "colors": {
-    "primary": "#cebdfe",
-    "secondary": "#cbc3dc",
-    "background": "#141218",
-    "fg": "#e6e1e9",
-    "info": "#6ad3e7",
-    "warning": "#e7bb6a",
+    "primary": "#fcb0d5",
+    "secondary": "#e0bdcc",
+    "background": "#181114",
+    "fg": "#eedfe3",
+    "info": "#6ad0e7",
+    "warning": "#e7be6a",
     "error": "#ffb4ab",
-    "text_dim": "#948f99",
+    "text_dim": "#9c8d92",
     "green": "#6ae7aa",
     "yellow": "#e7e56a",
-    "red": "#e76a6c",
-    "orange": "#e7916a",
-    "blue": "#8280ea",
-    "bt_blue": "#6aa2e7"
+    "red": "#e76f6a",
+    "orange": "#e7966a",
+    "blue": "#877fea",
+    "bt_blue": "#6a9ce7"
   },
   "appearance": {
     "height": 25,
@@ -65,17 +65,17 @@
     "blur": true,
     "shadow": false,
     "colors": {
-      "border": "#948f99",
-      "focus": "#cebdfe",
+      "border": "#9c8d92",
+      "focus": "#fcb0d5",
       "urgent": "#ffb4ab",
-      "drop": "#cbc3dc",
-      "split": "#e7bb6a",
-      "maximized": "#cbc3dc",
-      "scratchpad": "#6ad3e7",
-      "global": "#cebdfe",
+      "drop": "#e0bdcc",
+      "split": "#e7be6a",
+      "maximized": "#e0bdcc",
+      "scratchpad": "#6ad0e7",
+      "global": "#fcb0d5",
       "overlay": "#6ae7aa",
-      "root": "#141218",
-      "shadow": "#cebdfe"
+      "root": "#181114",
+      "shadow": "#fcb0d5"
     }
   },
   "apps": {
@@ -149,7 +149,7 @@
     "scheme": "scheme-tonal-spot",
     "mode": "dark",
     "prefer": "saturation",
-    "last_path": "/home/ahmed/.config/variety/Downloaded/wallhaven_wallhaven_cc_search_categories_100_purity_100_atleast_1920x1080_sorting_date_added_order_desc_colors_993399/wallhaven-6llo8x.jpg",
-    "last_hash": "21b12b80a4eacb43aacf0a007e81b6cc5d3ed13dc191a051174bb251ec04e496"
+    "last_path": "/home/ahmed/.config/variety/Downloaded/wallhaven_wallhaven_cc_search_categories_100_purity_100_atleast_1920x1080_sorting_date_added_order_desc_colors_993399/wallhaven-lyromp.jpg",
+    "last_hash": "7b588505ad867ff188b13b44fe1aa7bbf767149f50eb7dd28500acf1844c7f76"
   }
 }
