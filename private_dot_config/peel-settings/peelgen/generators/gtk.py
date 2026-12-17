@@ -11,7 +11,6 @@ from pathlib import Path
 from ..common import (
     contrast_ratio,
     ensure_contrast,
-    fmt_number,
     hex_to_hsl,
     hsl_to_hex,
     mix_hex,
@@ -68,9 +67,14 @@ def _rgb(value: str) -> tuple[int, int, int]:
     return tuple(int(value[i : i + 2], 16) for i in (1, 3, 5))  # type: ignore[return-value]
 
 
+def _alpha_text(alpha: float) -> str:
+    alpha = max(0.0, min(1.0, alpha))
+    return f"{alpha:.2f}".rstrip("0").rstrip(".") or "0"
+
+
 def _rgba(value: str, alpha: float) -> str:
     red, green, blue = _rgb(value)
-    return f"rgba({red}, {green}, {blue}, {fmt_number(alpha)})"
+    return f"rgba({red}, {green}, {blue}, {_alpha_text(alpha)})"
 
 
 def _hex_from_rgb(red: float, green: float, blue: float) -> str:
