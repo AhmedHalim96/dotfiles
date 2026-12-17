@@ -251,10 +251,12 @@ and reports exactly which targets were updated.
   stays untouched. SDDM and the active session are never restarted; the new
   theme appears at the next logout or reboot.
 - **Limine** — a 1920×1080 JPEG replaces `/boot/EFI/limine/bg.jpg` and only the
-  palette keys in `/boot/EFI/limine/limine.conf` are updated. Boot entries,
-  comments and the rest of the file are preserved. The first change stores an
-  original copy as `limine.conf.peel-backup`, and turning the switch off
-  restores it. Changes appear at the next reboot.
+  palette keys in `/boot/EFI/limine/limine.conf` are updated. Branding and the
+  countdown use the Peel accent, help text uses the dim foreground, and the
+  menu background is a 50% Peel background wash over the wallpaper. Boot
+  entries, comments and the rest of the file are preserved. The first change
+  stores an original copy as `limine.conf.peel-backup`, and turning the switch
+  off restores it. Changes appear at the next reboot.
 - **Wallpaper** — matugen derives a Material palette from the current Variety
   wallpaper and maps it onto Peel's palette and Mango colors. Material only
   exposes a few accent hues, so `red`/`green`/`yellow`/`blue`/`info` are rebuilt
