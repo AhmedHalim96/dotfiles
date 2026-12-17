@@ -25,6 +25,8 @@ include/source/theme line the first time.
     ~/.config/systemd/user/peel-lock.service
     ~/.local/share/peel-settings/system/{sddm,limine}/
     ~/.floorp/<profile>/chrome/peel-theme.css
+    ~/.local/share/themes/Peel-Dark/
+    ~/.config/gtk-4.0/peel-gtk.css
 
 The implementation lives in the ``peelgen`` package. This module stays as a
 stable facade so existing scripts, systemd units and imports keep working.
@@ -54,6 +56,8 @@ from peelgen.common import (  # noqa: F401
     contrast_ratio,
     deep_merge,
     fmt_number,
+    hex_to_hsl,
+    hsl_to_hex,
     mango_hex,
     mix_hex,
     px,
@@ -84,6 +88,14 @@ from peelgen.generators.gtklock import (  # noqa: F401
     gtklock_service,
     gtklock_style,
 )
+from peelgen.generators.gtk import (  # noqa: F401
+    GTK_THEME_NAME,
+    build_gtk_theme,
+    gtk_libadwaita_colors,
+    gtk_libadwaita_css,
+    gtk_overrides_css,
+    gtk_palette,
+)
 from peelgen.generators.kitty import kitty_conf  # noqa: F401
 from peelgen.generators.limine import limine_keys  # noqa: F401
 from peelgen.generators.mango import mango_conf  # noqa: F401
@@ -113,6 +125,9 @@ from peelgen.outputs import (  # noqa: F401
     commit_system_stage,
     generate,
     generated_paths,
+    gtk_overrides_path,
+    gtk_paths,
+    gtk_theme_dir,
     gtklock_paths,
     install_hooks,
     neovim_paths,
@@ -120,6 +135,7 @@ from peelgen.outputs import (  # noqa: F401
     swaync_paths,
     system_stage_paths,
     tilde_path,
+    write_gtk_theme,
     write_gtklock,
     write_neovim,
     write_swaync,

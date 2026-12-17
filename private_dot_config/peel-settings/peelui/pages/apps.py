@@ -142,22 +142,43 @@ class AppsPageMixin:
     def build_gtk_group(self):
         group = Adw.PreferencesGroup(
             title="GTK",
-            description="Theme, icons and font for GTK apps. Applied with gsettings and settings.ini.",
+            description=(
+                "Theme, icons and font for GTK apps. Applied with gsettings "
+                "and settings.ini at the next app launch or login."
+            ),
         )
         gtk = self.settings["apps"]["gtk"]
+        self.gtk_theme_names: list[str] = []
 
         self.gtk_switch = Adw.SwitchRow(
             title="Apply GTK settings",
-            subtitle="Update gsettings and ~/.config/gtk-* settings.ini",
+            subtitle="Update gsettings, accent-color and ~/.config/gtk-* settings.ini",
         )
         self.gtk_switch.connect("notify::active", lambda *_: self.mark_dirty("apps"))
         group.add(self.gtk_switch)
 
-        theme_row = Adw.ActionRow(
-            title="GTK theme", subtitle="Installed in ~/.themes or /usr/share/themes"
+        self.gtk_generate_switch = Adw.SwitchRow(
+            title="Use generated Peel theme",
+            subtitle=(
+                "Generate ~/.local/share/themes/Peel-Dark and "
+                "~/.config/gtk-4.0/peel-gtk.css from the palette"
+            ),
         )
-        themes = installed_gtk_themes(gtk["theme"])
-        self.gtk_theme_dropdown = make_dropdown(themes, gtk["theme"])
+        self.gtk_generate_switch.connect(
+            "notify::active", self._on_gtk_generate_toggled
+        )
+        group.add(self.gtk_generate_switch)
+
+        theme_row = Adw.ActionRow(
+            title="GTK theme",
+            subtitle=(
+                "Peel-Dark while generation is on; otherwise from "
+                "~/.local/share/themes, ~/.themes or /usr/share/themes"
+            ),
+        )
+        self.gtk_theme_dropdown = make_dropdown(
+            installed_gtk_themes(gtk["theme"]), gtk["theme"]
+        )
         self.gtk_theme_dropdown.connect(
             "notify::selected", lambda *_: self.mark_dirty("apps")
         )
@@ -183,6 +204,22 @@ class AppsPageMixin:
         )
         group.add(self.gtk_dark_switch)
         return group
+
+    def _on_gtk_generate_toggled(self, *_args):
+        current = self.settings["apps"]["gtk"].get("theme", "Peel-Dark")
+        self._sync_gtk_theme_lock(current)
+        self.mark_dirty("apps")
+
+    def _sync_gtk_theme_lock(self, current: str):
+        generate = self.gtk_generate_switch.get_active()
+        themes = installed_gtk_themes(current)
+        self.gtk_theme_names = themes
+        self.gtk_theme_dropdown.set_model(Gtk.StringList.new(themes))
+        self.gtk_theme_dropdown.set_sensitive(not generate)
+        selected = "Peel-Dark" if generate else current
+        if selected not in themes:
+            selected = themes[0]
+        self.gtk_theme_dropdown.set_selected(themes.index(selected))
 
     def build_gtklock_group(self):
         group = Adw.PreferencesGroup(
@@ -531,11 +568,8 @@ class AppsPageMixin:
 
         gtk = settings["apps"]["gtk"]
         self.gtk_switch.set_active(bool(gtk.get("enabled", True)))
-        themes = installed_gtk_themes(gtk.get("theme", "Sweet-Dark"))
-        model = Gtk.StringList.new(themes)
-        self.gtk_theme_dropdown.set_model(model)
-        if gtk.get("theme") in themes:
-            self.gtk_theme_dropdown.set_selected(themes.index(gtk["theme"]))
+        self.gtk_generate_switch.set_active(bool(gtk.get("generate", True)))
+        self._sync_gtk_theme_lock(gtk.get("theme", "Peel-Dark"))
         self.gtk_icon_row.set_text_value(gtk.get("icon_theme", ""))
         self.gtk_font_row.set_text_value(gtk.get("font", ""))
         self.gtk_dark_switch.set_active(bool(gtk.get("dark", True)))
@@ -606,13 +640,17 @@ class AppsPageMixin:
         )
 
     def collect_apps(self, data: dict):
-        themes = installed_gtk_themes(
-            self.settings["apps"]["gtk"].get("theme", "Sweet-Dark")
-        )
-        selected = self.gtk_theme_dropdown.get_selected()
-        gtk_theme = (
-            themes[selected] if 0 <= selected < len(themes) else "Sweet-Dark"
-        )
+        gtk_generate = self.gtk_generate_switch.get_active()
+        if gtk_generate:
+            gtk_theme = "Peel-Dark"
+        else:
+            selected = self.gtk_theme_dropdown.get_selected()
+            themes = self.gtk_theme_names
+            gtk_theme = (
+                themes[selected]
+                if 0 <= selected < len(themes)
+                else self.settings["apps"]["gtk"].get("theme", "Peel-Dark")
+            )
 
         data["apps"] = {
             "kitty": {
@@ -642,6 +680,7 @@ class AppsPageMixin:
             },
             "gtk": {
                 "enabled": self.gtk_switch.get_active(),
+                "generate": gtk_generate,
                 "theme": gtk_theme,
                 "icon_theme": self.gtk_icon_row.get_text_value(),
                 "font": self.gtk_font_row.get_text_value(),

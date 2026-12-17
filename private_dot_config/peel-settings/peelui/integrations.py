@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import tomllib
 from pathlib import Path
@@ -278,6 +279,38 @@ def _update_ini(path: Path, values: dict[str, str]) -> None:
     path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
 
 
+GNOME_ACCENTS = {
+    "blue": "#3584e4",
+    "teal": "#2190a4",
+    "green": "#3a944a",
+    "yellow": "#c88800",
+    "orange": "#ed5b00",
+    "red": "#e62d42",
+    "pink": "#d56199",
+    "purple": "#9141ac",
+    "slate": "#6f8396",
+}
+
+
+def nearest_gnome_accent(primary: str) -> str:
+    """Pick the gsettings accent-color enum closest to the palette primary."""
+    hue, saturation, lightness = gen.hex_to_hsl(primary)
+    best_name = "blue"
+    best_score = float("inf")
+    for name, reference in GNOME_ACCENTS.items():
+        ref_hue, ref_sat, ref_light = gen.hex_to_hsl(reference)
+        hue_diff = abs(((hue - ref_hue + 180.0) % 360.0) - 180.0)
+        score = (
+            (hue_diff / 180.0) * saturation
+            + abs(saturation - ref_sat) * 0.35
+            + abs(lightness - ref_light) * 0.10
+        )
+        if score < best_score:
+            best_score = score
+            best_name = name
+    return best_name
+
+
 def apply_gtk(settings: dict) -> None:
     gtk = settings["apps"]["gtk"]
     values = {
@@ -297,6 +330,7 @@ def apply_gtk(settings: dict) -> None:
         ("icon-theme", gtk["icon_theme"]),
         ("font-name", gtk["font"]),
         ("color-scheme", "prefer-dark" if gtk["dark"] else "default"),
+        ("accent-color", nearest_gnome_accent(settings["colors"]["primary"])),
     ]
     for key, value in commands:
         try:
@@ -305,7 +339,191 @@ def apply_gtk(settings: dict) -> None:
             pass
 
 
-def validate_generated(dirs: gen.TargetDirs) -> list[str]:
+GTK_CSS_PARSER = r"""
+import sys
+version, path = sys.argv[1], sys.argv[2]
+import gi
+gi.require_version("Gtk", version)
+from gi.repository import Gtk
+provider = Gtk.CssProvider()
+try:
+    provider.load_from_path(path)
+except Exception as exc:
+    sys.stderr.write("CSS_ERROR: " + type(exc).__name__ + ": " + str(exc) + "\n")
+    sys.exit(1)
+"""
+
+GTK_URL_RE = re.compile(r'url\("([^"]+)"\)')
+GTK_DEFINE_RE = re.compile(r"@define-color\s+([A-Za-z0-9_-]+)\s+([^;]+);")
+GTK_RGB_RE = re.compile(
+    r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})"
+    r"(?:\s*,\s*([0-9.]+))?\s*\)"
+)
+
+CORE_CONTRAST_PAIRS = [
+    ("text", "surface", 4.5),
+    ("muted", "surface", 4.5),
+    ("accent", "surface_alt", 4.5),
+    ("on_accent", "accent", 4.5),
+    ("link", "surface", 4.5),
+    ("success", "surface", 4.5),
+    ("warning", "surface", 4.5),
+    ("error", "surface", 4.5),
+    ("info", "surface", 4.5),
+]
+
+OVERRIDE_CONTRAST_PAIRS = [
+    ("window_fg_color", "window_bg_color"),
+    ("view_fg_color", "view_bg_color"),
+    ("headerbar_fg_color", "headerbar_bg_color"),
+    ("sidebar_fg_color", "sidebar_bg_color"),
+    ("secondary_sidebar_fg_color", "secondary_sidebar_bg_color"),
+    ("card_fg_color", "card_bg_color"),
+    ("dialog_fg_color", "dialog_bg_color"),
+    ("popover_fg_color", "popover_bg_color"),
+    ("thumbnail_fg_color", "thumbnail_bg_color"),
+    ("accent_fg_color", "accent_bg_color"),
+    ("destructive_fg_color", "destructive_bg_color"),
+    ("success_fg_color", "success_bg_color"),
+    ("warning_fg_color", "warning_bg_color"),
+    ("error_fg_color", "error_bg_color"),
+    ("accent_color", "window_bg_color"),
+    ("success_color", "window_bg_color"),
+    ("warning_color", "window_bg_color"),
+    ("error_color", "window_bg_color"),
+    ("theme_fg_color", "theme_bg_color"),
+    ("theme_selected_fg_color", "theme_selected_bg_color"),
+]
+
+
+def _gtk_parse_css(path: Path, version: str) -> str | None:
+    try:
+        result = run(
+            [sys.executable, "-c", GTK_CSS_PARSER, version, str(path)], timeout=25
+        )
+    except subprocess.TimeoutExpired:
+        return f"GTK {version}: CSS parser timed out on {path.name}"
+    stderr = (result.stderr or "").strip()
+    if result.returncode != 0:
+        detail = stderr.splitlines()[-1] if stderr else "CSS parser failed"
+        return f"GTK {version}: invalid CSS in {path.name}: {detail[:180]}"
+    for line in stderr.splitlines():
+        if "Theme parser error" in line or "Theme parser warning" in line:
+            detail = line.split("Theme parser", 1)[-1].strip()
+            return f"GTK {version}: CSS parse error in {path.name}: {detail[:180]}"
+    return None
+
+
+def _solid_css_color(value: str) -> str | None:
+    text = value.strip().lower()
+    if re.fullmatch(r"#[0-9a-f]{6}", text):
+        return text
+    match = GTK_RGB_RE.fullmatch(text)
+    if match:
+        red, green, blue = (int(match.group(i)) for i in (1, 2, 3))
+        alpha = float(match.group(4)) if match.group(4) is not None else 1.0
+        if alpha >= 0.999:
+            return f"#{red:02x}{green:02x}{blue:02x}"
+    return None
+
+
+def _validate_gtk_theme(
+    dirs: gen.TargetDirs, settings: dict | None, errors: list[str]
+) -> None:
+    theme_dir = gen.gtk_theme_dir(dirs)
+    overrides = gen.gtk_overrides_path(dirs)
+    theme_present = theme_dir.exists() or theme_dir.is_symlink()
+
+    if theme_present:
+        if not theme_dir.is_dir() or theme_dir.is_symlink() or not (
+            theme_dir / ".peel-generated"
+        ).is_file():
+            errors.append("GTK: Peel-Dark theme directory is not generated by Peel")
+        else:
+            for version, folder in ((3, "gtk-3.0"), (4, "gtk-4.0")):
+                for filename in ("gtk.css", "gtk-dark.css"):
+                    css_path = theme_dir / folder / filename
+                    if not css_path.is_file():
+                        errors.append(f"GTK {version}: missing {folder}/{filename}")
+                        continue
+                    try:
+                        css = css_path.read_text(encoding="utf-8")
+                    except OSError as exc:
+                        errors.append(f"GTK {version}: cannot read {css_path.name}: {exc}")
+                        continue
+                    if "Generated by Peel Settings" not in css[:256]:
+                        errors.append(
+                            f"GTK {version}: {folder}/{filename} is not a Peel file"
+                        )
+                    missing = 0
+                    for match in GTK_URL_RE.finditer(css):
+                        reference = match.group(1)
+                        if "://" in reference or reference.startswith("data:"):
+                            continue
+                        target = (css_path.parent / reference).resolve()
+                        if not target.is_file():
+                            missing += 1
+                            if missing <= 4:
+                                errors.append(
+                                    f"GTK {version}: missing asset {reference}"
+                                )
+                    if missing > 4:
+                        errors.append(f"GTK {version}: {missing} missing assets")
+                    parse_error = _gtk_parse_css(css_path, f"{version}.0")
+                    if parse_error:
+                        errors.append(parse_error)
+
+            active_settings = settings
+            if active_settings is None:
+                active_settings = gen.load_settings(gen.DEFAULT_SETTINGS)
+            palette = gen.gtk_palette(active_settings)
+            for foreground, background, minimum in CORE_CONTRAST_PAIRS:
+                ratio = gen.contrast_ratio(palette[foreground], palette[background])
+                if ratio < minimum:
+                    errors.append(
+                        f"GTK palette: {foreground} on {background} contrast "
+                        f"{ratio:.2f} < {minimum}"
+                    )
+
+    if not overrides.is_file():
+        if theme_present:
+            errors.append("GTK: ~/.config/gtk-4.0/peel-gtk.css is missing")
+        return
+    try:
+        override_text = overrides.read_text(encoding="utf-8")
+    except OSError as exc:
+        errors.append(f"GTK: cannot read peel-gtk.css: {exc}")
+        return
+    if "Generated by Peel Settings" not in override_text[:256]:
+        errors.append("GTK: peel-gtk.css is not a Peel file")
+    parse_error = _gtk_parse_css(overrides, "4.0")
+    if parse_error:
+        errors.append(parse_error)
+    if not theme_present:
+        return
+    colors: dict[str, str] = {}
+    for match in GTK_DEFINE_RE.finditer(override_text):
+        solid = _solid_css_color(match.group(2))
+        if solid is not None:
+            colors[match.group(1)] = solid
+    if "accent_bg_color" not in colors:
+        errors.append("GTK: peel-gtk.css is missing the libadwaita palette")
+        return
+    for foreground, background in OVERRIDE_CONTRAST_PAIRS:
+        if foreground not in colors or background not in colors:
+            errors.append(f"GTK: peel-gtk.css is missing {foreground}/{background}")
+            continue
+        ratio = gen.contrast_ratio(colors[foreground], colors[background])
+        if ratio < 4.5:
+            errors.append(
+                f"GTK libadwaita: {foreground} on {background} contrast "
+                f"{ratio:.2f} < 4.5"
+            )
+
+
+def validate_generated(
+    dirs: gen.TargetDirs, settings: dict | None = None
+) -> list[str]:
     errors: list[str] = []
 
     qb_theme = gen.qbittorrent_path(dirs)
@@ -490,5 +708,10 @@ def validate_generated(dirs: gen.TargetDirs) -> list[str]:
             elif key == "TERM_BACKGROUND":
                 if not re.fullmatch(r"[0-9a-fA-F]{8}", value):
                     errors.append("Limine: TERM_BACKGROUND is not TTRRGGBB")
+
+    try:
+        _validate_gtk_theme(dirs, settings, errors)
+    except Exception as exc:  # noqa: BLE001 - report validator failures cleanly
+        errors.append(f"GTK: validation failed: {exc}")
 
     return errors

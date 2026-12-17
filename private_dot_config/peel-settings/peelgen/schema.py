@@ -172,7 +172,8 @@ DEFAULTS = {
         "strata": {"enabled": True, "theme": "peel"},
         "gtk": {
             "enabled": True,
-            "theme": "Sweet-Dark",
+            "generate": True,
+            "theme": "Peel-Dark",
             "icon_theme": "Papirus-Dark",
             "font": "Ubuntu Nerd Font 11",
             "dark": True,
@@ -225,6 +226,9 @@ class TargetDirs:
             default_factory=lambda: Path.home() / ".local/share/qBittorrent/themes/peel.qbtheme"
     )
     gtklock: Path = field(default_factory=lambda: Path.home() / ".config/gtklock")
+    themes: Path = field(default_factory=lambda: Path.home() / ".local/share/themes")
+    gtk3: Path = field(default_factory=lambda: Path.home() / ".config/gtk-3.0")
+    gtk4: Path = field(default_factory=lambda: Path.home() / ".config/gtk-4.0")
     systemd_user: Path = field(
         default_factory=lambda: Path.home() / ".config/systemd/user"
     )
@@ -414,7 +418,12 @@ def sanitize(settings: dict) -> dict:
         },
         "gtk": {
             "enabled": bool(raw_gtk.get("enabled", True)),
-            "theme": text(raw_gtk.get("theme"), DEFAULTS["apps"]["gtk"]["theme"], 80),
+            "generate": bool(raw_gtk.get("generate", True)),
+            "theme": (
+                "Peel-Dark"
+                if raw_gtk.get("generate", True)
+                else text(raw_gtk.get("theme"), DEFAULTS["apps"]["gtk"]["theme"], 80)
+            ),
             "icon_theme": text(
                 raw_gtk.get("icon_theme"), DEFAULTS["apps"]["gtk"]["icon_theme"], 80
             ),

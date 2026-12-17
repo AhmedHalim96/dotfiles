@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import tempfile
 from pathlib import Path
 
 from .assets import render_target_wallpapers
@@ -22,6 +24,11 @@ from .generators.qbittorrent import qbittorrent_path, qbittorrent_theme
 from .generators.floorp import floorp_css
 from .generators.fuzzel import fuzzel_conf
 from .generators.gtklock import gtklock_config, gtklock_service, gtklock_style
+from .generators.gtk import (
+    GTK_THEME_NAME,
+    build_gtk_theme,
+    gtk_overrides_css,
+)
 from .generators.kitty import kitty_conf
 from .generators.limine import limine_keys
 from .generators.mango import mango_conf
@@ -39,6 +46,21 @@ from .schema import TargetDirs, resolve_floorp, sanitize
 
 def qbittorrent_paths(dirs: TargetDirs) -> dict[str, Path]:
     return {"qbittorrent_theme": qbittorrent_path(dirs)}
+
+
+def gtk_theme_dir(dirs: TargetDirs) -> Path:
+    return dirs.themes / GTK_THEME_NAME
+
+
+def gtk_overrides_path(dirs: TargetDirs) -> Path:
+    return dirs.gtk4 / "peel-gtk.css"
+
+
+def gtk_paths(dirs: TargetDirs) -> dict[str, Path]:
+    return {
+        "gtk_theme": gtk_theme_dir(dirs),
+        "gtk_overrides": gtk_overrides_path(dirs),
+    }
 
 
 def write_qbittorrent(settings: dict, dirs: TargetDirs) -> list[Path]:
@@ -63,6 +85,7 @@ def generated_paths(dirs: TargetDirs) -> dict[str, Path]:
         "strata": dirs.strata / "themes/peel.toml",
         "yazi": dirs.yazi / "theme.toml",
         "copyq": dirs.copyq / "themes/peel.ini",
+        "gtk_overrides": gtk_overrides_path(dirs),
     }
     if dirs.floorp is not None:
         paths["floorp_css"] = dirs.floorp / "chrome/peel-theme.css"
@@ -113,6 +136,7 @@ def build_outputs(settings: dict, dirs: TargetDirs, revision: int) -> dict[str, 
         "strata": strata_theme(settings),
         "yazi": yazi_theme(settings, dirs),
         "copyq": copyq_theme(settings, dirs),
+        "gtk_overrides": gtk_overrides_css(settings),
         "gtklock_config": gtklock_config(settings, dirs),
         "gtklock_style": gtklock_style(settings, dirs),
         "gtklock_service": gtklock_service(),
@@ -123,6 +147,43 @@ def build_outputs(settings: dict, dirs: TargetDirs, revision: int) -> dict[str, 
     if dirs.floorp is not None:
         outputs["floorp_css"] = floorp_css(settings)
     return outputs
+
+
+def _marked_theme_dir(path: Path) -> bool:
+    return (
+        path.is_dir()
+        and not path.is_symlink()
+        and (path / ".peel-generated").is_file()
+    )
+
+
+def _replace_tree(source: Path, target: Path) -> None:
+    """Atomically swap a generated directory into place, preserving the old one."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    stage: Path | None = Path(
+        tempfile.mkdtemp(prefix=f".{target.name}-restore-", dir=str(target.parent))
+    )
+    try:
+        shutil.rmtree(stage)
+        shutil.copytree(source, stage)
+        old: Path | None = None
+        if target.exists() or target.is_symlink():
+            old = target.with_name(f".{target.name}-old-{os.getpid()}")
+            if old.exists():
+                shutil.rmtree(old, ignore_errors=True)
+            target.rename(old)
+        try:
+            stage.rename(target)
+        except BaseException:
+            if old is not None and old.exists() and not target.exists():
+                old.rename(target)
+            raise
+        stage = None  # renamed away; nothing to clean up
+        if old is not None:
+            shutil.rmtree(old, ignore_errors=True)
+    finally:
+        if stage is not None and stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 def backup_targets(dirs: TargetDirs) -> None:
@@ -136,6 +197,16 @@ def backup_targets(dirs: TargetDirs) -> None:
     }.items():
         if path.exists():
             shutil.copy2(path, BACKUP_DIR / key)
+    theme = gtk_theme_dir(dirs)
+    theme_backup = BACKUP_DIR / "gtk_theme"
+    if _marked_theme_dir(theme):
+        if theme_backup.is_dir() and not theme_backup.is_symlink():
+            shutil.rmtree(theme_backup)
+        elif theme_backup.exists() or theme_backup.is_symlink():
+            theme_backup.unlink()
+        shutil.copytree(theme, theme_backup)
+    elif theme_backup.is_dir() and not theme_backup.is_symlink():
+        shutil.rmtree(theme_backup)
 
 
 def restore_backup(dirs: TargetDirs) -> int:
@@ -152,6 +223,20 @@ def restore_backup(dirs: TargetDirs) -> int:
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(saved, path)
             restored += 1
+    theme = gtk_theme_dir(dirs)
+    theme_backup = BACKUP_DIR / "gtk_theme"
+    if _marked_theme_dir(theme_backup):
+        if theme.exists() or theme.is_symlink():
+            if not _marked_theme_dir(theme):
+                raise RuntimeError(
+                    f"Refusing to overwrite unmanaged theme directory: {theme}"
+                )
+        _replace_tree(theme_backup, theme)
+        restored += 1
+    elif _marked_theme_dir(theme):
+        # No previous generated theme was backed up: rollback removes the new one.
+        shutil.rmtree(theme)
+        restored += 1
     try:
         (dirs.runtime / "system/ready").unlink()
     except OSError:
@@ -260,6 +345,58 @@ def write_gtklock(settings: dict, dirs: TargetDirs) -> list[Path]:
             path.unlink()
             written.append(path)
     return written
+
+
+def write_gtk_theme(settings: dict, dirs: TargetDirs) -> list[Path]:
+    """Write the Peel-Dark theme tree, or remove the stale generated copy."""
+    gtk = settings["apps"]["gtk"]
+    target = gtk_theme_dir(dirs)
+    if not gtk.get("generate", True):
+        if _marked_theme_dir(target):
+            shutil.rmtree(target)
+            return [target]
+        return []
+
+    if target.exists() or target.is_symlink():
+        if not _marked_theme_dir(target):
+            raise RuntimeError(
+                f"Refusing to overwrite unmanaged theme directory: {target}"
+            )
+
+    files = build_gtk_theme(settings)
+    dirs.themes.mkdir(parents=True, exist_ok=True)
+    stage: Path | None = Path(
+        tempfile.mkdtemp(prefix=f".{GTK_THEME_NAME}-", dir=str(dirs.themes))
+    )
+    try:
+        os.chmod(stage, 0o755)
+        for relative, data in files.items():
+            path = stage / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            os.chmod(path, 0o644)
+        for directory in stage.rglob("*"):
+            if directory.is_dir():
+                os.chmod(directory, 0o755)
+        old: Path | None = None
+        if target.exists():
+            old = stage.with_name(stage.name + ".old")
+            if old.exists():
+                shutil.rmtree(old, ignore_errors=True)
+            target.rename(old)
+        try:
+            stage.rename(target)
+        except BaseException:
+            if old is not None and old.exists() and not target.exists():
+                old.rename(target)
+            raise
+        stage = None
+        if old is not None:
+            shutil.rmtree(old, ignore_errors=True)
+    finally:
+        if stage is not None and stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
+    return [target]
 
 
 def write_system_stage(
@@ -438,6 +575,7 @@ def generate(
     written.extend(write_neovim(settings, dirs))
     written.extend(write_gtklock(settings, dirs))
     written.extend(write_qbittorrent(settings, dirs))
+    written.extend(write_gtk_theme(settings, dirs))
     written.extend(write_system_stage(settings, dirs, revision))
     atomic_write(CACHE_DIR / "last-revision", str(revision) + "\n")
     return written, hooks

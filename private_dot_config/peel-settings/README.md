@@ -24,6 +24,8 @@ for every part of the desktop:
 ~/.local/share/peel-settings/system/sddm/
 ~/.local/share/peel-settings/system/limine/
 ~/.floorp/<profile>/chrome/peel-theme.css
+~/.local/share/themes/Peel-Dark/
+~/.config/gtk-4.0/peel-gtk.css
 ```
 
 Everything else stays hand-written. The generator never rewrites a config you
@@ -51,7 +53,7 @@ existing commands and imports working. The implementation is split by concern:
   settings sanitizer.
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
   `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `floorp`, `copyq`, `qbittorrent`,
-  `swaync`, `gtklock`, `sddm`, `limine`).
+  `swaync`, `gtklock`, `gtk`, `sddm`, `limine`).
 - `peelgen/assets.py` — Variety wallpaper discovery and the 1920×1080 JPEG
   copies for the lock screen, SDDM and Limine.
 - `peelgen/common.py` — shared paths and colour/number helpers.
@@ -84,8 +86,9 @@ existing commands and imports working. The implementation is split by concern:
   colorscheme switch with transparent-background control; the CopyQ theme
   switch with its accent choice; the qBittorrent theme switch with its accent
   choice; SwayNC colors, position, size, timeout and
-  opacity; the Strata Peel theme switch; the GTK
-  theme picker, icon theme, font and dark-mode preference; the gtklock switch
+  opacity; the Strata Peel theme switch; the GTK “Use generated Peel theme”
+  switch, theme picker (locked to Peel-Dark while generation is on), icon
+  theme, font and dark-mode preference; the gtklock switch
   and logind bridge; the SDDM Astronaut theme switch; the Limine palette and
   wallpaper switch; and the Floorp chrome palette switch with its accent
   choice.
@@ -168,9 +171,35 @@ and reports exactly which targets were updated.
   not touched. Floorp only loads `userChrome.css` at startup, so restart it to
   see the result. The profile is read from `~/.floorp/profiles.ini` on every
   apply.
-- **GTK** — theme, icons, font and dark preference are written to
-  `gtk-3.0/settings.ini` and `gtk-4.0/settings.ini` and mirrored with
-  `gsettings`. `gtk.css` symlinks are left untouched.
+- **GTK** — with “Use generated Peel theme” on (the default), Peel writes an
+  Adwaita-based **Peel-Dark** theme to `~/.local/share/themes/Peel-Dark/`:
+  `gtk-3.0/gtk.css` + `gtk-dark.css` come from GTK3's own dark Adwaita
+  resources and `gtk-4.0/gtk.css` + `gtk-dark.css` from GTK4's dark Default
+  theme. The source CSS colours are remapped token-by-token onto the Peel
+  palette, `@define-color` values are overridden with semantic names, each
+  rule is contrast-checked (≥4.5:1, or ≥2.5:1 for disabled/backdrop rules),
+  and referenced PNG/SVG assets are recoloured into versioned
+  `assets/gtk-3.0/` and `assets/gtk-4.0/` trees so the shared asset names never
+  collide. Stylesheet `url()`s are rewritten to those trees. Because
+  libadwaita apps ignore `gtk-theme-name`, the full set of libadwaita named
+  colours is also generated into `~/.config/gtk-4.0/peel-gtk.css`. The tracked
+  hand-written `gtk-4.0/gtk.css` and `gtk-dark.css` only import that file, while
+  `gtk-3.0/gtk.css` keeps only the VTE padding tweak. Turning the switch off
+  removes the generated theme tree, empties the libadwaita override (leaving
+  the header intact so the import still resolves) and unlocks the theme
+  picker, which lists `~/.local/share/themes`, `~/.themes` and
+  `/usr/share/themes` (Sweet-Dark stays installed as an unmanaged option).
+  Peel refuses to overwrite or remove an unmarked `Peel-Dark` directory.
+  On apply, the selected theme, icons, font and dark preference are written to
+  both `gtk-3.0/settings.ini` and `gtk-4.0/settings.ini` and mirrored with
+  `gsettings`, along with `org.gnome.desktop.interface accent-color` set to the
+  supported accent nearest the palette primary (blue, teal, green, yellow,
+  orange, red, pink, purple or slate; the current pink palette selects
+  `pink`). Theme changes are never pushed into running apps: they appear the
+  next time a GTK app launches or the session logs out. The generated theme is
+  validated in isolated GTK3 and GTK4 subprocesses with `Gtk.CssProvider`;
+  referenced assets must exist and core palette and libadwaita contrast pairs
+  must pass, otherwise the apply is rejected and rolled back.
 - **gtklock** — `config.ini` and `style.css` are generated, and the current
   wallpaper is copied to `~/.local/share/peel-settings/wallpaper/lock.jpg`.
   The generated `peel-lock.service` listens for the logind `Lock` signal, so
@@ -205,9 +234,9 @@ settings window out of sync. If eww rejects the config, the previous generated
 files and settings are restored and the bar is restarted with the old config.
 Mango, fuzzel, Yazi and Strata TOML outputs are validated before anything is
 applied, along with the SwayNC JSON, the CopyQ theme INI, the generated Neovim
-Lua, the gtklock INI/CSS and its background image, the staged SDDM theme
-configuration/metadata, the Limine palette key syntax and the Floorp CSS
-import.
+Lua, the GTK theme CSS/assets and contrast, the gtklock INI/CSS and its
+background image, the staged SDDM theme configuration/metadata, the Limine
+palette key syntax and the Floorp CSS import.
 
 ## Bar supervision
 

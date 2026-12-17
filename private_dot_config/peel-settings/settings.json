@@ -102,10 +102,11 @@
     },
     "gtk": {
       "enabled": true,
-      "theme": "Sweet-Dark",
+      "theme": "Peel-Dark",
       "icon_theme": "Papirus-Dark",
       "font": "Ubuntu Nerd Font 11",
-      "dark": true
+      "dark": true,
+      "generate": true
     },
     "yazi": {
       "enabled": true

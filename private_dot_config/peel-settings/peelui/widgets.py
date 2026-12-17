@@ -98,7 +98,11 @@ def make_dropdown(values: list[str], selected: str | None = None):
 
 def installed_gtk_themes(current: str) -> list[str]:
     names = {current}
-    for root in (Path.home() / ".themes", Path("/usr/share/themes")):
+    for root in (
+        Path.home() / ".local/share/themes",
+        Path.home() / ".themes",
+        Path("/usr/share/themes"),
+    ):
         if not root.is_dir():
             continue
         for child in root.iterdir():

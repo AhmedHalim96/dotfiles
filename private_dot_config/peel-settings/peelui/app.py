@@ -30,6 +30,7 @@ from .eww import (
 )
 from .integrations import (
     apply_copyq_theme,
+    apply_gtk,
     apply_neovim_theme,
     reload_mango,
     reload_swaync,
@@ -151,7 +152,7 @@ def _sync_wallpaper(settings_path: Path) -> int:
             print(f"rollback could not restore settings: {exc}", file=sys.stderr)
         try:
             gen.restore_backup(dirs)
-        except OSError as exc:
+        except Exception as exc:  # noqa: BLE001 - report rollback failure too
             print(f"rollback failed: {exc}", file=sys.stderr)
         try:
             restored = gen.load_settings(settings_path)
@@ -173,7 +174,7 @@ def _sync_wallpaper(settings_path: Path) -> int:
         gen.atomic_write(settings_path, json.dumps(updated, indent=2) + "\n")
         gen.generate(updated, dirs, revision)
 
-        validation = validate_generated(dirs)
+        validation = validate_generated(dirs, updated)
         if validation:
             return rollback("rejected: " + "; ".join(validation))
 
@@ -189,6 +190,8 @@ def _sync_wallpaper(settings_path: Path) -> int:
     )
     reload_mango()
     reload_swaync()
+    if updated["apps"]["gtk"]["enabled"]:
+        apply_gtk(updated)
 
     if updated["apps"]["nvim"]["enabled"]:
         apply_neovim_theme(dirs)

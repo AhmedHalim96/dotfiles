@@ -27,7 +27,7 @@ shell to zsh and enables the user units. It is safe to re-run.
 | `.repo/packages/` | `native.txt`, `foreign.txt`, `non-pacman.txt`, `tools.txt` |
 | `.repo/bin/links.txt` | `~/.local/bin` symlinks that cannot be files |
 | `.repo/bootstrap.sh` | Restore entry point |
-| `dot_config/` | Hand-written configs (`mango`, `eww`, `kitty`, `fuzzel`, `nvim`, `yazi`, `rofi`, `swaync`, `gtklock`, `zsh`, ...) |
+| `dot_config/` | Hand-written configs (`mango`, `eww`, `kitty`, `fuzzel`, `nvim`, `yazi`, `gtk-3.0`, `gtk-4.0`, `rofi`, `swaync`, `gtklock`, `zsh`, ...) |
 | `dot_local/bin/` | Hand-written scripts kept after the 5-month usage audit |
 | `coding/` | Editable project sources (`peel`, `yt-dlp-helper`) |
 
@@ -40,7 +40,12 @@ One owner per path, no exceptions:
 
 - **chezmoi**: hand-written config, scripts, project sources.
 - **Peel Settings** (`~/.config/peel-settings`): generated outputs. The full
-  path list lives in `.chezmoiignore` and `peelgen/outputs.py`.
+  path list lives in `.chezmoiignore` and `peelgen/outputs.py`. This includes
+  the generated `~/.local/share/themes/Peel-Dark/` theme tree and the
+  libadwaita bridge `~/.config/gtk-4.0/peel-gtk.css`. The hand-written
+  `~/.config/gtk-3.0/gtk.css` (VTE padding) and `~/.config/gtk-4.0/gtk.css` /
+  `gtk-dark.css` (just importing the bridge) are tracked here; Sweet-Dark stays
+  installed as an unmanaged fallback theme.
 - **Root helper** (`/usr/local/lib/peel-settings`): `/etc/sddm.conf`, the
   SDDM theme, Limine entries, system units. Never written by chezmoi.
 - **age**: secrets (`rofi-spotify` credentials, notification tokens).

@@ -305,7 +305,7 @@ class PeelSettingsWindow(
             )
 
         try:
-            validation = validate_generated(dirs)
+            validation = validate_generated(dirs, data)
         except Exception as exc:  # noqa: BLE001 - restore the old bar below
             return fail_apply(f"Validation failed: {exc}")
         if validation:
@@ -372,9 +372,11 @@ class PeelSettingsWindow(
                 "Floorp (restart to apply)" if floorp_running() else "Floorp"
             )
 
-        if dirty["apps"] and data["apps"]["gtk"]["enabled"]:
+        if any(dirty[key] for key in ("apps", "colors")) and data["apps"]["gtk"][
+            "enabled"
+        ]:
             apply_gtk(data)
-            summary.append("GTK")
+            summary.append("GTK (next launch)")
 
         if dirty["apps"] and data["apps"]["gtklock"]["enabled"]:
             status = apply_gtklock(dirs, True)
