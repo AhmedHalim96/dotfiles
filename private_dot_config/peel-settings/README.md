@@ -180,7 +180,10 @@ and reports exactly which targets were updated.
   rule is contrast-checked (≥4.5:1, or ≥2.5:1 for disabled/backdrop rules),
   and referenced PNG/SVG assets are recoloured into versioned
   `assets/gtk-3.0/` and `assets/gtk-4.0/` trees so the shared asset names never
-  collide. Stylesheet `url()`s are rewritten to those trees. Because
+  collide. Stylesheet `url()`s are rewritten to those trees. The generated
+  tree records a hash of the palette, icon theme, generator code and GTK
+  libraries, so an apply that changes neither colours nor GTK settings reuses
+  the existing theme instead of recolouring all 113 assets again. Because
   libadwaita apps ignore `gtk-theme-name`, the full set of libadwaita named
   colours is also generated into `~/.config/gtk-4.0/peel-gtk.css`. The tracked
   hand-written `gtk-4.0/gtk.css` and `gtk-dark.css` only import that file, while
@@ -195,7 +198,7 @@ and reports exactly which targets were updated.
   both `gtk-3.0/settings.ini` and `gtk-4.0/settings.ini` and mirrored with
   `gsettings`, along with `org.gnome.desktop.interface accent-color` set to the
   supported accent nearest the palette primary (blue, teal, green, yellow,
-  orange, red, pink, purple or slate; the current pink palette selects
+  orange, red, pink, purple or slate; for example, a pink palette selects
   `pink`). Theme changes are never pushed into running apps: they appear the
   next time a GTK app launches or the session logs out. The generated theme is
   validated in isolated GTK3 and GTK4 subprocesses with `Gtk.CssProvider`;

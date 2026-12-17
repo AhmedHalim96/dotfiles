@@ -28,6 +28,7 @@ from .generators.gtk import (
     GTK_THEME_NAME,
     build_gtk_theme,
     gtk_overrides_css,
+    gtk_theme_is_current,
 )
 from .generators.kitty import kitty_conf
 from .generators.limine import limine_keys
@@ -362,6 +363,8 @@ def write_gtk_theme(settings: dict, dirs: TargetDirs) -> list[Path]:
             raise RuntimeError(
                 f"Refusing to overwrite unmanaged theme directory: {target}"
             )
+        if gtk_theme_is_current(settings, target):
+            return [target]
 
     files = build_gtk_theme(settings)
     dirs.themes.mkdir(parents=True, exist_ok=True)
