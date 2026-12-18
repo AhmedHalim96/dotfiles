@@ -8,7 +8,10 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk  # noqa: E402
+
+from peelgen.modules import MODULE_KEYS, MODULE_SPECS  # noqa: E402
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 GEN_SCRIPT = BASE_DIR / "gen_config.py"
@@ -37,38 +40,10 @@ EXTRA_COLOR_ROWS = [
 ]
 
 MODULE_ROWS = [
-    ("workspaces", "Workspaces", "Workspace tags"),
-    ("clients", "Active clients", "Current window titles"),
-    ("keymode", "Key mode", "Mango key mode indicator"),
-    ("caps", "Caps lock", "Caps lock indicator"),
-    ("timer", "Pomodoro timer", "Inline timer"),
-    ("network", "Network", "Throughput on the HDMI bar"),
-    ("sys_stats", "System stats", "Whole RAM/CPU/weather group"),
-    ("ram", "RAM usage", "Memory percentage"),
-    ("cpu", "CPU load", "CPU percentage"),
-    ("weather", "Weather", "Outside temperature"),
-    ("control_center", "Control center", "Tray and quick settings button"),
-    ("clock", "Clock", "Time and calendar popup"),
-    ("layout", "Layout indicator", "Active Mango layout"),
-    ("kbd", "Keyboard layout", "Current keyboard layout"),
+    (spec.key, spec.title, spec.subtitle) for spec in MODULE_SPECS.values()
 ]
 
-MODULE_VARS = {
-    "workspaces": "show_workspaces",
-    "clients": "show_clients",
-    "keymode": "show_keymode",
-    "caps": "show_caps",
-    "timer": "show_timer",
-    "network": "show_network",
-    "sys_stats": "show_sys_stats",
-    "ram": "show_ram",
-    "cpu": "show_cpu",
-    "weather": "show_weather",
-    "control_center": "show_control_center",
-    "clock": "show_clock",
-    "layout": "show_layout",
-    "kbd": "show_kbd",
-}
+MODULE_VARS = {key: f"show_{key}" for key in MODULE_KEYS}
 
 MANGO_COLOR_ROWS = [
     ("border", "Border", "Unfocused window border"),

@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "colors": {
     "primary": "#ddb9f8",
     "secondary": "#d1c1d9",
@@ -27,34 +27,74 @@
     "border_width": 2,
     "border_alpha": 0.1
   },
+  "monitors": [
+    {
+      "name": "eDP-1",
+      "id": 0,
+      "window": "bar_0",
+      "layout": {
+        "left": [
+          "workspaces",
+          "clients"
+        ],
+        "center": [
+          "keymode",
+          "caps",
+          "clock"
+        ],
+        "right": [
+          "timer",
+          "ram",
+          "cpu",
+          "weather",
+          "control_center",
+          "layout",
+          "kbd"
+        ]
+      }
+    },
+    {
+      "name": "HDMI-A-1",
+      "id": 1,
+      "window": "bar_1",
+      "layout": {
+        "left": [
+          "workspaces",
+          "clients"
+        ],
+        "center": [
+          "keymode",
+          "caps",
+          "clock"
+        ],
+        "right": [
+          "network",
+          "timer",
+          "ram",
+          "cpu",
+          "control_center",
+          "layout",
+          "kbd"
+        ]
+      }
+    }
+  ],
   "modules": {
     "workspaces": true,
     "clients": true,
     "keymode": true,
     "caps": true,
+    "clock": true,
     "timer": true,
     "network": true,
-    "sys_stats": true,
     "ram": true,
     "cpu": true,
     "weather": true,
     "control_center": true,
-    "clock": true,
     "layout": true,
-    "kbd": true
+    "kbd": true,
+    "sys_stats": true
   },
-  "monitors": [
-    {
-      "name": "eDP-1",
-      "id": 0,
-      "window": "bar_0"
-    },
-    {
-      "name": "HDMI-A-1",
-      "id": 1,
-      "window": "bar_1"
-    }
-  ],
   "mango": {
     "border_width": 4,
     "border_radius": 5,

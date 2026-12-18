@@ -51,6 +51,8 @@ It also appears in the application menu as **Peel Settings**.
 `gen_config.py` and `peel_settings.py` are thin entry points that keep the
 existing commands and imports working. The implementation is split by concern:
 
+- `peelgen/modules.py` — the shared bar-module catalog, default per-monitor
+  layouts and layout validation helpers.
 - `peelgen/schema.py` — defaults, target directories, Floorp resolution and the
   settings sanitizer.
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
@@ -78,8 +80,11 @@ existing commands and imports working. The implementation is split by concern:
 ## Tabs
 
 - **Bar** — presets, base colors, accent colors, bar geometry (height, margins,
-  padding, opacity, radius scale, font scale, border), module toggles and the
-  monitor list.
+  padding, opacity, radius scale, font scale, border), and a per-monitor
+  ordered layout editor with Left, Centre and Right columns. Modules can be
+  dragged between or within columns, added from the catalogue, removed, copied
+  to all monitors or reset independently. The system tray is always pinned at
+  the far right and is not draggable.
 - **Mango** — border width/radius, inner and outer gaps, focused/unfocused
   opacity, blur and shadows, plus every window color (focus, urgent, drop,
   split, maximized, scratchpad, global, overlay, root, shadow).
@@ -103,11 +108,12 @@ and reports exactly which targets were updated.
 
 ## How applying works
 
-- **Bar** — module switches alone are applied with `eww update`, without a
-  reload. Colors, appearance, monitors and wallpaper changes are regenerated,
+- **Bar** — color, appearance, layout and wallpaper changes are regenerated,
   compile-checked in an isolated eww instance, and then applied by restarting
-  `eww-bar.service`. Both bar windows are reopened and the loaded revision is
-  verified before the apply is reported as successful.
+  `eww-bar.service`. Every monitor's generated layout and window are validated,
+  all configured windows are reopened, and the loaded revision is verified
+  before the apply is reported as successful. The bar is stopped before writing
+  generated fragments so eww never hot-reloads them in place.
 - **Mango** — `peel.conf` is sourced last from `config.conf`; the app asks
   `mmsg dispatch reload_config` to reload it.
 - **kitty / fuzzel** — the generated fragment is included last, so it wins over
@@ -388,11 +394,17 @@ Selecting a preset applies it immediately across every target.
 
 ## Notes
 
-- Monitors are generated from `settings.json`; the app lists them but does not
-  edit them yet. Change the `monitors` array and press Apply to regenerate the
-  bar windows.
-- Module order and bar slot placement are still hand-edited in
-  `modules/bar/widget.yuck`.
+- Monitor entries and their per-monitor module order live in
+  `settings.json` under `monitors[].layout` (`left`, `center`, `right`). The
+  Bar tab edits the layout for each configured monitor; changing the monitor
+  list itself still means editing the `monitors` array and pressing Apply.
+  Generated windows are named after each monitor's `window` field.
+- Bar modules are assembled from the shared catalog in `peelgen/modules.py` and
+  emitted into `modules/bar/_windows.generated.yuck` as `bar_layout_N` widgets.
+  The legacy top-level `modules` map is a derived compatibility summary for one
+  migration cycle, not the source of truth. The hand-written
+  `modules/bar/widget.yuck` keeps only fixed helper widgets (`ram_usage`,
+  `cpu_usage`, `system_tray`) and includes the generated windows.
 - The eww config is a yolk egg (`~/.config/eww` is a symlink into
   `~/.config/yolk/eggs/eww`), so generated changes show up as yolk diffs.
 - The generated SCSS filename must stay dot-free

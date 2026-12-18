@@ -198,7 +198,7 @@ def eww_config_compiles(
     try:
         with log_path.open("w", encoding="utf-8") as handle:
             proc = subprocess.Popen(
-                [eww, "daemon", "--no-daemonize"],
+                [eww, "--config", str(config_dir), "daemon", "--no-daemonize"],
                 cwd=str(config_dir),
                 env=env,
                 stdout=handle,
@@ -211,7 +211,7 @@ def eww_config_compiles(
                 break
             try:
                 result = subprocess.run(
-                    [eww, "get", "eww_config_revision"],
+                    [eww, "--config", str(config_dir), "get", "eww_config_revision"],
                     capture_output=True,
                     text=True,
                     timeout=4,
@@ -334,7 +334,7 @@ def restart_bar(
         while time.monotonic() < deadline and ping_eww(eww):
             time.sleep(0.1)
         subprocess.Popen(
-            [eww, "daemon", "--no-daemonize"],
+            [eww, "--config", str(dirs.eww), "daemon", "--no-daemonize"],
             cwd=str(dirs.eww),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

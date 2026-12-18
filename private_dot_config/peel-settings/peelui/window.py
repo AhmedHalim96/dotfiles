@@ -14,7 +14,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 import gen_config as gen
 import wallpaper as wp
@@ -65,7 +65,12 @@ class PeelSettingsWindow(
         self.dirty = {key: False for key in DIRTY_SECTIONS}
         self.color_rows: dict[str, ColorRow] = {}
         self.number_rows: dict[str, NumberRow] = {}
-        self.module_rows: dict[str, Adw.SwitchRow] = {}
+        self.layouts: list[dict[str, list[str]]] = []
+        self.layout_monitor_index = 0
+        self.layout_columns: dict[str, Gtk.ListBox] = {}
+        self.layout_empty_labels: dict[str, Gtk.Label] = {}
+        self._layout_guard = False
+        self._layout_render_pending = False
         self.mango_color_rows: dict[str, ColorRow] = {}
         self.mango_number_rows: dict[str, NumberRow] = {}
         self.mango_switch_rows: dict[str, Adw.SwitchRow] = {}
@@ -77,6 +82,7 @@ class PeelSettingsWindow(
         self.saved_text = json.dumps(self.settings, indent=2) + "\n"
         self.wallpaper_path = wp.read_variety_wallpaper()
 
+        self._install_app_css()
         self.build_ui()
         self.populate(self.settings)
 
@@ -99,6 +105,24 @@ class PeelSettingsWindow(
         self.apply_button.add_css_class("suggested-action")
 
     # ---- UI -----------------------------------------------------------
+    def _install_app_css(self):
+        provider = Gtk.CssProvider()
+        provider.load_from_data(
+            b"""
+.peel-layout-list {
+  padding: 4px;
+}
+.peel-layout-list.peel-layout-drop {
+  box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.85);
+}
+"""
+        )
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(
+                display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+
     def build_ui(self):
         header = Adw.HeaderBar()
 

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .common import clamp_float, clamp_int, color, deep_merge, text
+from .modules import MODULE_KEYS, SLOTS, default_layout
 
 COLOR_VARS = {
     "primary": "primary",
@@ -47,22 +48,8 @@ FONT_SIZES = {
     "display": 38,
 }
 
-MODULE_VARS = {
-    "workspaces": "show_workspaces",
-    "clients": "show_clients",
-    "keymode": "show_keymode",
-    "caps": "show_caps",
-    "timer": "show_timer",
-    "network": "show_network",
-    "sys_stats": "show_sys_stats",
-    "ram": "show_ram",
-    "cpu": "show_cpu",
-    "weather": "show_weather",
-    "control_center": "show_control_center",
-    "clock": "show_clock",
-    "layout": "show_layout",
-    "kbd": "show_kbd",
-}
+MODULE_VARS = {key: f"show_{key}" for key in MODULE_KEYS}
+MODULE_VARS["sys_stats"] = "show_sys_stats"
 
 MANGO_COLOR_KEYS = {
     "border": "border_color",
@@ -99,7 +86,7 @@ SCHEME_PREFERS = [
     "closest-to-fallback",
 ]
 DEFAULTS = {
-    "version": 2,
+    "version": 3,
     "colors": {
         "primary": "#c50ed2",
         "secondary": "#00e8c6",
@@ -129,8 +116,18 @@ DEFAULTS = {
     },
     "modules": {name: True for name in MODULE_VARS},
     "monitors": [
-        {"name": "eDP-1", "id": 0, "window": "bar_0"},
-        {"name": "HDMI-A-1", "id": 1, "window": "bar_1"},
+        {
+            "name": "eDP-1",
+            "id": 0,
+            "window": "bar_0",
+            "layout": default_layout("eDP-1"),
+        },
+        {
+            "name": "HDMI-A-1",
+            "id": 1,
+            "window": "bar_1",
+            "layout": default_layout("HDMI-A-1"),
+        },
     ],
     "mango": {
         "border_width": 4,
@@ -321,8 +318,69 @@ def load_settings(path: Path) -> dict:
     return sanitize(deep_merge(json.loads(json.dumps(DEFAULTS)), loaded))
 
 
+def _sanitize_layout(raw: dict, monitor_name: str) -> dict[str, list[str]]:
+    """Keep ordered slot lists; drop unknown, duplicate or malformed entries."""
+    del monitor_name
+    layout = {slot: [] for slot in SLOTS}
+    seen: set[str] = set()
+    for slot in SLOTS:
+        values = raw.get(slot)
+        if not isinstance(values, list):
+            continue
+        for value in values:
+            if (
+                isinstance(value, str)
+                and value in MODULE_KEYS
+                and value not in seen
+            ):
+                layout[slot].append(value)
+                seen.add(value)
+    return layout
+
+
+def _layout_from_legacy(
+    monitor_name: str, legacy_modules: dict
+) -> dict[str, list[str]]:
+    """Preserve the old global module switches until a layout is saved."""
+    layout = default_layout(monitor_name)
+    if not legacy_modules:
+        return layout
+    for slot in SLOTS:
+        layout[slot] = [
+            key for key in layout[slot] if bool(legacy_modules.get(key, True))
+        ]
+    if not bool(legacy_modules.get("sys_stats", True)):
+        for slot in SLOTS:
+            layout[slot] = [
+                key
+                for key in layout[slot]
+                if key not in ("ram", "cpu", "weather")
+            ]
+    else:
+        for key in ("ram", "cpu", "weather"):
+            if not bool(legacy_modules.get(key, True)):
+                for slot in SLOTS:
+                    layout[slot] = [m for m in layout[slot] if m != key]
+    return layout
+
+
+def _modules_from_layouts(monitors: list[dict]) -> dict[str, bool]:
+    """Derive the legacy modules map so older readers stay coherent."""
+    present = {
+        key
+        for monitor in monitors
+        for slot in SLOTS
+        for key in (monitor.get("layout") or {}).get(slot, [])
+    }
+    modules = {name: name in present for name in MODULE_KEYS}
+    modules["sys_stats"] = any(
+        modules[key] for key in ("ram", "cpu", "weather")
+    )
+    return modules
+
+
 def sanitize(settings: dict) -> dict:
-    clean = {"version": 2}
+    clean = {"version": 3}
 
     colors = settings.get("colors") or {}
     clean["colors"] = {
@@ -342,8 +400,9 @@ def sanitize(settings: dict) -> dict:
         "border_alpha": round(clamp_float(raw.get("border_alpha"), 0.0, 1.0, 0.1), 2),
     }
 
-    modules = settings.get("modules") or {}
-    clean["modules"] = {name: bool(modules.get(name, True)) for name in MODULE_VARS}
+    legacy_modules = (
+        settings.get("modules") if isinstance(settings.get("modules"), dict) else {}
+    )
 
     monitors = []
     for index, monitor in enumerate(settings.get("monitors") or []):
@@ -352,14 +411,22 @@ def sanitize(settings: dict) -> dict:
         name = monitor.get("name")
         if not isinstance(name, str) or not name:
             continue
+        raw_layout = monitor.get("layout")
+        layout = (
+            _sanitize_layout(raw_layout, name)
+            if isinstance(raw_layout, dict)
+            else _layout_from_legacy(name, legacy_modules)
+        )
         monitors.append(
             {
                 "name": name,
                 "id": clamp_int(monitor.get("id"), 0, 64, index),
                 "window": str(monitor.get("window") or f"bar_{index}"),
+                "layout": layout,
             }
         )
     clean["monitors"] = monitors or json.loads(json.dumps(DEFAULTS["monitors"]))
+    clean["modules"] = _modules_from_layouts(clean["monitors"])
 
     raw_mango = settings.get("mango") or {}
     raw_mango_colors = raw_mango.get("colors") or {}
