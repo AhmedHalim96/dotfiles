@@ -1,20 +1,20 @@
 {
   "version": 4,
   "colors": {
-    "primary": "#ddb9f8",
-    "secondary": "#d1c1d9",
-    "background": "#151217",
-    "fg": "#e8e0e8",
-    "info": "#6ad1e7",
+    "primary": "#c5c0ff",
+    "secondary": "#c8c4dc",
+    "background": "#131318",
+    "fg": "#e5e1e9",
+    "info": "#6ad4e7",
     "warning": "#e7bb6a",
     "error": "#ffb4ab",
-    "text_dim": "#968e98",
+    "text_dim": "#928f99",
     "green": "#6ae7aa",
     "yellow": "#e7e56a",
-    "red": "#e76a6b",
+    "red": "#e76a6c",
     "orange": "#e7916a",
-    "blue": "#8380ea",
-    "bt_blue": "#6aa0e7"
+    "blue": "#8181eb",
+    "bt_blue": "#6aa4e7"
   },
   "appearance": {
     "height": 25,
@@ -104,17 +104,17 @@
     "blur": true,
     "shadow": false,
     "colors": {
-      "border": "#968e98",
-      "focus": "#ddb9f8",
+      "border": "#928f99",
+      "focus": "#c5c0ff",
       "urgent": "#ffb4ab",
-      "drop": "#d1c1d9",
+      "drop": "#c8c4dc",
       "split": "#e7bb6a",
-      "maximized": "#d1c1d9",
-      "scratchpad": "#6ad1e7",
-      "global": "#ddb9f8",
+      "maximized": "#c8c4dc",
+      "scratchpad": "#6ad4e7",
+      "global": "#c5c0ff",
       "overlay": "#6ae7aa",
-      "root": "#151217",
-      "shadow": "#ddb9f8"
+      "root": "#131318",
+      "shadow": "#c5c0ff"
     }
   },
   "apps": {
@@ -188,7 +188,7 @@
     "scheme": "scheme-tonal-spot",
     "mode": "dark",
     "prefer": "saturation",
-    "last_path": "/home/ahmed/wallpapers/wallhaven-2yp8e6.jpg",
-    "last_hash": "b5b0e87fe94c405f9d61bb860ca5c13833c874e55c87840642887a46858e6812"
+    "last_path": "/home/ahmed/.config/variety/Downloaded/wallhaven_wallhaven_cc_search_categories_100_purity_100_atleast_1920x1080_sorting_date_added_order_desc_colors_993399/wallhaven-w5x61p.png",
+    "last_hash": "81757506cf79e635be8fe6e51723d85eb03399ae058a38a229023821e4e6a4eb"
   }
 }
