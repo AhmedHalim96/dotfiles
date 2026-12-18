@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "colors": {
     "primary": "#ddb9f8",
     "secondary": "#d1c1d9",
@@ -118,10 +118,6 @@
     }
   },
   "apps": {
-    "qbittorrent": {
-      "enabled": true,
-      "accent": "primary"
-    },
     "kvantum": {
       "enabled": true
     },

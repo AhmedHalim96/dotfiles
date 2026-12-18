@@ -16,7 +16,6 @@ for every part of the desktop:
 ~/.config/nvim/colors/peel.lua
 ~/.config/nvim/plugin/peel-theme.lua
 ~/.config/copyq/themes/peel.ini
-~/.local/share/qBittorrent/themes/peel.qbtheme
 ~/.config/Kvantum/Peel/
 ~/.config/Kvantum/kvantum.kvconfig
 ~/.config/gtklock/config.ini
@@ -56,7 +55,7 @@ existing commands and imports working. The implementation is split by concern:
 - `peelgen/schema.py` — defaults, target directories, Floorp resolution and the
   settings sanitizer.
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
-  `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `floorp`, `copyq`, `qbittorrent`,
+  `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `floorp`, `copyq`,
   `swaync`, `gtklock`, `gtk`, `sddm`, `limine`).
 - `peelgen/assets.py` — Variety wallpaper discovery and the 1920×1080 JPEG
   copies for the lock screen, SDDM and Limine.
@@ -91,8 +90,7 @@ existing commands and imports working. The implementation is split by concern:
 - **Apps** — kitty background opacity, font family and size; fuzzel font, icon
   theme, width, lines and border; the Yazi theme switch; the Neovim/LazyVim
   colorscheme switch with transparent-background control; the CopyQ theme
-  switch with its accent choice; the qBittorrent theme switch with its accent
-  choice; SwayNC colors, position, size, timeout and
+  switch with its accent choice; SwayNC colors, position, size, timeout and
   opacity; the Strata Peel theme switch; the GTK “Use generated Peel theme”
   switch, theme picker (locked to Peel-Dark while generation is on), icon
   theme, font and dark-mode preference; the Kvantum “Use generated Peel Qt
@@ -157,20 +155,6 @@ and reports exactly which targets were updated.
   is in place at the next launch. Other CopyQ settings, commands and tabs are
   not touched, and `copyq.conf` is backed up once as `copyq.conf.peel-backup`
   before the first Peel theme is loaded.
-- **qBittorrent** — `peel.qbtheme` is a Qt resource bundle compiled with `rcc`
-  from `config.json` and `stylesheet.qss`. qBittorrent 5.x registers the bundle
-  at `/uitheme` and reads `:/uitheme/config.json`, so both files are stored at
-  the archive root; a `/uitheme` qrc prefix would hide them and the theme would
-  be silently ignored. `config.json` sets every colour ID qBittorrent knows —
-  the complete `Palette.*` map (5.x applies it to the whole application),
-  transfer-list states, log levels, RSS, the pieces bar and the progress
-  chunk — so menus, dialogs and disabled states follow the palette too. The
-  stylesheet is deliberately small (progress chunk, tab underline, headers,
-  tooltips) and avoids a global `QWidget` rule that would fight qBittorrent's
-  own hover/disabled painting. Enable *Use custom UI theme* in
-  qBittorrent's Preferences and select the file once; the app loads it at
-  startup, so restart qBittorrent to see a new palette. Peel never restarts it.
-  The previous bundle is kept in the backup directory and restored on rollback.
 - **Floorp** — `chrome/peel-theme.css` holds the toolbar, tab, URL bar and menu
   colors. It sets both the legacy theme variables and the design-system tokens
   used by current Firefox/Floorp builds, so the selected tab, hover states and
@@ -232,10 +216,10 @@ and reports exactly which targets were updated.
   settings reuses the existing tree. Turning the switch off removes only the
   marked `Peel` tree, leaves any unmarked directory untouched, and restores
   the `LavandaDark` theme selection if Peel was selected; Peel refuses to
-  overwrite an unmarked `Peel` directory. Qt apps pick up the theme on next
-  launch (Peel never restarts them); the hand-written `qt5ct.conf` /
-  `qt6ct.conf` style-selection keys still choose Kvantum for Qt5/Qt6 and are
-  not modified. Applied themes are validated as XML/SVG and INI, required
+  overwrite an unmarked `Peel` directory. Qt apps, including qBittorrent, pick
+  up the theme on next launch (Peel never restarts them) and have no separate
+  Peel style bundle; the hand-written `qt5ct.conf` / `qt6ct.conf`
+  style-selection keys still choose Kvantum for Qt5/Qt6 and are not modified. Applied themes are validated as XML/SVG and INI, required
   `[GeneralColors]` keys and `#rrggbb` values must be present, core text,
   button, highlight, disabled and link contrast pairs must pass, and the SVG
   must contain the palette's window/accent/text colours and no stale

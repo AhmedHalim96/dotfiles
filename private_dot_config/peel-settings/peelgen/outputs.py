@@ -20,7 +20,6 @@ from .generators.eww import (
     tokens_scss,
     windows_yuck,
 )
-from .generators.qbittorrent import qbittorrent_path, qbittorrent_theme
 from .generators.floorp import floorp_css
 from .generators.fuzzel import fuzzel_conf
 from .generators.gtklock import gtklock_config, gtklock_service, gtklock_style
@@ -53,9 +52,6 @@ from .generators.swaync import (
 from .generators.yazi import yazi_theme
 from .schema import TargetDirs, resolve_floorp, sanitize
 
-def qbittorrent_paths(dirs: TargetDirs) -> dict[str, Path]:
-    return {"qbittorrent_theme": qbittorrent_path(dirs)}
-
 
 def gtk_theme_dir(dirs: TargetDirs) -> Path:
     return dirs.themes / GTK_THEME_NAME
@@ -83,17 +79,6 @@ def kvantum_selector_path(dirs: TargetDirs) -> Path:
 def kvantum_paths(dirs: TargetDirs) -> dict[str, Path]:
     return {"kvantum_selector": kvantum_selector_path(dirs)}
 
-
-def write_qbittorrent(settings: dict, dirs: TargetDirs) -> list[Path]:
-    qb_cfg = (settings.get("apps") or {}).get("qbittorrent") or {"enabled": True}
-    target = qbittorrent_path(dirs)
-    if not qb_cfg.get("enabled", True):
-        if target.exists():
-            target.unlink()
-            return [target]
-        return []
-    written_path = qbittorrent_theme(settings, dirs)
-    return [written_path] if written_path is not None else []
 
 def generated_paths(dirs: TargetDirs) -> dict[str, Path]:
     paths = {
@@ -214,7 +199,6 @@ def backup_targets(dirs: TargetDirs) -> None:
         **swaync_paths(dirs),
         **neovim_paths(dirs),
         **gtklock_paths(dirs),
-        **qbittorrent_paths(dirs),
         **kvantum_paths(dirs),
     }.items():
         if path.exists():
@@ -241,7 +225,6 @@ def restore_backup(dirs: TargetDirs) -> int:
         **swaync_paths(dirs),
         **neovim_paths(dirs),
         **gtklock_paths(dirs),
-        **qbittorrent_paths(dirs),
         **kvantum_paths(dirs),
     }.items():
         saved = BACKUP_DIR / key
@@ -688,7 +671,6 @@ def generate(
     written.extend(write_swaync(settings, dirs))
     written.extend(write_neovim(settings, dirs))
     written.extend(write_gtklock(settings, dirs))
-    written.extend(write_qbittorrent(settings, dirs))
     written.extend(write_gtk_theme(settings, dirs))
     written.extend(write_kvantum(settings, dirs))
     written.extend(write_system_stage(settings, dirs, revision))

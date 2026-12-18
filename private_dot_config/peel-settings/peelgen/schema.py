@@ -86,7 +86,7 @@ SCHEME_PREFERS = [
     "closest-to-fallback",
 ]
 DEFAULTS = {
-    "version": 3,
+    "version": 4,
     "colors": {
         "primary": "#c50ed2",
         "secondary": "#00e8c6",
@@ -178,7 +178,6 @@ DEFAULTS = {
         "yazi": {"enabled": True},
         "nvim": {"enabled": True, "transparent": True},
         "copyq": {"enabled": True, "accent": "primary"},
-        "qbittorrent": {"enabled": True, "accent": "primary"},
         "kvantum": {"enabled": True},
         "floorp": {"enabled": True, "profile": "", "accent": "primary"},
         "gtklock": {"enabled": True},
@@ -220,10 +219,6 @@ class TargetDirs:
     nvim: Path = field(default_factory=lambda: Path.home() / ".config/nvim")
     copyq: Path = field(default_factory=lambda: Path.home() / ".config/copyq")
     swaync: Path = field(default_factory=lambda: Path.home() / ".config/swaync")
-    qbittorrent: Path = field(
-        default_factory=lambda: Path.home()
-        / ".local/share/qBittorrent/themes/peel.qbtheme"
-    )
     kvantum: Path = field(default_factory=lambda: Path.home() / ".config/Kvantum")
     gtklock: Path = field(default_factory=lambda: Path.home() / ".config/gtklock")
     themes: Path = field(default_factory=lambda: Path.home() / ".local/share/themes")
@@ -380,7 +375,7 @@ def _modules_from_layouts(monitors: list[dict]) -> dict[str, bool]:
 
 
 def sanitize(settings: dict) -> dict:
-    clean = {"version": 3}
+    clean = {"version": 4}
 
     colors = settings.get("colors") or {}
     clean["colors"] = {
@@ -455,17 +450,8 @@ def sanitize(settings: dict) -> dict:
     raw_strata = raw_apps.get("strata") or {}
     raw_gtk = raw_apps.get("gtk") or {}
     raw_nvim = raw_apps.get("nvim") or {}
-    raw_qbittorrent = raw_apps.get("qbittorrent") or {}
     raw_kvantum = raw_apps.get("kvantum") or {}
     clean["apps"] = {
-        "qbittorrent": {
-            "enabled": bool(raw_qbittorrent.get("enabled", True)),
-            "accent": (
-                "secondary"
-                if raw_qbittorrent.get("accent") == "secondary"
-                else "primary"
-            ),
-        },
         "kvantum": {
             "enabled": bool(raw_kvantum.get("enabled", True)),
         },

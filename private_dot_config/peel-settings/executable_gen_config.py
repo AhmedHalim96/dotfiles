@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate Peel Settings fragments for eww, Mango, kitty, fuzzel, Strata,
-CopyQ, qBittorrent, Yazi, SwayNC, Neovim/LazyVim and Floorp.
+CopyQ, Yazi, SwayNC, Neovim/LazyVim and Floorp.
 
 One shared palette drives every target. Generated files are written atomically;
 hand-written configuration only ever receives a single, marker-tagged
@@ -17,7 +17,6 @@ include/source/theme line the first time.
     ~/.config/nvim/colors/peel.lua
     ~/.config/nvim/plugin/peel-theme.lua
     ~/.config/copyq/themes/peel.ini
-    ~/.local/share/qBittorrent/themes/peel.qbtheme
     ~/.config/Kvantum/Peel/
     ~/.config/Kvantum/kvantum.kvconfig
     ~/.config/swaync/style.css
@@ -155,14 +154,6 @@ from peelgen.outputs import (  # noqa: F401
     write_swaync,
     write_system_stage,
 )
-
-from peelgen.generators.qbittorrent import (  # noqa: F401
-    qbittorrent_config_json,
-    qbittorrent_path,
-    qbittorrent_stylesheet,
-    qbittorrent_theme,
-)
-
 from peelgen.schema import (  # noqa: F401
     COLOR_VARS,
     DEFAULTS,

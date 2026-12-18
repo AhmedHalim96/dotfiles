@@ -24,12 +24,6 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--yazi-dir", type=Path, default=TargetDirs().yazi)
     parser.add_argument("--nvim-dir", type=Path, default=TargetDirs().nvim)
     parser.add_argument("--copyq-dir", type=Path, default=TargetDirs().copyq)
-    parser.add_argument(
-        "--qbittorrent-theme",
-        type=Path,
-        default=TargetDirs().qbittorrent,
-        help="output .qbtheme path (or directory)",
-    )
     parser.add_argument("--kvantum-dir", type=Path, default=TargetDirs().kvantum)
     parser.add_argument("--swaync-dir", type=Path, default=TargetDirs().swaync)
     parser.add_argument("--gtklock-dir", type=Path, default=TargetDirs().gtklock)
@@ -81,7 +75,6 @@ def main(argv: list[str]) -> int:
         yazi=args.yazi_dir.expanduser(),
         nvim=args.nvim_dir.expanduser(),
         copyq=args.copyq_dir.expanduser(),
-        qbittorrent=args.qbittorrent_theme.expanduser(),
         kvantum=args.kvantum_dir.expanduser(),
         swaync=args.swaync_dir.expanduser(),
         gtklock=args.gtklock_dir.expanduser(),

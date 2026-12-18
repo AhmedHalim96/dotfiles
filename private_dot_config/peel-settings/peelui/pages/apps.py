@@ -1,5 +1,5 @@
 """The Apps tab: kitty, fuzzel, Yazi, CopyQ, SwayNC, Strata, GTK, Kvantum,
-gtklock, SDDM, Limine, Floorp and qBittorrent."""
+gtklock, SDDM, Limine and Floorp."""
 
 from __future__ import annotations
 
@@ -34,7 +34,6 @@ class AppsPageMixin:
                 self.build_sddm_group(),
                 self.build_limine_group(),
                 self.build_floorp_group(),
-                self.build_qbittorrent_group(),
             ]
         )
 
@@ -536,39 +535,6 @@ class AppsPageMixin:
         group.add(profile_row)
         return group
 
-    def build_qbittorrent_group(self):
-        group = Adw.PreferencesGroup(
-            title="qBittorrent",
-            description=(
-                "Compiles peel.qbtheme with rcc. Enable “Use custom UI theme” "
-                "in qBittorrent once and pick this file; restart it to reload."
-            ),
-        )
-        qb = self.settings["apps"].get("qbittorrent") or {"accent": "primary"}
-
-        self.qbittorrent_switch = Adw.SwitchRow(
-            title="Use Peel theme",
-            subtitle="Writes ~/.local/share/qBittorrent/themes/peel.qbtheme",
-        )
-        self.qbittorrent_switch.connect(
-            "notify::active", lambda *_: self.mark_dirty("apps")
-        )
-        group.add(self.qbittorrent_switch)
-
-        accent_row = Adw.ActionRow(
-            title="Accent", subtitle="Selection highlight and active controls"
-        )
-        self.qbittorrent_accent_dropdown = make_dropdown(
-            ["Primary", "Secondary"],
-            "Primary" if qb.get("accent", "primary") == "primary" else "Secondary",
-        )
-        self.qbittorrent_accent_dropdown.connect(
-            "notify::selected", lambda *_: self.mark_dirty("apps")
-        )
-        accent_row.add_suffix(self.qbittorrent_accent_dropdown)
-        group.add(accent_row)
-        return group
-
     # ---- Populate / Collect -----------------------------------------
 
     def populate_apps(self, settings: dict):
@@ -657,12 +623,6 @@ class AppsPageMixin:
             Path.home() / ".floorp", floorp.get("profile", "")
         )
         self.floorp_profile_label.set_text(profile.name if profile else "not found")
-
-        qb = settings["apps"].get("qbittorrent") or {}
-        self.qbittorrent_switch.set_active(bool(qb.get("enabled", True)))
-        self.qbittorrent_accent_dropdown.set_selected(
-            0 if qb.get("accent", "primary") == "primary" else 1
-        )
 
     def collect_apps(self, data: dict):
         gtk_generate = self.gtk_generate_switch.get_active()
@@ -757,11 +717,5 @@ class AppsPageMixin:
                 "border_radius": round(
                     self.swaync_number_rows["border_radius"].get_value()
                 ),
-            },
-            "qbittorrent": {
-                "enabled": self.qbittorrent_switch.get_active(),
-                "accent": "primary"
-                if self.qbittorrent_accent_dropdown.get_selected() == 0
-                else "secondary",
             },
         }

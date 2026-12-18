@@ -870,16 +870,6 @@ def validate_generated(
                     _validate_eww_layout_windows(settings, windows_text)
                 )
 
-    qb_theme = gen.qbittorrent_path(dirs)
-    if qb_theme.exists():
-        try:
-            if qb_theme.stat().st_size == 0:
-                errors.append("qBittorrent: peel.qbtheme is empty")
-            elif qb_theme.read_bytes()[:4] != b"qres":
-                errors.append("qBittorrent: peel.qbtheme is not a Qt resource file")
-        except OSError as exc:
-            errors.append(f"qBittorrent: {exc}")
-
     mango = shutil.which("mango")
     mango_config = dirs.mango / "config.conf"
     if mango and mango_config.exists():
