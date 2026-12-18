@@ -33,6 +33,9 @@
     }
   },
   "agent_servers": {
+    "gemini": {
+      "type": "registry"
+    },
     "vtcode": {
       "type": "registry"
     }
@@ -66,16 +69,17 @@
     "toggle_relative_line_numbers": false,
   },
   "agent": {
-    "button": false,
-    "default_profile": "write",
+    "button": true,
+    "default_profile": "ask",
     "inline_assistant_model": {
       "provider": "google",
       "model": "gemini-2.5-flash",
       "enable_thinking": false
     },
     "default_model": {
+      "effort": "medium",
       "provider": "google",
-      "model": "gemini-2.5-flash-lite",
+      "model": "gemini-3.5-flash",
       "enable_thinking": true
     },
     "dock": "right",
