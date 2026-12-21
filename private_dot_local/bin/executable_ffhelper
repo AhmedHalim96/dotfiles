@@ -12,7 +12,7 @@ import numpy as np
 
 GPU_ENCODERS = {
     "cpu": ("CPU (libx265)", "libx265", ["-c:v", "libx265", "-crf", "22", "-preset", "fast"]),
-    "nvenc": ("NVIDIA GPU (hevc_nvenc)", "hevc_nvenc", ["-c:v", "hevc_nvenc", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-preset", "p6"]),
+    "nvenc": ("NVIDIA GPU (hevc_nvenc)", "hevc_nvenc", ["-c:v", "hevc_nvenc", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-preset", "fast"]),
     "amf": ("AMD GPU (hevc_amf)", "hevc_amf", ["-c:v", "hevc_amf", "-quality", "balanced", "-rc", "cqp", "-qp_i", "23", "-qp_p", "23"]),
     "vaapi": ("Intel/Linux GPU (hevc_vaapi)", "hevc_vaapi", ["-c:v", "hevc_vaapi", "-qp", "24"]),
 }
