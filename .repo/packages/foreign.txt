@@ -54,7 +54,6 @@ python-spotipy
 qdirstat
 qimgv
 qt-heif-image-plugin
-rustdesk-bin
 sddm-astronaut-theme
 timeshift-autosnap
 ttf-joypixels
