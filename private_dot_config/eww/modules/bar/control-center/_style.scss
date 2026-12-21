@@ -738,13 +738,16 @@
 /* ------------------------------------------------------------
    Now playing (MPRIS)
    ------------------------------------------------------------ */
-.cc-mpris {
+.cc-mpris-wrap {
   margin-top: 12px;
-  padding: 8px 10px;
+}
+
+.cc-mpris {
   @include bar-card($bar-surface-faint, rgba($fg, 0.07), $bar-radius-xl);
   @include bar-motion;
 
   .cc-mpris-inner {
+    padding: 8px 10px;
     min-height: 44px;
   }
 
@@ -777,9 +780,9 @@
     color: $bar-text-muted;
   }
 
-  .cc-mpris-btn {
-    border-radius: $bar-radius-md;
+  .cc-mpris-btn-inner {
     padding: 5px 7px;
+    border-radius: $bar-radius-md;
     background-color: rgba($fg, 0.06);
     @include bar-motion;
 
@@ -787,27 +790,27 @@
       font-size: $bar-fs-md;
       color: $bar-text-soft;
     }
+  }
 
-    &:hover {
-      background-color: rgba($primary, 0.2);
+  .cc-mpris-btn:hover .cc-mpris-btn-inner {
+    background-color: rgba($primary, 0.2);
 
-      label {
-        color: $primary;
-      }
+    label {
+      color: $primary;
     }
+  }
 
-    &.play {
-      background-color: rgba($primary, 0.14);
-      border: 1px solid rgba($primary, 0.35);
+  .cc-mpris-btn.play .cc-mpris-btn-inner {
+    background-color: rgba($primary, 0.14);
+    border: 1px solid rgba($primary, 0.35);
 
-      label {
-        color: $primary;
-      }
-
-      &:hover {
-        background-color: rgba($primary, 0.24);
-      }
+    label {
+      color: $primary;
     }
+  }
+
+  .cc-mpris-btn.play:hover .cc-mpris-btn-inner {
+    background-color: rgba($primary, 0.24);
   }
 }
 
