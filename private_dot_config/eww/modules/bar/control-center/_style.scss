@@ -780,27 +780,25 @@
     color: $bar-text-muted;
   }
 
-  .cc-mpris-switch-inner {
-    padding: 4px 6px;
-    border-radius: $bar-radius-sm;
-    background-color: rgba($secondary, 0.1);
-    border: 1px solid rgba($secondary, 0.25);
-    @include bar-motion;
-
-    label {
-      font-size: $bar-fs-2xs;
-      font-weight: 700;
-      color: $bar-text-muted;
-    }
+  .cc-mpris-dot-hit {
+    padding: 2px;
   }
 
-  .cc-mpris-switch:hover .cc-mpris-switch-inner {
-    background-color: rgba($primary, 0.2);
-    border-color: rgba($primary, 0.4);
+  .cc-mpris-dot-pill {
+    min-width: 6px;
+    min-height: 6px;
+    border-radius: 99px;
+    background-color: rgba($fg, 0.22);
+    @include bar-motion;
+  }
 
-    label {
-      color: $primary;
-    }
+  .cc-mpris-dot:hover .cc-mpris-dot-pill {
+    background-color: rgba($primary, 0.65);
+  }
+
+  .cc-mpris-dot.active .cc-mpris-dot-pill {
+    min-width: 16px;
+    background-color: $primary;
   }
 
   .cc-mpris-btn-inner {

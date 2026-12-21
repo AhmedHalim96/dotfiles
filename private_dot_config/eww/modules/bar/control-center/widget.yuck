@@ -35,7 +35,7 @@
   `modules/bar/control-center/scripts/get-brightness.py`)
 
 ;; MPRIS Now Playing Listener
-(deflisten mpris :initial '{"visible": false, "status": "stopped", "title": "", "artist": "", "album": "", "art": "", "player": "", "index": 0, "count": 0}'
+(deflisten mpris :initial '{"visible": false, "status": "stopped", "title": "", "artist": "", "album": "", "art": "", "player": "", "index": 0, "count": 0, "dots": []}'
   `python3 modules/bar/control-center/scripts/get-mpris.py`)
 
 ;; Page index used by the stack:
@@ -459,40 +459,45 @@
 (defwidget cc_mpris_card []
   (box :class "cc-mpris-wrap" :visible {mpris.visible}
     (eventbox :class "cc-mpris ${mpris.status}"
-      (box :class "cc-mpris-inner" :orientation "h" :space-evenly false :spacing 10 :valign "center"
-        (box :class "cc-mpris-art" :valign "center" :halign "center"
-          (image :class "cc-mpris-art-img" :path "${mpris.art}"
-                 :image-width 44 :image-height 44
-                 :visible {mpris.art != ""})
-          (label :class "cc-mpris-art-fallback" :text "󰎈"
-                 :visible {mpris.art == ""}))
-        (box :class "cc-mpris-meta" :orientation "v" :space-evenly false :spacing 1
-             :halign "start" :valign "center" :hexpand true
-          (label :class "cc-mpris-title" :text "${mpris.title}"
-                 :halign "start" :limit-width 26)
-          (label :class "cc-mpris-artist" :text "${mpris.artist}"
-                 :halign "start" :limit-width 26
-                 :visible {mpris.artist != ""}))
-        (eventbox :class "cc-mpris-switch" :visible {mpris.count > 1} :cursor "pointer"
-                  :tooltip "Switch player"
-                  :onclick "pkill -USR1 -f '^python3 modules/bar/control-center/scripts/get-mpris.py$'"
-          (box :class "cc-mpris-switch-inner"
-            (label :text "${mpris.index}/${mpris.count}")))
-        (box :class "cc-mpris-controls" :orientation "h" :space-evenly false
-             :spacing 4 :valign "center"
-          (eventbox :class "cc-mpris-btn" :cursor "pointer" :tooltip "Previous"
-                    :onclick "playerctl --player='${mpris.player}' previous"
-            (box :class "cc-mpris-btn-inner"
-              (label :text "󰒮")))
-          (eventbox :class "cc-mpris-btn play ${mpris.status}" :cursor "pointer"
-                    :tooltip "${mpris.status == 'playing' ? 'Pause' : 'Play'}"
-                    :onclick "playerctl --player='${mpris.player}' play-pause"
-            (box :class "cc-mpris-btn-inner"
-              (label :text "${mpris.status == 'playing' ? '󰏤' : '󰐊'}")))
-          (eventbox :class "cc-mpris-btn" :cursor "pointer" :tooltip "Next"
-                    :onclick "playerctl --player='${mpris.player}' next"
-            (box :class "cc-mpris-btn-inner"
-              (label :text "󰒭"))))))))
+      (box :class "cc-mpris-inner" :orientation "v" :space-evenly false :spacing 8
+        (box :class "cc-mpris-row" :orientation "h" :space-evenly false :spacing 10 :valign "center"
+          (box :class "cc-mpris-art" :valign "center" :halign "center"
+            (image :class "cc-mpris-art-img"
+                   :path "${mpris.art != '' ? mpris.art : 'modules/bar/control-center/assets/blank.png'}"
+                   :image-width 44 :image-height 44
+                   :visible {mpris.art != ""})
+            (label :class "cc-mpris-art-fallback" :text "󰎈"
+                   :visible {mpris.art == ""}))
+          (box :class "cc-mpris-meta" :orientation "v" :space-evenly false :spacing 1
+               :halign "start" :valign "center" :hexpand true
+            (label :class "cc-mpris-title" :text "${mpris.title}"
+                   :halign "start" :limit-width 26)
+            (label :class "cc-mpris-artist" :text "${mpris.artist}"
+                   :halign "start" :limit-width 26
+                   :visible {mpris.artist != ""}))
+          (box :class "cc-mpris-controls" :orientation "h" :space-evenly false
+               :spacing 4 :valign "center"
+            (eventbox :class "cc-mpris-btn" :cursor "pointer" :tooltip "Previous"
+                      :onclick "playerctl --player='${mpris.player}' previous"
+              (box :class "cc-mpris-btn-inner"
+                (label :text "󰒮")))
+            (eventbox :class "cc-mpris-btn play ${mpris.status}" :cursor "pointer"
+                      :tooltip "${mpris.status == 'playing' ? 'Pause' : 'Play'}"
+                      :onclick "playerctl --player='${mpris.player}' play-pause"
+              (box :class "cc-mpris-btn-inner"
+                (label :text "${mpris.status == 'playing' ? '󰏤' : '󰐊'}")))
+            (eventbox :class "cc-mpris-btn" :cursor "pointer" :tooltip "Next"
+                      :onclick "playerctl --player='${mpris.player}' next"
+              (box :class "cc-mpris-btn-inner"
+                (label :text "󰒭")))))
+        (box :class "cc-mpris-dots" :orientation "h" :halign "center" :space-evenly false
+             :spacing 2 :visible {mpris.count > 1}
+          (for dot in {mpris.dots}
+            (eventbox :class "cc-mpris-dot ${dot.active ? 'active' : ''}"
+                      :cursor "pointer" :tooltip "Player ${dot.number}"
+                      :onclick "~/.config/eww/modules/bar/control-center/scripts/mpris-select ${dot.index}"
+              (box :class "cc-mpris-dot-hit"
+                (box :class "cc-mpris-dot-pill")))))))))
 
 ;; ------------------------------------------------------------
 ;; Root panel

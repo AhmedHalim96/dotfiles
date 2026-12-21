@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Select a player in the control-center MPRIS card by its 0-based dot index.
+set -u
+
+index="${1:-}"
+[[ "$index" =~ ^[0-9]+$ ]] || exit 1
+
+pid=$(pgrep -f '^python3 modules/bar/control-center/scripts/get-mpris.py$' | head -n 1)
+[ -n "${pid:-}" ] || exit 0
+
+kill -s "RTMIN+${index}" "$pid" 2>/dev/null || true

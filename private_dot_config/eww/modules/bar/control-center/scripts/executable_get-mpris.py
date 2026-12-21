@@ -24,6 +24,8 @@ PLAYER_IFACE = "org.mpris.MediaPlayer2.Player"
 PLAYER_PATH = "/org/mpris/MediaPlayer2"
 # playerctld mirrors the active player; ignore it so tracks are not listed twice.
 IGNORED_PLAYERS = {"org.mpris.MediaPlayer2.playerctld"}
+# Dot clicks select a player with SIGRTMIN + index.
+MAX_SELECTABLE_PLAYERS = 16
 
 EMPTY_STATE = {
     "visible": False,
@@ -35,6 +37,7 @@ EMPTY_STATE = {
     "player": "",
     "index": 0,
     "count": 0,
+    "dots": [],
 }
 
 
@@ -166,6 +169,10 @@ class MprisMonitor:
         state = dict(candidates[index][2])
         state["index"] = index + 1
         state["count"] = len(candidates)
+        state["dots"] = [
+            {"index": i, "number": i + 1, "active": i == index}
+            for i in range(len(candidates))
+        ]
         return state
 
     def _emit(self):
@@ -174,13 +181,11 @@ class MprisMonitor:
             print(json.dumps(state), flush=True)
             self.last_state = state
 
-    def _cycle(self):
+    def _select(self, index: int):
         candidates = self._candidates()
-        if len(candidates) < 2:
-            return
-        index = self._selected_index(candidates)
-        self.pinned_player = candidates[(index + 1) % len(candidates)][1]
-        self._emit()
+        if 0 <= index < len(candidates):
+            self.pinned_player = candidates[index][1]
+            self._emit()
 
     async def _refresh(self):
         names = await self._list_players()
@@ -258,7 +263,9 @@ class MprisMonitor:
                 )
             )
         self.bus.add_message_handler(self._handle_message)
-        asyncio.get_running_loop().add_signal_handler(signal.SIGUSR1, self._cycle)
+        loop = asyncio.get_running_loop()
+        for index in range(MAX_SELECTABLE_PLAYERS):
+            loop.add_signal_handler(int(signal.SIGRTMIN) + index, self._select, index)
         await self._refresh()
         asyncio.create_task(self._worker())
         await asyncio.Future()
