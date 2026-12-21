@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import curses
+from datetime import date
 import glob
 import json
 import os
@@ -318,7 +319,7 @@ def build_ffmpeg_command(
 
     cmd += build_audio_args(remove_audio, speed_factor, norm_pct)
 
-    out_path = input_path.rsplit(".", 1)[0] + "_processed.mp4"
+    out_path = f"{input_path.rsplit('.', 1)[0]}_processed_at_{date.today()}.mp4"
     cmd += GPU_ENCODERS[encoder_key][2] + [out_path]
     return cmd, out_path
 
