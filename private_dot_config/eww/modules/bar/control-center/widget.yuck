@@ -34,6 +34,10 @@
 (deflisten brightness :initial '{"pct": 100, "icon": "󰃠", "color": "#FFEA00"}'
   `modules/bar/control-center/scripts/get-brightness.py`)
 
+;; MPRIS Now Playing Listener
+(deflisten mpris :initial '{"visible": false, "status": "stopped", "title": "", "artist": "", "album": "", "art": "", "player": ""}'
+  `python3 modules/bar/control-center/scripts/get-mpris.py`)
+
 ;; Page index used by the stack:
 ;; 0 home | 1 wifi | 2 bluetooth | 3 sound
 ;; 4 brightness | 5 battery | 6 notifications | 7 power
@@ -450,6 +454,38 @@
 
 
 ;; ------------------------------------------------------------
+;; Now playing (MPRIS)
+;; ------------------------------------------------------------
+(defwidget cc_mpris_card []
+  (eventbox :class "cc-mpris ${mpris.status}" :visible {mpris.visible}
+    (box :class "cc-mpris-inner" :orientation "h" :space-evenly false :spacing 10 :valign "center"
+      (box :class "cc-mpris-art" :valign "center" :halign "center"
+        (image :class "cc-mpris-art-img" :path "${mpris.art}"
+               :image-width 44 :image-height 44
+               :visible {mpris.art != ""})
+        (label :class "cc-mpris-art-fallback" :text "󰎈"
+               :visible {mpris.art == ""}))
+      (box :class "cc-mpris-meta" :orientation "v" :space-evenly false :spacing 1
+           :halign "start" :valign "center" :hexpand true
+        (label :class "cc-mpris-title" :text "${mpris.title}"
+               :halign "start" :limit-width 26)
+        (label :class "cc-mpris-artist" :text "${mpris.artist}"
+               :halign "start" :limit-width 26
+               :visible {mpris.artist != ""}))
+      (box :class "cc-mpris-controls" :orientation "h" :space-evenly false
+           :spacing 4 :valign "center"
+        (eventbox :class "cc-mpris-btn" :cursor "pointer" :tooltip "Previous"
+                  :onclick "playerctl --player='${mpris.player}' previous"
+          (label :text "󰒮"))
+        (eventbox :class "cc-mpris-btn play ${mpris.status}" :cursor "pointer"
+                  :tooltip "${mpris.status == 'playing' ? 'Pause' : 'Play'}"
+                  :onclick "playerctl --player='${mpris.player}' play-pause"
+          (label :text "${mpris.status == 'playing' ? '󰏤' : '󰐊'}"))
+        (eventbox :class "cc-mpris-btn" :cursor "pointer" :tooltip "Next"
+                  :onclick "playerctl --player='${mpris.player}' next"
+          (label :text "󰒭"))))))
+
+;; ------------------------------------------------------------
 ;; Root panel
 ;; ------------------------------------------------------------
 (defwidget control_center_widget [mon_id]
@@ -462,7 +498,8 @@
       (cc_brightness_page :mon_id mon_id)
       (cc_battery_page :mon_id mon_id)
       (cc_notifications_page :mon_id mon_id)
-      (cc_power_page :mon_id mon_id))))
+      (cc_power_page :mon_id mon_id))
+    (cc_mpris_card)))
 
 ;; ------------------------------------------------------------
 ;; Bar indicator

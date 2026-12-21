@@ -736,6 +736,82 @@
 }
 
 /* ------------------------------------------------------------
+   Now playing (MPRIS)
+   ------------------------------------------------------------ */
+.cc-mpris {
+  margin-top: 12px;
+  padding: 8px 10px;
+  @include bar-card($bar-surface-faint, rgba($fg, 0.07), $bar-radius-xl);
+  @include bar-motion;
+
+  .cc-mpris-inner {
+    min-height: 44px;
+  }
+
+  .cc-mpris-art {
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: $bar-radius-md;
+    background-color: rgba($primary, 0.12);
+    border: 1px solid rgba($primary, 0.28);
+  }
+
+  .cc-mpris-art-img {
+    border-radius: $bar-radius-md;
+  }
+
+  .cc-mpris-art-fallback {
+    font-size: $bar-fs-xl;
+    color: rgba($primary, 0.85);
+  }
+
+  .cc-mpris-title {
+    font-size: $bar-fs-sm;
+    font-weight: 700;
+    color: $fg;
+  }
+
+  .cc-mpris-artist {
+    font-size: $bar-fs-xs;
+    font-weight: 500;
+    color: $bar-text-muted;
+  }
+
+  .cc-mpris-btn {
+    border-radius: $bar-radius-md;
+    padding: 5px 7px;
+    background-color: rgba($fg, 0.06);
+    @include bar-motion;
+
+    label {
+      font-size: $bar-fs-md;
+      color: $bar-text-soft;
+    }
+
+    &:hover {
+      background-color: rgba($primary, 0.2);
+
+      label {
+        color: $primary;
+      }
+    }
+
+    &.play {
+      background-color: rgba($primary, 0.14);
+      border: 1px solid rgba($primary, 0.35);
+
+      label {
+        color: $primary;
+      }
+
+      &:hover {
+        background-color: rgba($primary, 0.24);
+      }
+    }
+  }
+}
+
+/* ------------------------------------------------------------
    Reused widgets inside the panel
    ------------------------------------------------------------ */
 .cc-panel {
