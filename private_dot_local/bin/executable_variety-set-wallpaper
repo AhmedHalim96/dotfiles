@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Variety wallpaper setter for MangoWC (wlroots + awww).
+# Point Variety's `set_wallpaper_script` in ~/.config/variety/variety.conf here.
+# Variety passes: $1 final image, $2 auto|manual|refresh, $3 original, $4 display mode.
+set -u
+
+WP=$1
+
+if pgrep -x awww-daemon >/dev/null 2>&1; then
+    exec awww img "$WP" \
+        --transition-type wipe \
+        --transition-angle 135 \
+        --transition-duration 1.5 \
+        --transition-fps 144 \
+        --transition-bezier .42,0,.58,1 \
+        --transition-step 10
+fi
+
+# Fallback if awww-daemon is not up (e.g. early login): stock Variety script.
+exec "$HOME/.config/variety/scripts/set_wallpaper" "$@"
