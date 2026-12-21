@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from this import s
 import cv2
 import numpy as np
 
@@ -319,7 +320,7 @@ def build_ffmpeg_command(
 
     cmd += build_audio_args(remove_audio, speed_factor, norm_pct)
 
-    out_path = f"{input_path.rsplit('.', 1)[0]}_processed_at_{date.today()}.mp4"
+    out_path = f"{input_path.rsplit('.', 1)[0]}_processed_{encoder_key}_{speed_factor}.mp4"
     cmd += GPU_ENCODERS[encoder_key][2] + [out_path]
     return cmd, out_path
 
