@@ -35,7 +35,7 @@
   `modules/bar/control-center/scripts/get-brightness.py`)
 
 ;; MPRIS Now Playing Listener
-(deflisten mpris :initial '{"visible": false, "status": "stopped", "title": "", "artist": "", "album": "", "art": "", "player": ""}'
+(deflisten mpris :initial '{"visible": false, "status": "stopped", "title": "", "artist": "", "album": "", "art": "", "player": "", "index": 0, "count": 0}'
   `python3 modules/bar/control-center/scripts/get-mpris.py`)
 
 ;; Page index used by the stack:
@@ -473,6 +473,11 @@
           (label :class "cc-mpris-artist" :text "${mpris.artist}"
                  :halign "start" :limit-width 26
                  :visible {mpris.artist != ""}))
+        (eventbox :class "cc-mpris-switch" :visible {mpris.count > 1} :cursor "pointer"
+                  :tooltip "Switch player"
+                  :onclick "pkill -USR1 -f '^python3 modules/bar/control-center/scripts/get-mpris.py$'"
+          (box :class "cc-mpris-switch-inner"
+            (label :text "${mpris.index}/${mpris.count}")))
         (box :class "cc-mpris-controls" :orientation "h" :space-evenly false
              :spacing 4 :valign "center"
           (eventbox :class "cc-mpris-btn" :cursor "pointer" :tooltip "Previous"

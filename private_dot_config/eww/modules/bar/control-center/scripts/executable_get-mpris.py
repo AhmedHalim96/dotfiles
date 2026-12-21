@@ -4,6 +4,7 @@
 import asyncio
 import json
 import os
+import signal
 import sys
 import typing
 import urllib.parse
@@ -32,6 +33,8 @@ EMPTY_STATE = {
     "album": "",
     "art": "",
     "player": "",
+    "index": 0,
+    "count": 0,
 }
 
 
@@ -65,6 +68,8 @@ class MprisMonitor:
         self.players = {}
         self.last_state = None
         self.queue = asyncio.Queue()
+        # Set only after the switcher is used; None means "first playing".
+        self.pinned_player = None
 
     async def _call(self, message: Message):
         reply = await self.bus.call(message)
@@ -105,7 +110,7 @@ class MprisMonitor:
             return None
         return unwrap(body[0]) or {}
 
-    def _build_state(self) -> dict:
+    def _candidates(self) -> list[tuple[int, str, dict]]:
         candidates = []
         for name, props in self.players.items():
             status = str(props.get("PlaybackStatus") or "Stopped")
@@ -140,11 +145,28 @@ class MprisMonitor:
                     },
                 )
             )
-
-        if not candidates:
-            return dict(EMPTY_STATE)
         candidates.sort(key=lambda item: (item[0], item[1]))
-        return candidates[0][2]
+        return candidates
+
+    def _selected_index(self, candidates: list[tuple[int, str, dict]]) -> int:
+        if self.pinned_player:
+            for index, (_, name, _) in enumerate(candidates):
+                if name == self.pinned_player:
+                    return index
+            # Pinned player stopped or disappeared; fall back to the default.
+            self.pinned_player = None
+        return 0
+
+    def _build_state(self) -> dict:
+        candidates = self._candidates()
+        if not candidates:
+            self.pinned_player = None
+            return dict(EMPTY_STATE)
+        index = self._selected_index(candidates)
+        state = dict(candidates[index][2])
+        state["index"] = index + 1
+        state["count"] = len(candidates)
+        return state
 
     def _emit(self):
         state = self._build_state()
@@ -152,10 +174,20 @@ class MprisMonitor:
             print(json.dumps(state), flush=True)
             self.last_state = state
 
+    def _cycle(self):
+        candidates = self._candidates()
+        if len(candidates) < 2:
+            return
+        index = self._selected_index(candidates)
+        self.pinned_player = candidates[(index + 1) % len(candidates)][1]
+        self._emit()
+
     async def _refresh(self):
         names = await self._list_players()
         for stale in [name for name in self.players if name not in names]:
             del self.players[stale]
+            if self.pinned_player == stale:
+                self.pinned_player = None
         for name in names:
             try:
                 props = await self._get_player(name)
@@ -163,6 +195,8 @@ class MprisMonitor:
                 props = None
             if props is None:
                 self.players.pop(name, None)
+                if self.pinned_player == name:
+                    self.pinned_player = None
             else:
                 self.players[name] = props
         self._emit()
@@ -224,6 +258,7 @@ class MprisMonitor:
                 )
             )
         self.bus.add_message_handler(self._handle_message)
+        asyncio.get_running_loop().add_signal_handler(signal.SIGUSR1, self._cycle)
         await self._refresh()
         asyncio.create_task(self._worker())
         await asyncio.Future()

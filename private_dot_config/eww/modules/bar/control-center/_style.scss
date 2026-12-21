@@ -780,6 +780,29 @@
     color: $bar-text-muted;
   }
 
+  .cc-mpris-switch-inner {
+    padding: 4px 6px;
+    border-radius: $bar-radius-sm;
+    background-color: rgba($secondary, 0.1);
+    border: 1px solid rgba($secondary, 0.25);
+    @include bar-motion;
+
+    label {
+      font-size: $bar-fs-2xs;
+      font-weight: 700;
+      color: $bar-text-muted;
+    }
+  }
+
+  .cc-mpris-switch:hover .cc-mpris-switch-inner {
+    background-color: rgba($primary, 0.2);
+    border-color: rgba($primary, 0.4);
+
+    label {
+      color: $primary;
+    }
+  }
+
   .cc-mpris-btn-inner {
     padding: 5px 7px;
     border-radius: $bar-radius-md;
