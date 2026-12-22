@@ -35,7 +35,7 @@
   `modules/bar/control-center/scripts/get-brightness.py`)
 
 ;; MPRIS Now Playing Listener
-(deflisten mpris :initial '{"visible": false, "status": "stopped", "title": "", "artist": "", "album": "", "art": "", "player": "", "index": 0, "count": 0, "dots": []}'
+(deflisten mpris :initial '{"visible": false, "status": "stopped", "title": "", "artist": "", "album": "", "art": "", "player": "", "player_icon": "󰎈", "shuffle": false, "loop": "None", "can_seek": false, "position": 0.0, "length": 0.0, "position_text": "0:00", "length_text": "0:00", "index": 0, "count": 0, "dots": []}'
   `python3 modules/bar/control-center/scripts/get-mpris.py`)
 
 ;; Page index used by the stack:
@@ -187,6 +187,9 @@
                  :active "${swaync.dnd ? 'active' : swaync.count > 0 ? 'on' : ''}"
                  :onclick "eww update cc_page_index=6"
                  :onright "swaync-client -d -sw")))
+
+    ;; Now playing at the bottom of the home page
+    (cc_mpris_card)
     ))
 
 (defwidget cc_wifi_page [mon_id]
@@ -316,6 +319,9 @@
   (box :class "cc-page" :orientation "v" :space-evenly false :spacing 12
     (cc_page_header :icon "${audio.is_muted ? '󰝟' : '󰕾'}" :title "Sound"
                     :sub "${audio.active_sink}")
+
+    ;; Now playing at the top of the sound page
+    (cc_mpris_card)
 
     (box :class "cc-slider-block" :orientation "v" :space-evenly false :spacing 6
       (box :space-evenly false :spacing 8 :valign "center"
@@ -461,13 +467,16 @@
     (eventbox :class "cc-mpris ${mpris.status}"
       (box :class "cc-mpris-inner" :orientation "v" :space-evenly false :spacing 8
         (box :class "cc-mpris-row" :orientation "h" :space-evenly false :spacing 10 :valign "center"
-          (box :class "cc-mpris-art" :valign "center" :halign "center"
-            (image :class "cc-mpris-art-img"
-                   :path "${mpris.art != '' ? mpris.art : 'modules/bar/control-center/assets/blank.png'}"
-                   :image-width 44 :image-height 44
-                   :visible {mpris.art != ""})
-            (label :class "cc-mpris-art-fallback" :text "󰎈"
-                   :visible {mpris.art == ""}))
+          (overlay :class "cc-mpris-art"
+            (box :class "cc-mpris-art-main" :halign "center" :valign "center"
+              (image :class "cc-mpris-art-img"
+                     :path "${mpris.art != '' ? mpris.art : 'modules/bar/control-center/assets/blank.png'}"
+                     :image-width 44 :image-height 44
+                     :visible {mpris.art != ""})
+              (label :class "cc-mpris-art-fallback" :text "󰎈"
+                     :visible {mpris.art == ""}))
+            (box :class "cc-mpris-player-badge" :halign "end" :valign "end"
+              (label :class "cc-mpris-player-icon" :text "${mpris.player_icon}")))
           (box :class "cc-mpris-meta" :orientation "v" :space-evenly false :spacing 1
                :halign "start" :valign "center" :hexpand true
             (label :class "cc-mpris-title" :text "${mpris.title}"
@@ -490,14 +499,41 @@
                       :onclick "playerctl --player='${mpris.player}' next"
               (box :class "cc-mpris-btn-inner"
                 (label :text "󰒭")))))
-        (box :class "cc-mpris-dots" :orientation "h" :halign "center" :space-evenly false
-             :spacing 2 :visible {mpris.count > 1}
-          (for dot in {mpris.dots}
-            (eventbox :class "cc-mpris-dot ${mpris.index == dot.number ? 'active' : ''}"
-                      :cursor "pointer" :tooltip "Player ${dot.number}"
-                      :onclick "~/.config/eww/modules/bar/control-center/scripts/mpris-select ${dot.index}"
-              (box :class "cc-mpris-dot-hit"
-                (box :class "cc-mpris-dot-pill")))))))))
+        (box :class "cc-mpris-progress" :orientation "v" :space-evenly false :spacing 2
+          (scale :class "cc-mpris-seek"
+                 :value {mpris.position}
+                 :min 0
+                 :max {mpris.length > 0 ? mpris.length : 1}
+                 :active {mpris.can_seek}
+                 :draw-value false
+                 :round-digits 0
+                 :timeout "500ms"
+                 :onchange "playerctl --player='${mpris.player}' position {}")
+          (box :class "cc-mpris-times" :space-evenly false
+            (label :class "cc-mpris-time" :text "${mpris.position_text}")
+            (box :hexpand true)
+            (label :class "cc-mpris-time" :text "${mpris.length_text}")))
+        (box :class "cc-mpris-footer" :orientation "h" :space-evenly false :valign "center" :spacing 6
+          (eventbox :class "cc-mpris-btn cc-mpris-mode ${mpris.shuffle ? 'active' : ''}"
+                    :cursor "pointer" :tooltip "Shuffle"
+                    :onclick "playerctl --player='${mpris.player}' shuffle Toggle"
+            (box :class "cc-mpris-btn-inner"
+              (label :text "󰒝")))
+          (box :hexpand true :halign "center"
+            (box :class "cc-mpris-dots" :orientation "h" :halign "center" :space-evenly false
+                 :spacing 2 :visible {mpris.count > 1}
+              (for dot in {mpris.dots}
+                (eventbox :class "cc-mpris-dot ${mpris.index == dot.number ? 'active' : ''}"
+                          :cursor "pointer" :tooltip "${dot.name}" :valign "center"
+                          :onclick "~/.config/eww/modules/bar/control-center/scripts/mpris-select ${dot.index}"
+                  (box :class "cc-mpris-dot-hit" :valign "center"
+                    (box :class "cc-mpris-dot-pill" :valign "center"))))))
+          (eventbox :class "cc-mpris-btn cc-mpris-mode ${mpris.loop != 'None' ? 'active' : ''}"
+                    :cursor "pointer"
+                    :tooltip "${mpris.loop == 'Track' ? 'Repeat track' : (mpris.loop == 'Playlist' ? 'Repeat playlist' : 'Repeat off')}"
+                    :onclick "~/.config/eww/modules/bar/control-center/scripts/mpris-loop-next '${mpris.player}' '${mpris.loop}'"
+            (box :class "cc-mpris-btn-inner"
+              (label :text "${mpris.loop == 'Track' ? '󰑘' : '󰑖'}"))))))))
 
 ;; ------------------------------------------------------------
 ;; Root panel
@@ -512,8 +548,7 @@
       (cc_brightness_page :mon_id mon_id)
       (cc_battery_page :mon_id mon_id)
       (cc_notifications_page :mon_id mon_id)
-      (cc_power_page :mon_id mon_id))
-    (cc_mpris_card)))
+      (cc_power_page :mon_id mon_id))))
 
 ;; ------------------------------------------------------------
 ;; Bar indicator

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Cycle the control-center MPRIS repeat mode: None -> Playlist -> Track -> None.
+set -u
+
+player="${1:-}"
+current="${2:-None}"
+
+case "$current" in
+  None) next="Playlist" ;;
+  Playlist) next="Track" ;;
+  *) next="None" ;;
+esac
+
+if [ -n "$player" ]; then
+  exec playerctl --player="$player" loop "$next"
+fi
+exit 0

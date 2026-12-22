@@ -739,7 +739,7 @@
    Now playing (MPRIS)
    ------------------------------------------------------------ */
 .cc-mpris-wrap {
-  margin-top: 12px;
+  margin-top: 0;
 }
 
 .cc-mpris {
@@ -759,8 +759,28 @@
     border: 1px solid rgba($primary, 0.28);
   }
 
+  .cc-mpris-art-main {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   .cc-mpris-art-img {
     border-radius: $bar-radius-md;
+  }
+
+  .cc-mpris-player-badge {
+    min-width: 15px;
+    min-height: 15px;
+    margin: 1px;
+    padding: 1px;
+    border-radius: 99px;
+    background-color: rgba($surface-lowest, 0.96);
+    border: 1px solid rgba($fg, 0.22);
+
+    .cc-mpris-player-icon {
+      font-size: 11px;
+      color: $fg;
+    }
   }
 
   .cc-mpris-art-fallback {
@@ -778,6 +798,56 @@
     font-size: $bar-fs-xs;
     font-weight: 500;
     color: $bar-text-muted;
+  }
+
+  .cc-mpris-progress {
+    margin-top: -2px;
+  }
+
+  .cc-mpris-seek {
+    padding: 0;
+
+    trough {
+      min-height: 4px;
+      border-radius: 4px;
+      background-color: rgba($fg, 0.12);
+      border: none;
+    }
+
+    highlight {
+      border-radius: 4px;
+      background-color: $primary;
+    }
+
+    slider {
+      min-width: 10px;
+      min-height: 10px;
+      margin: -3px 0;
+      border-radius: 50%;
+      background-color: $fg;
+      border: 2px solid $primary;
+      @include bar-motion;
+    }
+
+    &:hover slider {
+      background-color: $primary;
+    }
+
+    &:disabled {
+      opacity: 0.45;
+    }
+  }
+
+  .cc-mpris-times {
+    .cc-mpris-time {
+      font-size: $bar-fs-2xs;
+      font-weight: 600;
+      color: $bar-text-muted;
+    }
+  }
+
+  .cc-mpris-footer {
+    margin-top: -2px;
   }
 
   .cc-mpris-dot-hit {
@@ -815,6 +885,22 @@
 
   .cc-mpris-btn:hover .cc-mpris-btn-inner {
     background-color: rgba($primary, 0.2);
+
+    label {
+      color: $primary;
+    }
+  }
+
+  .cc-mpris-mode .cc-mpris-btn-inner {
+    padding: 4px 6px;
+
+    label {
+      font-size: $bar-fs-sm;
+    }
+  }
+
+  .cc-mpris-mode.active .cc-mpris-btn-inner {
+    background-color: rgba($primary, 0.14);
 
     label {
       color: $primary;

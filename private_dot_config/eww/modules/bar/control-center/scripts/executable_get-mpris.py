@@ -2,6 +2,7 @@
 """Publish the active MPRIS media player as JSON for the control center."""
 
 import asyncio
+import hashlib
 import json
 import os
 import signal
@@ -9,6 +10,7 @@ import sys
 import time
 import typing
 import urllib.parse
+import urllib.request
 
 # Compatibility polyfill for Python 3.15+ (fixes dbus-next missing no_type_check_decorator)
 if not hasattr(typing, "no_type_check_decorator"):
@@ -34,6 +36,23 @@ SELECTION_FILE = os.path.join(STATE_DIR, "eww", "mpris-player")
 # hiding a player or resetting the card.
 STOP_GRACE = 0.8
 EMIT_DEBOUNCE = 0.18
+POSITION_INTERVAL = 1.0
+ART_CACHE_DIR = os.path.join(
+    os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+    "eww",
+    "mpris-art",
+)
+MAX_ART_BYTES = 5 * 1024 * 1024
+ART_FAILURE_TTL = 30.0
+PLAYER_ICONS = {
+    "spotify": "󰓇",
+    "firefox": "󰈹",
+    "firefox-esr": "󰈹",
+    "librewolf": "󰈹",
+    "vlc": "󰕼",
+    "mpv": "󰎁",
+}
+DEFAULT_PLAYER_ICON = "󰎈"
 
 EMPTY_STATE = {
     "visible": False,
@@ -43,10 +62,21 @@ EMPTY_STATE = {
     "album": "",
     "art": "",
     "player": "",
+    "player_icon": DEFAULT_PLAYER_ICON,
+    "shuffle": False,
+    "loop": "None",
+    "can_seek": False,
+    "position": 0.0,
+    "length": 0.0,
+    "position_text": "0:00",
+    "length_text": "0:00",
     "index": 0,
     "count": 0,
     "dots": [],
 }
+
+_ART_PATHS = {}
+_ART_FAILURES = {}
 
 
 def unwrap(value):
@@ -60,13 +90,99 @@ def unwrap(value):
     return value
 
 
-def art_to_path(url) -> str:
-    """Convert a file:// MPRIS art URL into a local path if it exists."""
-    if not isinstance(url, str) or not url.startswith("file://"):
+def format_track_time(seconds: float) -> str:
+    total = max(0, int(seconds))
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
+def player_icon(player_name: str) -> str:
+    base = player_name.split(".", 1)[0].lower()
+    return PLAYER_ICONS.get(base, DEFAULT_PLAYER_ICON)
+
+
+def fallback_player_name(name: str) -> str:
+    suffix = name[len(MPRIS_PREFIX):] if name.startswith(MPRIS_PREFIX) else name
+    base = suffix.split(".", 1)[0]
+    return base.replace("_", " ").replace("-", " ").strip().title() or name
+
+
+def _art_digest(url: str) -> str:
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()[:32]
+
+
+def _cached_art(url: str) -> str:
+    cached = _ART_PATHS.get(url)
+    if cached and os.path.isfile(cached):
+        return cached
+    digest = _art_digest(url)
+    for ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".img"):
+        path = os.path.join(ART_CACHE_DIR, digest + ext)
+        if os.path.isfile(path) and os.path.getsize(path) > 0:
+            _ART_PATHS[url] = path
+            return path
+    return ""
+
+
+def fetch_remote_art(url: str) -> str:
+    cached = _cached_art(url)
+    if cached:
+        return cached
+    now = time.monotonic()
+    if _ART_FAILURES.get(url, 0.0) > now:
         return ""
-    parsed = urllib.parse.urlparse(url)
-    path = urllib.parse.unquote(parsed.path)
-    return path if os.path.isfile(path) else ""
+    try:
+        request = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+                )
+            },
+        )
+        with urllib.request.urlopen(request, timeout=4) as response:
+            content_type = (response.headers.get_content_type() or "").lower()
+            data = response.read(MAX_ART_BYTES + 1)
+        if not data or len(data) > MAX_ART_BYTES:
+            raise ValueError("empty or oversized artwork")
+        ext = {
+            "image/jpeg": ".jpg",
+            "image/jpg": ".jpg",
+            "image/png": ".png",
+            "image/webp": ".webp",
+            "image/gif": ".gif",
+            "image/bmp": ".bmp",
+        }.get(content_type, ".img")
+        os.makedirs(ART_CACHE_DIR, exist_ok=True)
+        path = os.path.join(ART_CACHE_DIR, _art_digest(url) + ext)
+        temp_path = f"{path}.{os.getpid()}.tmp"
+        with open(temp_path, "wb") as output:
+            output.write(data)
+        os.replace(temp_path, path)
+        _ART_PATHS[url] = path
+        return path
+    except Exception as err:
+        _ART_FAILURES[url] = time.monotonic() + ART_FAILURE_TTL
+        sys.stderr.write(f"[get-mpris] artwork fetch failed: {err}\n")
+        sys.stderr.flush()
+        return ""
+
+
+def art_to_path(url) -> str:
+    """Resolve a local or remote MPRIS art URL to a cached local path."""
+    if not isinstance(url, str) or not url:
+        return ""
+    if url.startswith("file://"):
+        parsed = urllib.parse.urlparse(url)
+        path = urllib.parse.unquote(parsed.path)
+        return path if os.path.isfile(path) else ""
+    if url.startswith(("http://", "https://")):
+        return fetch_remote_art(url)
+    return ""
 
 
 def first_text(value: str) -> str:
@@ -77,6 +193,7 @@ class MprisMonitor:
     def __init__(self):
         self.bus = None
         self.players = {}
+        self.identities = {}
         self.last_state = None
         self.queue = asyncio.Queue()
         # Set only after the switcher is used; None means "first playing".
@@ -86,6 +203,7 @@ class MprisMonitor:
         self.stop_since = {}
         self.emit_handle = None
         self.expiry_handle = None
+        self.refresh_lock = asyncio.Lock()
 
     def _load_pinned(self):
         try:
@@ -156,6 +274,23 @@ class MprisMonitor:
             return None
         return unwrap(body[0]) or {}
 
+    async def _get_identity(self, name: str) -> str:
+        body = await self._call(
+            Message(
+                destination=name,
+                path=PLAYER_PATH,
+                interface="org.freedesktop.DBus.Properties",
+                member="Get",
+                signature="ss",
+                body=["org.mpris.MediaPlayer2", "Identity"],
+            )
+        )
+        if body:
+            value = unwrap(body[0])
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return fallback_player_name(name)
+
     def _candidates(self) -> list[tuple[str, dict]]:
         now = time.monotonic()
         candidates = []
@@ -180,6 +315,23 @@ class MprisMonitor:
                 artists = meta.get("xesam:artist") or []
                 if isinstance(artists, str):
                     artists = [artists]
+                try:
+                    length_us = float(meta.get("mpris:length") or 0)
+                except (TypeError, ValueError):
+                    length_us = 0.0
+                try:
+                    position_us = float(props.get("Position") or 0)
+                except (TypeError, ValueError):
+                    position_us = 0.0
+                length = max(0.0, length_us / 1_000_000.0)
+                position = max(0.0, position_us / 1_000_000.0)
+                if length > 0:
+                    position = min(position, length)
+                loop = str(props.get("LoopStatus") or "None")
+                if loop not in ("None", "Track", "Playlist"):
+                    loop = "None"
+                player = name[len(MPRIS_PREFIX):]
+                display_name = self.identities.get(name) or fallback_player_name(name)
                 base = {
                     "visible": True,
                     "status": status.lower(),
@@ -187,7 +339,16 @@ class MprisMonitor:
                     "artist": first_text(", ".join(str(a) for a in artists if a)),
                     "album": first_text(str(meta.get("xesam:album") or "")),
                     "art": art_to_path(meta.get("mpris:artUrl")),
-                    "player": name[len(MPRIS_PREFIX):],
+                    "player": player,
+                    "player_name": display_name,
+                    "player_icon": player_icon(player),
+                    "shuffle": bool(props.get("Shuffle")),
+                    "loop": loop,
+                    "can_seek": bool(props.get("CanSeek", False)),
+                    "position": int(position),
+                    "length": int(length),
+                    "position_text": format_track_time(position),
+                    "length_text": format_track_time(length),
                 }
                 self.last_good[name] = base
             elif name in self.last_good:
@@ -235,7 +396,12 @@ class MprisMonitor:
         state["index"] = index + 1
         state["count"] = len(candidates)
         state["dots"] = [
-            {"index": i, "number": i + 1} for i in range(len(candidates))
+            {
+                "index": i,
+                "number": i + 1,
+                "name": payload.get("player_name") or fallback_player_name(name),
+            }
+            for i, (name, payload) in enumerate(candidates)
         ]
         return state
 
@@ -285,27 +451,48 @@ class MprisMonitor:
             self._emit()
 
     async def _refresh(self, debounce: bool = True):
-        names = await self._list_players()
-        for stale in [name for name in self.players if name not in names]:
-            del self.players[stale]
-            self.last_good.pop(stale, None)
-            self.stop_since.pop(stale, None)
-            if self.pinned_player == stale:
-                self._set_pinned(None)
-        for name in names:
-            try:
-                props = await self._get_player(name)
-            except Exception:
-                props = None
-            if props is None:
-                # Keep the previous snapshot; the player may be mid-transition
-                # or shutting down, and NameOwnerChanged will clean it up.
-                continue
-            self.players[name] = props
+        async with self.refresh_lock:
+            names = await self._list_players()
+            for stale in [name for name in self.players if name not in names]:
+                del self.players[stale]
+                self.last_good.pop(stale, None)
+                self.stop_since.pop(stale, None)
+                self.identities.pop(stale, None)
+                if self.pinned_player == stale:
+                    self._set_pinned(None)
+            for name in names:
+                if name not in self.identities:
+                    try:
+                        self.identities[name] = await self._get_identity(name)
+                    except Exception:
+                        self.identities[name] = fallback_player_name(name)
+                try:
+                    props = await self._get_player(name)
+                except Exception:
+                    props = None
+                if props is None:
+                    # Keep the previous snapshot; the player may be mid-transition
+                    # or shutting down, and NameOwnerChanged will clean it up.
+                    continue
+                self.players[name] = props
         if debounce:
             self._schedule_emit()
         else:
             self._emit()
+
+    async def _position_ticker(self):
+        while True:
+            await asyncio.sleep(POSITION_INTERVAL)
+            if not any(
+                str(props.get("PlaybackStatus") or "") == "Playing"
+                for props in list(self.players.values())
+            ):
+                continue
+            try:
+                await self._refresh(debounce=False)
+            except Exception as err:
+                sys.stderr.write(f"[get-mpris] position tick error: {err}\n")
+                sys.stderr.flush()
 
     async def _worker(self):
         while True:
@@ -338,8 +525,21 @@ class MprisMonitor:
                         body[2] if len(body) > 2 and isinstance(body[2], list) else []
                     )
                     keys = set(changed) | set(invalidated)
-                    if keys & {"PlaybackStatus", "Metadata"}:
+                    if keys & {
+                        "PlaybackStatus",
+                        "Metadata",
+                        "Shuffle",
+                        "LoopStatus",
+                        "Position",
+                        "CanSeek",
+                    }:
                         self._schedule()
+            elif (
+                msg.interface == PLAYER_IFACE
+                and msg.member == "Seeked"
+                and msg.path == PLAYER_PATH
+            ):
+                self._schedule()
             elif (
                 msg.interface == "org.freedesktop.DBus"
                 and msg.member == "NameOwnerChanged"
@@ -358,6 +558,8 @@ class MprisMonitor:
             "member='PropertiesChanged',path='/org/mpris/MediaPlayer2'",
             "type='signal',interface='org.freedesktop.DBus',"
             "member='NameOwnerChanged',arg0namespace='org.mpris.MediaPlayer2'",
+            "type='signal',interface='org.mpris.MediaPlayer2.Player',"
+            "member='Seeked',path='/org/mpris/MediaPlayer2'",
         ):
             await self._call(
                 Message(
@@ -375,6 +577,7 @@ class MprisMonitor:
             loop.add_signal_handler(int(signal.SIGRTMIN) + index, self._select, index)
         await self._refresh(debounce=False)
         asyncio.create_task(self._worker())
+        asyncio.create_task(self._position_ticker())
         await asyncio.Future()
 
 
