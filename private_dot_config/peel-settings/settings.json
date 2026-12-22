@@ -99,7 +99,8 @@
     "monitor": "auto",
     "icon_size": 48,
     "autohide": true,
-    "hide_delay": 2.0,
+    "reveal_delay": 0.4,
+    "hide_delay": 1.5,
     "reveal_zone": 1,
     "opacity": 0.88,
     "magnify": true,
@@ -112,11 +113,15 @@
       },
       {
         "type": "app",
-        "id": "org.gnome.Nautilus.desktop"
+        "id": "kitty.desktop"
       },
       {
         "type": "app",
-        "id": "kitty.desktop"
+        "id": "io.github.lgse.Strata.desktop"
+      },
+      {
+        "type": "app",
+        "id": "smplayer.desktop"
       },
       {
         "type": "separator"
