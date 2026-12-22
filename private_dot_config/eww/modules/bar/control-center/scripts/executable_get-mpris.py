@@ -27,6 +27,9 @@ PLAYER_PATH = "/org/mpris/MediaPlayer2"
 IGNORED_PLAYERS = {"org.mpris.MediaPlayer2.playerctld"}
 # Dot clicks select a player with SIGRTMIN + index.
 MAX_SELECTABLE_PLAYERS = 16
+# Persist the user's selected player across control-center openings.
+STATE_DIR = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+SELECTION_FILE = os.path.join(STATE_DIR, "eww", "mpris-player")
 # Bridge brief Stopped/empty-metadata transitions (track changes) before
 # hiding a player or resetting the card.
 STOP_GRACE = 0.8
@@ -77,12 +80,42 @@ class MprisMonitor:
         self.last_state = None
         self.queue = asyncio.Queue()
         # Set only after the switcher is used; None means "first playing".
-        self.pinned_player = None
+        self.pinned_player = self._load_pinned()
         # Last complete metadata per player, used to bridge partial updates.
         self.last_good = {}
         self.stop_since = {}
         self.emit_handle = None
         self.expiry_handle = None
+
+    def _load_pinned(self):
+        try:
+            with open(SELECTION_FILE, encoding="utf-8") as state_file:
+                name = state_file.read().strip()
+        except OSError:
+            return None
+        if name.startswith(MPRIS_PREFIX) and name not in IGNORED_PLAYERS:
+            return name
+        return None
+
+    def _save_pinned(self):
+        try:
+            if self.pinned_player:
+                os.makedirs(os.path.dirname(SELECTION_FILE), exist_ok=True)
+                with open(SELECTION_FILE, "w", encoding="utf-8") as state_file:
+                    state_file.write(self.pinned_player + "\n")
+            else:
+                try:
+                    os.unlink(SELECTION_FILE)
+                except FileNotFoundError:
+                    pass
+        except OSError:
+            pass
+
+    def _set_pinned(self, name):
+        if name == self.pinned_player:
+            return
+        self.pinned_player = name
+        self._save_pinned()
 
     async def _call(self, message: Message):
         reply = await self.bus.call(message)
@@ -190,11 +223,11 @@ class MprisMonitor:
             props = self.players.get(self.pinned_player)
             status = str((props or {}).get("PlaybackStatus") or "Stopped")
             if props is None:
-                self.pinned_player = None
+                self._set_pinned(None)
             elif status == "Stopped":
                 since = self.stop_since.get(self.pinned_player)
                 if since is None or time.monotonic() - since >= STOP_GRACE:
-                    self.pinned_player = None
+                    self._set_pinned(None)
         if not candidates:
             return dict(EMPTY_STATE)
         index = self._selected_index(candidates)
@@ -248,7 +281,7 @@ class MprisMonitor:
     def _select(self, index: int):
         candidates = self._candidates()
         if 0 <= index < len(candidates):
-            self.pinned_player = candidates[index][0]
+            self._set_pinned(candidates[index][0])
             self._emit()
 
     async def _refresh(self, debounce: bool = True):
@@ -258,7 +291,7 @@ class MprisMonitor:
             self.last_good.pop(stale, None)
             self.stop_since.pop(stale, None)
             if self.pinned_player == stale:
-                self.pinned_player = None
+                self._set_pinned(None)
         for name in names:
             try:
                 props = await self._get_player(name)
