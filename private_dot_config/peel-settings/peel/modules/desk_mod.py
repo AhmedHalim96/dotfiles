@@ -25,19 +25,41 @@ def get_editor(cfg: dict | None = None) -> str:
         return configured
     return os.environ.get("VISUAL") or os.environ.get("EDITOR") or DEFAULT_EDITOR
 
-def build_template(name: str, cfg: dict) -> str:
+def desktop_content(
+    name: str,
+    cfg: dict,
+    exec_cmd: str = "",
+    comment: str = "",
+    keywords: str = "",
+) -> str:
     terminal = "true" if cfg.get("terminal", False) else "false"
     categories = str(cfg.get("categories") or "Utility;").strip() or "Utility;"
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
         f"Name={name}\n"
-        "Exec=\n"
-        "Comment=\n"
+        f"Exec={exec_cmd}\n"
+        f"Comment={comment}\n"
         f"Terminal={terminal}\n"
         f"Categories={categories}\n"
-        "Keywords=\n"
+        f"Keywords={keywords}\n"
     )
+
+
+def build_template(name: str, cfg: dict) -> str:
+    return desktop_content(name, cfg)
+
+
+def save_desktop_entry(name: str, content: str, cfg: dict) -> Path:
+    app_dir = Path(
+        cfg.get("applications_dir") or DEFAULT_APPLICATIONS_DIR
+    ).expanduser()
+    app_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"{name.lower().replace(' ', '-')}.desktop"
+    dest = app_dir / filename
+    dest.write_text(content)
+    return dest
+
 
 def create_desktop_entry(name: str = None):
     cfg = load_config()["desktop"]
@@ -78,16 +100,7 @@ def create_desktop_entry(name: str = None):
             print("No changes made to template. Entry discarded.")
             return
 
-        # Target directory setup
-        app_dir = Path(
-            cfg.get("applications_dir") or DEFAULT_APPLICATIONS_DIR
-        ).expanduser()
-        app_dir.mkdir(parents=True, exist_ok=True)
-
-        filename = f"{name.lower().replace(' ', '-')}.desktop"
-        dest = app_dir / filename
-
-        dest.write_text(edited_content)
+        dest = save_desktop_entry(name, edited_content, cfg)
         print(f"Desktop entry saved to {dest}")
 
     finally:

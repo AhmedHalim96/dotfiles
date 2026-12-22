@@ -182,6 +182,7 @@ def start_recording(quick: bool = False, monitor: str | None = None):
 
         cmd = build_wf_command(filename, geometry=geometry, cfg=cfg)
 
+    print(f"\n[+] Output file: {filename}")
     print(f"\n[+] Starting recording...")
     print(f"[+] Command: {' '.join(cmd)}")
     print("[+] Press Ctrl+C in this terminal to stop recording and save the file.\n")

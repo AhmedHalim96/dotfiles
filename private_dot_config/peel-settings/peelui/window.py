@@ -93,9 +93,14 @@ class PeelSettingsWindow(
         self.saved_text = json.dumps(self.settings, indent=2) + "\n"
         self.wallpaper_path = wp.read_variety_wallpaper()
 
+        self.connect("close-request", self._on_close_request)
         self._install_app_css()
         self.build_ui()
         self.populate(self.settings)
+
+    def _on_close_request(self, *_args):
+        self._shutdown_commands()
+        return False
 
     # ---- data ---------------------------------------------------------
     @staticmethod

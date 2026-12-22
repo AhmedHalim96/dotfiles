@@ -168,13 +168,21 @@ buttons stay in the page header.
   urgency, app name and icon defaults; recording save folder, container,
   codec, preset, CRF, audio and audio source; script install folder, editor
   and shebang; desktop entry applications folder, editor, categories and
-  terminal preference. Each group also has an action row: **Capture** opens
-  the screenshot modes, **Notify** sends a test notification, **Region** and
-  **Monitor** start recording, **New script** opens `peel bin`, and **New
-  entry** opens `peel desktop`. Background actions run with the values
-  currently shown in the page and report their result in a toast; interactive
-  and long-running commands open in a terminal. The `peel` modules read the
-  generated file on their next run; no running service needs reloading.
+  terminal preference. Each group also has GUI actions that run with the
+  values currently shown in the page and report results in a toast: **Capture**
+  opens the screenshot modes, **Notify** sends a test notification, **New
+  script** opens a script form (name and contents, installed executable), and
+  **New entry** opens a desktop-entry form (name, command, comment,
+  categories, keywords and terminal preference). The CLI still uses the
+  configured editor for `peel bin` and `peel desktop`. **Region** and
+  **Monitor** start `wf-recorder` directly without opening a terminal; the
+  **Recording status** row shows selection/starting, elapsed recording time,
+  the output path, paused/stopping state and the last saved or failed result.
+  **Pause** / **Resume** suspends and resumes `wf-recorder` with
+  `SIGSTOP`/`SIGCONT`, **Stop** sends `SIGINT` so the file is finalized, and
+  closing the window while recording also stops and saves it. The `peel`
+  modules read the generated file on their next run; no running service needs
+  reloading.
 - **Dock** — enable/start or disable/stop the Peel dock service, choose the
   monitor (`Auto` follows the focused monitor), auto-hide, hover reveal delay,
   hide delay, bottom reveal-strip height, icon size, panel opacity, hover
