@@ -1,0 +1,108 @@
+"""Service lifecycle, SIGHUP reload and clean shutdown mixin."""
+
+from __future__ import annotations
+
+import shutil
+import signal
+
+from gi.repository import Gdk, GLib, Gtk, GtkLayerShell
+
+try:  # GLib 2.80+ moved unix signal sources to GLibUnix.
+    from gi.repository import GLibUnix  # noqa: E402
+except (ImportError, ValueError):
+    GLibUnix = None
+
+from .config import log
+
+
+class LifecycleMixin:
+    def reload(self) -> None:
+        if not self.running:
+            return
+        old_config = self.config
+        self.load_config()
+        self.load_theme()
+        new_config = self.config
+        if new_config != old_config:
+            self.load_entries()
+            self.icon_cache.clear()
+            self.pixbuf_cache.clear()
+            if not self.dock_win or self.monitor is None:
+                self.build_windows()
+            else:
+                self.build_windows()
+        else:
+            self.queue_draw()
+
+    def shutdown(self) -> None:
+        if not self.running:
+            return
+        self.running = False
+        self.cancel_hide_timer()
+        self.cancel_reveal_timer()
+        self.stop_animation()
+        self.stop_event.set()
+        with self.watcher_lock:
+            procs = list(self.watcher_procs)
+        for proc in procs:
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+        self.destroy_windows()
+        try:
+            Gtk.main_quit()
+        except Exception:
+            pass
+
+    def signal_quit(self):
+        GLib.idle_add(self.shutdown_idle)
+        return False
+
+    def shutdown_idle(self) -> bool:
+        if self.running:
+            self.shutdown()
+        return False
+
+    def signal_reload(self):
+        if self.running:
+            self.reload()
+        return True
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+
+    def start(self) -> bool:
+        if not GtkLayerShell.is_supported():
+            log("gtk-layer-shell is not supported by this compositor")
+            return False
+        self.display = Gdk.Display.get_default()
+        if self.display is None:
+            log("no Wayland display is available")
+            return False
+        self.load_config()
+        self.load_theme()
+        self.load_entries()
+        self.initial_state()
+        self.ready = False
+        if not self.build_windows():
+            return False
+        self.ready = True
+        try:
+            self.display.connect("monitor-added", lambda *_: self.schedule_monitor_check())
+            self.display.connect("monitor-removed", lambda *_: self.schedule_monitor_check())
+        except Exception:
+            pass
+
+        signal_add = (
+            GLibUnix.signal_add
+            if GLibUnix is not None and hasattr(GLibUnix, "signal_add")
+            else GLib.unix_signal_add
+        )
+        signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.signal_quit)
+        signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self.signal_quit)
+        signal_add(GLib.PRIORITY_DEFAULT, signal.SIGHUP, self.signal_reload)
+        self.start_watchers()
+        return True
