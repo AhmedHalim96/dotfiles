@@ -169,7 +169,9 @@ and reports exactly which targets were updated.
 - **Floorp** — `chrome/peel-theme.css` holds the toolbar, tab, URL bar and menu
   colors. It sets both the legacy theme variables and the design-system tokens
   used by current Firefox/Floorp builds, so the selected tab, hover states and
-  panels follow the palette. `chrome/userChrome.css` gets one marker-tagged
+  panels follow the palette. The vertical-tabs expand-on-hover drawer uses the
+  same palette background, text, border, tab hover/selection colors and a soft
+  palette shadow instead of Floorp's hardcoded `#202020` fallback. `chrome/userChrome.css` gets one marker-tagged
   `@import` of it; `prefs.js` and `user.js` are not touched. Page theming is a
   dynamic, Dark Reader–style engine rather than blanket static overrides:
   `chrome/peel-pages.css` only defines an active marker and a few palette
