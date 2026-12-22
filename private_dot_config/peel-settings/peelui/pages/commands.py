@@ -880,9 +880,7 @@ class CommandsPageMixin:
                 f"({self._format_duration(elapsed)})"
             )
             self.toast(f"Recording saved: {output}")
-        elif not started or (
-            stopping and (output_path is None or not output_path.exists())
-        ):
+        elif stopping:
             self._record_state = "idle"
             self._record_idle_status = "Idle"
             self.toast("Recording cancelled")
