@@ -32,6 +32,7 @@ from .integrations import (
     apply_copyq_theme,
     apply_gtk,
     apply_neovim_theme,
+    reload_dock,
     reload_mango,
     reload_swaync,
     validate_generated,
@@ -190,6 +191,8 @@ def _sync_wallpaper(settings_path: Path) -> int:
     )
     reload_mango()
     reload_swaync()
+    if updated["dock"]["enabled"]:
+        reload_dock()
     if updated["apps"]["gtk"]["enabled"]:
         apply_gtk(updated)
 

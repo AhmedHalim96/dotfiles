@@ -36,17 +36,25 @@ from .eww import (
 )
 from .integrations import (
     apply_copyq_theme,
+    apply_dock,
     apply_gtk,
     apply_gtklock,
     apply_neovim_theme,
     floorp_running,
+    reload_dock,
     reload_mango,
     reload_swaync,
     restart_strata,
     system_sync_installed,
     validate_generated,
 )
-from .pages import AppsPageMixin, BarPageMixin, MangoPageMixin, WallpaperPageMixin
+from .pages import (
+    AppsPageMixin,
+    BarPageMixin,
+    DockPageMixin,
+    MangoPageMixin,
+    WallpaperPageMixin,
+)
 from .widgets import ColorRow, NumberRow, TextRow
 
 
@@ -54,6 +62,7 @@ class PeelSettingsWindow(
     BarPageMixin,
     MangoPageMixin,
     AppsPageMixin,
+    DockPageMixin,
     WallpaperPageMixin,
     Adw.ApplicationWindow,
 ):
@@ -139,6 +148,7 @@ class PeelSettingsWindow(
         self.stack.add_titled(self.build_bar_page(), "bar", "Bar")
         self.stack.add_titled(self.build_mango_page(), "mango", "Mango")
         self.stack.add_titled(self.build_apps_page(), "apps", "Apps")
+        self.stack.add_titled(self.build_dock_page(), "dock", "Dock")
         self.stack.add_titled(self.build_wallpaper_page(), "wallpaper", "Wallpaper")
 
         self.switcher = Adw.ViewSwitcher()
@@ -177,6 +187,7 @@ class PeelSettingsWindow(
         self.populate_bar(settings)
         self.populate_mango(settings)
         self.populate_apps(settings)
+        self.populate_dock(settings)
         self.populate_wallpaper(settings)
 
         if getattr(self, "preset_dropdown", None):
@@ -216,6 +227,7 @@ class PeelSettingsWindow(
         self.collect_bar(data)
         self.collect_mango(data)
         self.collect_apps(data)
+        self.collect_dock(data)
         self.collect_wallpaper(data)
         return gen.sanitize(data)
 
@@ -341,6 +353,17 @@ class PeelSettingsWindow(
         if not applied:
             return fail_apply("eww did not start with the new config: " + detail)
         summary.append("Bar")
+
+        dock_theme_changed = any(dirty[key] for key in ("colors", "wallpaper"))
+        if dirty["dock"]:
+            if data["dock"]["enabled"]:
+                status = apply_dock(dirs, True)
+                summary.append("Dock" if status == "live" else "Dock (saved)")
+            else:
+                apply_dock(dirs, False)
+                summary.append("Dock (disabled)")
+        elif data["dock"]["enabled"] and dock_theme_changed:
+            summary.append("Dock" if reload_dock() else "Dock (saved)")
 
         if any(dirty[key] for key in ("mango", "colors", "wallpaper")):
             if reload_mango():

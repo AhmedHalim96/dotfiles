@@ -26,6 +26,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--copyq-dir", type=Path, default=TargetDirs().copyq)
     parser.add_argument("--kvantum-dir", type=Path, default=TargetDirs().kvantum)
     parser.add_argument("--swaync-dir", type=Path, default=TargetDirs().swaync)
+    parser.add_argument("--dock-dir", type=Path, default=TargetDirs().dock)
     parser.add_argument("--gtklock-dir", type=Path, default=TargetDirs().gtklock)
     parser.add_argument(
         "--systemd-user-dir", type=Path, default=TargetDirs().systemd_user
@@ -77,6 +78,7 @@ def main(argv: list[str]) -> int:
         copyq=args.copyq_dir.expanduser(),
         kvantum=args.kvantum_dir.expanduser(),
         swaync=args.swaync_dir.expanduser(),
+        dock=args.dock_dir.expanduser(),
         gtklock=args.gtklock_dir.expanduser(),
         systemd_user=args.systemd_user_dir.expanduser(),
         runtime=args.runtime_dir.expanduser(),

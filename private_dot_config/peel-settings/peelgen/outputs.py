@@ -12,6 +12,14 @@ from pathlib import Path
 from .assets import render_target_wallpapers
 from .common import BACKUP_DIR, CACHE_DIR, atomic_write
 from .generators.copyq import copyq_theme
+from .generators.dock import (
+    CONFIG_FILE as DOCK_CONFIG_FILE,
+    SERVICE_NAME as DOCK_SERVICE_NAME,
+    THEME_FILE as DOCK_THEME_FILE,
+    dock_config,
+    dock_service,
+    dock_theme,
+)
 from .generators.eww import (
     SETTINGS_FILE,
     TOKENS_FILE,
@@ -94,11 +102,20 @@ def generated_paths(dirs: TargetDirs) -> dict[str, Path]:
         "yazi": dirs.yazi / "theme.toml",
         "copyq": dirs.copyq / "themes/peel.ini",
         "gtk_overrides": gtk_overrides_path(dirs),
+        **dock_paths(dirs),
     }
     if dirs.floorp is not None:
         paths["floorp_css"] = dirs.floorp / "chrome/peel-theme.css"
         paths["floorp_pages_css"] = dirs.floorp / "chrome/peel-pages.css"
     return paths
+
+
+def dock_paths(dirs: TargetDirs) -> dict[str, Path]:
+    return {
+        "dock_config": dirs.dock / DOCK_CONFIG_FILE,
+        "dock_theme": dirs.dock / DOCK_THEME_FILE,
+        "dock_service": dirs.systemd_user / DOCK_SERVICE_NAME,
+    }
 
 
 def swaync_paths(dirs: TargetDirs) -> dict[str, Path]:
@@ -146,6 +163,9 @@ def build_outputs(settings: dict, dirs: TargetDirs, revision: int) -> dict[str, 
         "yazi": yazi_theme(settings, dirs),
         "copyq": copyq_theme(settings, dirs),
         "gtk_overrides": gtk_overrides_css(settings),
+        "dock_config": dock_config(settings),
+        "dock_theme": dock_theme(settings),
+        "dock_service": dock_service(),
         "gtklock_config": gtklock_config(settings, dirs),
         "gtklock_style": gtklock_style(settings, dirs),
         "gtklock_service": gtklock_service(),

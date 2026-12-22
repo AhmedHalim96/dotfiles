@@ -59,7 +59,16 @@ MANGO_COLOR_ROWS = [
     ("shadow", "Shadow", "Window shadow"),
 ]
 
-DIRTY_SECTIONS = ("colors", "appearance", "modules", "monitors", "mango", "apps", "wallpaper")
+DIRTY_SECTIONS = (
+    "colors",
+    "appearance",
+    "modules",
+    "monitors",
+    "mango",
+    "apps",
+    "dock",
+    "wallpaper",
+)
 
 
 def rgba_to_hex(rgba: Gdk.RGBA) -> str:

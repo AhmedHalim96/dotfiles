@@ -92,6 +92,26 @@ SCHEME_PREFERS = [
     "value",
     "closest-to-fallback",
 ]
+DEFAULT_DOCK_ITEMS = [
+    {"type": "app", "id": "floorp.desktop"},
+    {"type": "app", "id": "org.gnome.Nautilus.desktop"},
+    {"type": "app", "id": "kitty.desktop"},
+    {"type": "separator"},
+    {"type": "app", "id": "dev.ahmed.PeelSettings.desktop"},
+]
+DEFAULT_DOCK = {
+    "enabled": True,
+    "monitor": "auto",
+    "icon_size": 48,
+    "autohide": True,
+    "hide_delay": 3.0,
+    "reveal_zone": 3,
+    "opacity": 0.88,
+    "magnify": True,
+    "magnify_scale": 1.35,
+    "running_dots": True,
+    "items": DEFAULT_DOCK_ITEMS,
+}
 DEFAULTS = {
     "version": 4,
     "colors": {
@@ -120,6 +140,10 @@ DEFAULTS = {
         "font_scale": 1.0,
         "border_width": 2,
         "border_alpha": 0.1,
+    },
+    "dock": {
+        **DEFAULT_DOCK,
+        "items": [dict(item) for item in DEFAULT_DOCK_ITEMS],
     },
     "modules": {name: True for name in MODULE_VARS},
     "monitors": [
@@ -232,6 +256,7 @@ class TargetDirs:
     nvim: Path = field(default_factory=lambda: Path.home() / ".config/nvim")
     copyq: Path = field(default_factory=lambda: Path.home() / ".config/copyq")
     swaync: Path = field(default_factory=lambda: Path.home() / ".config/swaync")
+    dock: Path = field(default_factory=lambda: Path.home() / ".config/peel-dock")
     kvantum: Path = field(default_factory=lambda: Path.home() / ".config/Kvantum")
     gtklock: Path = field(default_factory=lambda: Path.home() / ".config/gtklock")
     themes: Path = field(default_factory=lambda: Path.home() / ".local/share/themes")
@@ -387,6 +412,74 @@ def _modules_from_layouts(monitors: list[dict]) -> dict[str, bool]:
     return modules
 
 
+def _clean_dock_item(raw) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    kind = raw.get("type")
+    if kind == "separator":
+        return {"type": "separator"}
+    if kind == "app":
+        desktop_id = text(raw.get("id"), "", 200)
+        if (
+            not desktop_id
+            or "/" in desktop_id
+            or "\\" in desktop_id
+            or "\n" in desktop_id
+            or "\r" in desktop_id
+            or not desktop_id.endswith(".desktop")
+        ):
+            return None
+        return {"type": "app", "id": desktop_id}
+    if kind == "command":
+        command = text(raw.get("command"), "", 500)
+        if not command or "\n" in command or "\r" in command:
+            return None
+        return {
+            "type": "command",
+            "name": text(raw.get("name"), "Command", 80),
+            "icon": text(raw.get("icon"), "application-x-executable", 200),
+            "command": command,
+        }
+    return None
+
+
+def _sanitize_dock(raw: dict) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    items = raw.get("items")
+    if isinstance(items, list):
+        cleaned: list[dict] = []
+        seen_apps: set[str] = set()
+        for entry in items[:64]:
+            item = _clean_dock_item(entry)
+            if item is None:
+                continue
+            if item["type"] == "app":
+                if item["id"] in seen_apps:
+                    continue
+                seen_apps.add(item["id"])
+            cleaned.append(item)
+    else:
+        cleaned = [dict(item) for item in DEFAULT_DOCK_ITEMS]
+    monitor = text(raw.get("monitor"), "auto", 80) or "auto"
+    if "\n" in monitor or "\r" in monitor:
+        monitor = "auto"
+    return {
+        "enabled": bool(raw.get("enabled", True)),
+        "monitor": monitor,
+        "icon_size": clamp_int(raw.get("icon_size"), 24, 96, 48),
+        "autohide": bool(raw.get("autohide", True)),
+        "hide_delay": round(clamp_float(raw.get("hide_delay"), 0.5, 30.0, 3.0), 1),
+        "reveal_zone": clamp_int(raw.get("reveal_zone"), 1, 12, 3),
+        "opacity": round(clamp_float(raw.get("opacity"), 0.3, 1.0, 0.88), 2),
+        "magnify": bool(raw.get("magnify", True)),
+        "magnify_scale": round(
+            clamp_float(raw.get("magnify_scale"), 1.0, 1.8, 1.35), 2
+        ),
+        "running_dots": bool(raw.get("running_dots", True)),
+        "items": cleaned,
+    }
+
+
 def sanitize(settings: dict) -> dict:
     clean = {"version": 4}
 
@@ -435,6 +528,7 @@ def sanitize(settings: dict) -> dict:
         )
     clean["monitors"] = monitors or json.loads(json.dumps(DEFAULTS["monitors"]))
     clean["modules"] = _modules_from_layouts(clean["monitors"])
+    clean["dock"] = _sanitize_dock(settings.get("dock") or {})
 
     raw_mango = settings.get("mango") or {}
     raw_mango_colors = raw_mango.get("colors") or {}
