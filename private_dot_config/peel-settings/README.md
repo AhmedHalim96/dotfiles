@@ -59,7 +59,7 @@ It also appears in the application menu as **Peel Settings**.
 `eww-settings` remains available as a transitional alias.
 
 `peel` is the CLI interface for this project. It also exposes the desktop
-command modules using the configuration generated from the **Commands** tab:
+command modules using the configuration generated from the **Commands** page:
 
 ```sh
 peel screenshot region
@@ -131,7 +131,7 @@ existing commands and imports working. The implementation is split by concern:
 - `system/` — the one-time root helper installer, the fixed-scope root helper
   and the `peel-system-sync` systemd units.
 - `peelui/widgets.py` — reusable colour/number/text/dropdown rows.
-- `peelui/pages/` — one mixin per tab (`bar`, `mango`, `apps`, `commands`,
+- `peelui/pages/` — one mixin per page (`bar`, `mango`, `apps`, `commands`,
   `dock`, `wallpaper`) with its `build_*`, `populate_*` and `collect_*` methods.
 - `peelui/window.py` — window shell, populate/collect orchestration and the
   apply pipeline.
@@ -172,7 +172,7 @@ buttons stay in the page header.
   the screenshot modes, **Notify** sends a test notification, **Region** and
   **Monitor** start recording, **New script** opens `peel bin`, and **New
   entry** opens `peel desktop`. Background actions run with the values
-  currently shown in the tab and report their result in a toast; interactive
+  currently shown in the page and report their result in a toast; interactive
   and long-running commands open in a terminal. The `peel` modules read the
   generated file on their next run; no running service needs reloading.
 - **Dock** — enable/start or disable/stop the Peel dock service, choose the
@@ -186,7 +186,7 @@ buttons stay in the page header.
   *Use wallpaper colors* action, matugen scheme/mode/source-color pickers and
   the automatic-sync switch.
 
-One **Apply** button at the top of the window applies every dirty tab at once
+One **Apply** button at the top of the window applies every dirty page at once
 and reports exactly which targets were updated.
 
 ## How applying works
@@ -441,7 +441,7 @@ journalctl --user -u peel-dock.service
 
 ## Automatic wallpaper sync
 
-Turn on *Update automatically* on the Wallpaper tab. The app installs a
+Turn on *Update automatically* on the Wallpaper page. The app installs a
 systemd user path unit that watches
 `~/.config/variety/wallpaper/wallpaper.jpg.txt` and reapplies the palette when
 Variety rotates the wallpaper:
@@ -536,7 +536,7 @@ Selecting a preset applies it immediately across every target.
 
 - Monitor entries and their per-monitor module order live in
   `settings.json` under `monitors[].layout` (`left`, `center`, `right`). The
-  Bar tab edits the layout for each configured monitor; changing the monitor
+  Bar page edits the layout for each configured monitor; changing the monitor
   list itself still means editing the `monitors` array and pressing Apply.
   Generated windows are named after each monitor's `window` field.
 - Bar modules are assembled from the shared catalog in `peelgen/modules.py` and
