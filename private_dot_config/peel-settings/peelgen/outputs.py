@@ -20,7 +20,7 @@ from .generators.eww import (
     tokens_scss,
     windows_yuck,
 )
-from .generators.floorp import floorp_css
+from .generators.floorp import floorp_css, floorp_pages_css
 from .generators.fuzzel import fuzzel_conf
 from .generators.gtklock import gtklock_config, gtklock_service, gtklock_style
 from .generators.gtk import (
@@ -95,6 +95,7 @@ def generated_paths(dirs: TargetDirs) -> dict[str, Path]:
     }
     if dirs.floorp is not None:
         paths["floorp_css"] = dirs.floorp / "chrome/peel-theme.css"
+        paths["floorp_pages_css"] = dirs.floorp / "chrome/peel-pages.css"
     return paths
 
 
@@ -152,6 +153,7 @@ def build_outputs(settings: dict, dirs: TargetDirs, revision: int) -> dict[str, 
     }
     if dirs.floorp is not None:
         outputs["floorp_css"] = floorp_css(settings)
+        outputs["floorp_pages_css"] = floorp_pages_css(settings)
     return outputs
 
 
@@ -562,6 +564,89 @@ def _append_once(path: Path, marker: str, block: str) -> bool:
     return True
 
 
+FLOORP_PAGES_BEGIN = "/* >>> peel-settings page theme */"
+FLOORP_PAGES_END = "/* <<< peel-settings page theme */"
+FLOORP_PAGES_BLOCK = (
+    f"{FLOORP_PAGES_BEGIN}\n"
+    '@import url("peel-pages.css");\n'
+    f"{FLOORP_PAGES_END}\n"
+)
+
+
+def _insert_usercontent_hook(text: str, block: str) -> str:
+    """Insert the import after leading comments and any @charset rule."""
+    index = 0
+    length = len(text)
+    while index < length:
+        while index < length and text[index].isspace():
+            index += 1
+        if text.startswith("/*", index):
+            end = text.find("*/", index + 2)
+            if end == -1:
+                break
+            index = end + 2
+            continue
+        match = re.match(
+            r"@charset\s+[\"'][^\"']*[\"']\s*;", text[index:], re.IGNORECASE
+        )
+        if match:
+            index += match.end()
+            continue
+        break
+
+    before = text[:index]
+    after = text[index:]
+    if before and not before.endswith("\n"):
+        before += "\n"
+    if before and not before.endswith("\n\n"):
+        before += "\n"
+    inserted = block.strip("\n") + "\n"
+    if after and not after.startswith("\n"):
+        after = "\n" + after
+    return before + inserted + after
+
+
+def _install_usercontent_hook(profile: Path) -> bool:
+    chrome_dir = profile / "chrome"
+    user_content = chrome_dir / "userContent.css"
+    if not user_content.exists():
+        chrome_dir.mkdir(parents=True, exist_ok=True)
+        header = (
+            "/* Peel Settings: generated palette for web pages.\n"
+            "   Hand-written rules can go below the imported theme. */\n\n"
+        )
+        user_content.write_text(header + FLOORP_PAGES_BLOCK, encoding="utf-8")
+        return True
+    text = user_content.read_text(encoding="utf-8")
+    if FLOORP_PAGES_BEGIN in text or "peel-pages.css" in text:
+        return False
+    _backup_once(user_content)
+    atomic_write(user_content, _insert_usercontent_hook(text, FLOORP_PAGES_BLOCK))
+    return True
+
+
+def _remove_usercontent_hook(profile: Path) -> bool:
+    user_content = profile / "chrome/userContent.css"
+    try:
+        text = user_content.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    start = text.find(FLOORP_PAGES_BEGIN)
+    stop = (
+        text.find(FLOORP_PAGES_END, start + len(FLOORP_PAGES_BEGIN))
+        if start != -1
+        else -1
+    )
+    if start == -1 or stop == -1:
+        return False
+    end = stop + len(FLOORP_PAGES_END)
+    parts = [part for part in (text[:start].rstrip(), text[end:].lstrip()) if part]
+    cleaned = "\n\n".join(parts).rstrip() + "\n"
+    _backup_once(user_content)
+    atomic_write(user_content, cleaned)
+    return True
+
+
 def install_hooks(dirs: TargetDirs, settings: dict) -> list[str]:
     hooks: list[str] = []
 
@@ -599,7 +684,8 @@ def install_hooks(dirs: TargetDirs, settings: dict) -> list[str]:
     if settings["apps"]["yazi"]["enabled"]:
         _backup_once(dirs.yazi / "theme.toml")
 
-    if settings["apps"]["floorp"]["enabled"] and dirs.floorp is not None:
+    floorp = settings["apps"]["floorp"]
+    if floorp["enabled"] and dirs.floorp is not None:
         chrome_dir = dirs.floorp / "chrome"
         user_chrome = chrome_dir / "userChrome.css"
         block = (
@@ -618,6 +704,12 @@ def install_hooks(dirs: TargetDirs, settings: dict) -> list[str]:
         elif 'peel-theme.css' not in user_chrome.read_text(encoding="utf-8"):
             if _append_once(user_chrome, "peel-theme.css", block):
                 hooks.append("Floorp userChrome hook")
+
+        if floorp.get("pages", True):
+            if _install_usercontent_hook(dirs.floorp):
+                hooks.append("Floorp userContent hook")
+        elif _remove_usercontent_hook(dirs.floorp):
+            hooks.append("Floorp userContent hook removed")
     elif dirs.floorp is not None:
         user_chrome = dirs.floorp / "chrome/userChrome.css"
         if user_chrome.exists():
@@ -630,6 +722,8 @@ def install_hooks(dirs: TargetDirs, settings: dict) -> list[str]:
                 ).rstrip() + "\n"
                 atomic_write(user_chrome, cleaned)
                 hooks.append("Floorp userChrome hook removed")
+        if _remove_usercontent_hook(dirs.floorp):
+            hooks.append("Floorp userContent hook removed")
 
     if settings["apps"]["strata"]["enabled"]:
         strata_settings = dirs.strata / "settings.toml"

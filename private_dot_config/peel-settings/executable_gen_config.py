@@ -26,6 +26,7 @@ include/source/theme line the first time.
     ~/.config/systemd/user/peel-lock.service
     ~/.local/share/peel-settings/system/{sddm,limine}/
     ~/.floorp/<profile>/chrome/peel-theme.css
+    ~/.floorp/<profile>/chrome/peel-pages.css
     ~/.local/share/themes/Peel-Dark/
     ~/.config/gtk-4.0/peel-gtk.css
 
@@ -61,6 +62,8 @@ from peelgen.common import (  # noqa: F401
     hsl_to_hex,
     mango_hex,
     mix_hex,
+    normalize_domain,
+    normalize_domains,
     px,
     readable_on,
     relative_luminance,
@@ -82,7 +85,7 @@ from peelgen.generators.eww import (  # noqa: F401
     tokens_scss,
     windows_yuck,
 )
-from peelgen.generators.floorp import floorp_css  # noqa: F401
+from peelgen.generators.floorp import floorp_css, floorp_pages_css  # noqa: F401
 from peelgen.generators.fuzzel import fuzzel_conf  # noqa: F401
 from peelgen.generators.gtklock import (  # noqa: F401
     gtklock_config,

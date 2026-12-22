@@ -922,15 +922,26 @@ def validate_generated(
             errors.append(f"CopyQ: {exc}")
 
     if dirs.floorp is not None:
-        for name in ("peel-theme.css", "userChrome.css"):
+        floorp_settings = ((settings or {}).get("apps") or {}).get("floorp") or {}
+        floorp_enabled = bool(floorp_settings.get("enabled", True))
+        pages_enabled = bool(floorp_enabled and floorp_settings.get("pages", True))
+        for name in ("peel-theme.css", "userChrome.css", "peel-pages.css"):
             path = dirs.floorp / "chrome" / name
             if path.exists() and not path.read_text(encoding="utf-8").strip():
                 errors.append(f"Floorp: {name} is empty")
         user_chrome = dirs.floorp / "chrome/userChrome.css"
-        if user_chrome.exists() and "peel-theme.css" not in user_chrome.read_text(
-            encoding="utf-8"
-        ):
-            errors.append("Floorp: userChrome.css does not import peel-theme.css")
+        if (settings is None or floorp_enabled) and user_chrome.exists():
+            if "peel-theme.css" not in user_chrome.read_text(encoding="utf-8"):
+                errors.append("Floorp: userChrome.css does not import peel-theme.css")
+        if settings is not None and pages_enabled:
+            pages_css = dirs.floorp / "chrome/peel-pages.css"
+            user_content = dirs.floorp / "chrome/userContent.css"
+            if not pages_css.exists():
+                errors.append("Floorp: peel-pages.css is missing")
+            elif not user_content.exists():
+                errors.append("Floorp: userContent.css is missing")
+            elif "peel-pages.css" not in user_content.read_text(encoding="utf-8"):
+                errors.append("Floorp: userContent.css does not import peel-pages.css")
 
     swaync_config = dirs.swaync / "config.json"
     if swaync_config.exists():

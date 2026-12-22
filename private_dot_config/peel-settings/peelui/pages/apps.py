@@ -12,6 +12,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 import gen_config as gen
+from peelgen.common import normalize_domain
 
 from ..integrations import system_sync_installed, system_sync_status
 from ..widgets import NumberRow, TextRow, installed_gtk_themes, make_dropdown
@@ -500,7 +501,7 @@ class AppsPageMixin:
     def build_floorp_group(self):
         group = Adw.PreferencesGroup(
             title="Floorp",
-            description="Chrome colours from the shared palette. Floorp must restart to apply them.",
+            description="Chrome and page colours from the shared palette. Floorp applies them at its next launch.",
         )
         floorp = self.settings["apps"]["floorp"]
 
@@ -533,7 +534,86 @@ class AppsPageMixin:
         self.floorp_profile_label.set_max_width_chars(34)
         profile_row.add_suffix(self.floorp_profile_label)
         group.add(profile_row)
+
+        self.floorp_pages_switch = Adw.SwitchRow(
+            title="Theme web pages",
+            subtitle="Peel canvas, links, fields and selection; websites only",
+        )
+        self.floorp_pages_switch.connect(
+            "notify::active", lambda *_: self.mark_dirty("apps")
+        )
+        group.add(self.floorp_pages_switch)
+
+        self.floorp_ignore_rows: dict[str, Adw.ActionRow] = {}
+        self.floorp_ignore_domains: list[str] = []
+        self.floorp_ignore_expander = Adw.ExpanderRow(
+            title="Ignored sites",
+            subtitle="Sites that keep their own styling",
+        )
+        self.floorp_ignore_entry = Adw.EntryRow(
+            title="Add domain (e.g. example.com)"
+        )
+        self.floorp_ignore_entry.set_show_apply_button(True)
+        self.floorp_ignore_entry.connect("apply", self._add_floorp_ignore)
+        self.floorp_ignore_entry.connect(
+            "changed", lambda *_: self.floorp_ignore_entry.remove_css_class("error")
+        )
+        self.floorp_ignore_expander.add_row(self.floorp_ignore_entry)
+        group.add(self.floorp_ignore_expander)
         return group
+
+    def _floorp_ignore_row(self, domain: str) -> Adw.ActionRow:
+        row = Adw.ActionRow(title=domain)
+        remove = Gtk.Button.new_from_icon_name("window-close-symbolic")
+        remove.set_tooltip_text(f"Remove {domain}")
+        remove.add_css_class("flat")
+        remove.set_valign(Gtk.Align.CENTER)
+        remove.connect(
+            "clicked",
+            lambda _button, value=domain, widget=row: self._remove_floorp_ignore(
+                value, widget
+            ),
+        )
+        row.add_suffix(remove)
+        return row
+
+    def _append_floorp_ignore_row(self, domain: str) -> None:
+        row = self._floorp_ignore_row(domain)
+        self.floorp_ignore_rows[domain] = row
+        self.floorp_ignore_expander.add_row(row)
+
+    def _update_floorp_ignore_subtitle(self) -> None:
+        count = len(self.floorp_ignore_domains)
+        if count:
+            noun = "site" if count == 1 else "sites"
+            detail = f"{count} ignored {noun} using their own styling"
+        else:
+            detail = "Sites that keep their own styling"
+        self.floorp_ignore_expander.set_subtitle(detail)
+
+    def _add_floorp_ignore(self, *_args) -> None:
+        raw = self.floorp_ignore_entry.get_text()
+        domain = normalize_domain(raw)
+        if domain is None:
+            if raw.strip():
+                self.floorp_ignore_entry.add_css_class("error")
+            return
+        self.floorp_ignore_entry.set_text("")
+        self.floorp_ignore_entry.remove_css_class("error")
+        if domain in self.floorp_ignore_rows:
+            return
+        self.floorp_ignore_domains.append(domain)
+        self._append_floorp_ignore_row(domain)
+        self._update_floorp_ignore_subtitle()
+        self.mark_dirty("apps")
+
+    def _remove_floorp_ignore(self, domain: str, row: Adw.ActionRow) -> None:
+        if domain in self.floorp_ignore_domains:
+            self.floorp_ignore_domains.remove(domain)
+        self.floorp_ignore_rows.pop(domain, None)
+        self.floorp_ignore_expander.remove(row)
+        self._update_floorp_ignore_subtitle()
+        self.mark_dirty("apps")
 
     # ---- Populate / Collect -----------------------------------------
 
@@ -623,6 +703,17 @@ class AppsPageMixin:
             Path.home() / ".floorp", floorp.get("profile", "")
         )
         self.floorp_profile_label.set_text(profile.name if profile else "not found")
+        self.floorp_pages_switch.set_active(bool(floorp.get("pages", True)))
+        self.floorp_ignore_entry.set_text("")
+        self.floorp_ignore_entry.remove_css_class("error")
+        for row in list(self.floorp_ignore_rows.values()):
+            self.floorp_ignore_expander.remove(row)
+        self.floorp_ignore_rows.clear()
+        self.floorp_ignore_domains = list(floorp.get("page_ignore", []))
+        for domain in self.floorp_ignore_domains:
+            self._append_floorp_ignore_row(domain)
+        self._update_floorp_ignore_subtitle()
+        self.floorp_ignore_expander.set_expanded(False)
 
     def collect_apps(self, data: dict):
         gtk_generate = self.gtk_generate_switch.get_active()
@@ -692,6 +783,8 @@ class AppsPageMixin:
                 "accent": "primary"
                 if self.floorp_accent_dropdown.get_selected() == 0
                 else "secondary",
+                "pages": self.floorp_pages_switch.get_active(),
+                "page_ignore": list(self.floorp_ignore_domains),
             },
             "swaync": {
                 "enabled": self.swaync_switch.get_active(),

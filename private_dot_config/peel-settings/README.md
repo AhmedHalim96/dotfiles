@@ -25,13 +25,15 @@ for every part of the desktop:
 ~/.local/share/peel-settings/system/sddm/
 ~/.local/share/peel-settings/system/limine/
 ~/.floorp/<profile>/chrome/peel-theme.css
+~/.floorp/<profile>/chrome/peel-pages.css
 ~/.local/share/themes/Peel-Dark/
 ~/.config/gtk-4.0/peel-gtk.css
 ```
 
 Everything else stays hand-written. The generator never rewrites a config you
-own; the first time it runs it appends one marker-tagged include/source/theme
-line, and after that it only touches its own generated files. Do not edit those
+own; the first time it runs it adds one marker-tagged include/source/theme
+block (inserted after leading comments/`@charset` when required), and after
+that it only touches its own generated files. Do not edit those
 files by hand — use the app or edit `settings.json`. Neovim needs no edit to
 `init.lua`: its generated `plugin/peel-theme.lua` is auto-sourced after startup
 and applies `colors/peel.lua`.
@@ -96,7 +98,7 @@ existing commands and imports working. The implementation is split by concern:
   theme, font and dark-mode preference; the Kvantum “Use generated Peel Qt
   theme” switch; the gtklock switch and logind bridge; the SDDM Astronaut theme
   switch; the Limine palette and wallpaper switch; and the Floorp chrome
-  palette switch with its accent choice.
+  and page palette switches with their accent choice and ignored-sites list.
 - **Wallpaper** — the current Variety wallpaper with a preview, a one-click
   *Use wallpaper colors* action, matugen scheme/mode/source-color pickers and
   the automatic-sync switch.
@@ -159,10 +161,21 @@ and reports exactly which targets were updated.
   colors. It sets both the legacy theme variables and the design-system tokens
   used by current Firefox/Floorp builds, so the selected tab, hover states and
   panels follow the palette. `chrome/userChrome.css` gets one marker-tagged
-  `@import` of it; `prefs.js`, `user.js` and the existing Sweet theme files are
-  not touched. Floorp only loads `userChrome.css` at startup, so restart it to
-  see the result. The profile is read from `~/.floorp/profiles.ini` on every
-  apply.
+  `@import` of it; `prefs.js` and `user.js` are not touched. `chrome/peel-pages.css`
+  holds the web page palette: it sets `color-scheme: dark`, `accent-color`, the
+  page canvas and text, link/visited colors, form fields, selection,
+  focus rings and scrollbar colors from the shared palette, leaves images and
+  media alone, and uses each site's own dark theme where available. It applies
+  only to `http(s)` pages and is imported once from `chrome/userContent.css`
+  with a marker-tagged `@import` inserted after any leading comments/`@charset`;
+  domains in the ignored-sites list are excluded from the generated
+  `@-moz-document regexp()` block together with their subdomains. Static CSS
+  cannot recolor arbitrary site styles like Dark Reader, so light-only or
+  broken pages belong on that list. `userContent.css` is backed up once as
+  `userContent.css.peel-backup` before the marker block is added. Floorp only
+  loads both Chrome and content CSS at startup, so a palette change shows up
+  at the next launch; disabling either switch removes its hook. The profile is
+  read from `~/.floorp/profiles.ini` on every apply.
 - **GTK** — with “Use generated Peel theme” on (the default), Peel writes an
   Adwaita-based **Peel-Dark** theme to `~/.local/share/themes/Peel-Dark/`:
   `gtk-3.0/gtk.css` + `gtk-dark.css` come from GTK3's own dark Adwaita
@@ -264,7 +277,7 @@ applied, along with the SwayNC JSON, the CopyQ theme INI, the generated Neovim
 Lua, the GTK theme CSS/assets and contrast, the Kvantum theme INI/SVG and
 contrast, the gtklock INI/CSS and its background image, the staged SDDM theme
 configuration/metadata, the Limine palette key syntax and the Floorp CSS
-import.
+imports.
 
 ## Bar supervision
 
@@ -394,14 +407,15 @@ Selecting a preset applies it immediately across every target.
 - The generated SCSS filename must stay dot-free
   (`_generated_tokens.scss`): grass cannot resolve partials with a second dot,
   and a broken import leaves the whole bar unstyled.
-- Floorp applies `chrome/userChrome.css` on start. Peel never restarts the
-  browser, and it never edits `prefs.js` or `user.js`, so a palette change
-  shows up the next time you open Floorp. If a color refuses to change, the
-  relevant Firefox variable may have moved in a new release; add an override
-  below the import in `userChrome.css`.
-- Dark Reader is not managed: its options live in the extension's IndexedDB,
-  not in a config file, and writing them from outside the browser is unsafe.
-  Export/import from Dark Reader's own settings page instead.
+- Floorp applies `chrome/userChrome.css` and `chrome/userContent.css` on start.
+  Peel never restarts the browser, and it never edits `prefs.js` or `user.js`,
+  so palette and page-theme changes show up the next time you open Floorp. If
+  a chrome color refuses to change, the relevant Firefox variable may have
+  moved in a new release; add an override below the import in
+  `userChrome.css`. Page rules live in `peel-pages.css` and exclude ignored
+  domains through one generated regexp; if a page stays light or has poor
+  contrast, add its domain under *Ignored sites* rather than editing the
+  generated CSS.
 - The Peel Astronaut theme is a copy, not a modification, of
   `sddm-astronaut-theme`. Package updates to the original do not overwrite the
   Peel copy; re-run the installer if the upstream static QML files need

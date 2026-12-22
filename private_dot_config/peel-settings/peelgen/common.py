@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import colorsys
+import ipaddress
 import os
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_SETTINGS = BASE_DIR.parent / "settings.json"
@@ -13,6 +15,8 @@ CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "pe
 BACKUP_DIR = CACHE_DIR / "backup"
 
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+MAX_IGNORED_DOMAINS = 512
+LABEL_RE = re.compile(r"^[a-z0-9-]+$")
 
 
 def deep_merge(base, override):
@@ -55,6 +59,73 @@ def text(value, fallback, max_len=120):
         if value:
             return value[:max_len]
     return fallback
+
+
+def normalize_domain(value) -> str | None:
+    """Normalize a pasted URL or domain to a lowercase hostname.
+
+    Schedule, port, path, ``www.`` and a leading ``*.`` are dropped. IPv6
+    literals keep their brackets so they can be matched in URLs directly.
+    """
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    candidate = raw if "://" in raw else "//" + raw
+    try:
+        host = urlsplit(candidate).hostname
+    except ValueError:
+        return None
+    if not host:
+        return None
+    host = host.strip().rstrip(".").lower()
+    if not host:
+        return None
+
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None:
+        if isinstance(address, ipaddress.IPv6Address):
+            return f"[{address.compressed}]"
+        return address.compressed
+
+    if host.startswith("*."):
+        host = host[2:]
+    if host.startswith("www."):
+        host = host[4:]
+    if not host or len(host) > 253:
+        return None
+    try:
+        host = host.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return None
+    if any(
+        not label
+        or len(label) > 63
+        or label.startswith("-")
+        or label.endswith("-")
+        or not LABEL_RE.match(label)
+        for label in host.split(".")
+    ):
+        return None
+    return host
+
+
+def normalize_domains(values) -> list[str]:
+    """Keep valid, unique normalized domains in their original order."""
+    if not isinstance(values, (list, tuple)):
+        return []
+    cleaned: list[str] = []
+    for value in values:
+        domain = normalize_domain(value)
+        if domain and domain not in cleaned:
+            cleaned.append(domain)
+        if len(cleaned) >= MAX_IGNORED_DOMAINS:
+            break
+    return cleaned
 
 
 def fmt_number(value) -> str:

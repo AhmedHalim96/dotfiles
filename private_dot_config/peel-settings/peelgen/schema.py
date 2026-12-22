@@ -6,7 +6,14 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .common import clamp_float, clamp_int, color, deep_merge, text
+from .common import (
+    clamp_float,
+    clamp_int,
+    color,
+    deep_merge,
+    normalize_domains,
+    text,
+)
 from .modules import MODULE_KEYS, SLOTS, default_layout
 
 COLOR_VARS = {
@@ -179,7 +186,13 @@ DEFAULTS = {
         "nvim": {"enabled": True, "transparent": True},
         "copyq": {"enabled": True, "accent": "primary"},
         "kvantum": {"enabled": True},
-        "floorp": {"enabled": True, "profile": "", "accent": "primary"},
+        "floorp": {
+            "enabled": True,
+            "profile": "",
+            "accent": "primary",
+            "pages": True,
+            "page_ignore": [],
+        },
         "gtklock": {"enabled": True},
         "sddm": {"enabled": True},
         "limine": {"enabled": True},
@@ -451,6 +464,7 @@ def sanitize(settings: dict) -> dict:
     raw_gtk = raw_apps.get("gtk") or {}
     raw_nvim = raw_apps.get("nvim") or {}
     raw_kvantum = raw_apps.get("kvantum") or {}
+    raw_floorp = raw_apps.get("floorp") or {}
     clean["apps"] = {
         "kvantum": {
             "enabled": bool(raw_kvantum.get("enabled", True)),
@@ -506,15 +520,15 @@ def sanitize(settings: dict) -> dict:
             ),
         },
         "floorp": {
-            "enabled": bool((raw_apps.get("floorp") or {}).get("enabled", True)),
-            "profile": text(
-                (raw_apps.get("floorp") or {}).get("profile"), "", 300
-            ),
+            "enabled": bool(raw_floorp.get("enabled", True)),
+            "profile": text(raw_floorp.get("profile"), "", 300),
             "accent": (
-                (raw_apps.get("floorp") or {}).get("accent")
-                if (raw_apps.get("floorp") or {}).get("accent") in ("primary", "secondary")
+                raw_floorp.get("accent")
+                if raw_floorp.get("accent") in ("primary", "secondary")
                 else "primary"
             ),
+            "pages": bool(raw_floorp.get("pages", True)),
+            "page_ignore": normalize_domains(raw_floorp.get("page_ignore")),
         },
         "swaync": {
             "enabled": bool((raw_apps.get("swaync") or {}).get("enabled", True)),

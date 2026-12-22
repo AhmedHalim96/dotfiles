@@ -393,7 +393,7 @@ class PeelSettingsWindow(
 
         if dirty["apps"] and data["apps"]["floorp"]["enabled"]:
             summary.append(
-                "Floorp (restart to apply)" if floorp_running() else "Floorp"
+                "Floorp (next launch)" if floorp_running() else "Floorp"
             )
 
         if any(dirty[key] for key in ("apps", "colors")) and data["apps"]["gtk"][
