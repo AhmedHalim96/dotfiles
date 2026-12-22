@@ -2,7 +2,7 @@
 # Tool installs that are not plain pacman packages.
 #
 # Order matters: this runs after dotfiles are applied, so the editable project
-# sources (~/coding/python/peel, ~/coding/yt-dlp-helper) already exist.
+# sources (~/.config/peel-settings, ~/coding/yt-dlp-helper) already exist.
 set -u
 
 source_dir="${CHEZMOI_SOURCE_DIR:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}"
@@ -16,9 +16,9 @@ if command -v pipx >/dev/null 2>&1; then
     have=$(pipx list --short 2>/dev/null | awk '{print $1}')
 
     if ! printf '%s\n' "$have" | grep -qx peel; then
-        if [ -d "$HOME/coding/python/peel" ]; then
+        if [ -d "$HOME/.config/peel-settings" ]; then
             say "pipx install --editable peel"
-            pipx install --editable "$HOME/coding/python/peel" || say "peel install failed"
+            pipx install --editable "$HOME/.config/peel-settings" || say "peel install failed"
         else
             say "peel source missing, skipped"
         fi

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .assets import render_target_wallpapers
 from .common import BACKUP_DIR, CACHE_DIR, atomic_write
+from .generators.commands import COMMANDS_CONFIG_FILE, peel_commands_config
 from .generators.copyq import copyq_theme
 from .generators.dock import (
     CONFIG_FILE as DOCK_CONFIG_FILE,
@@ -102,6 +103,7 @@ def generated_paths(dirs: TargetDirs) -> dict[str, Path]:
         "yazi": dirs.yazi / "theme.toml",
         "copyq": dirs.copyq / "themes/peel.ini",
         "gtk_overrides": gtk_overrides_path(dirs),
+        "peel_commands": dirs.peel / COMMANDS_CONFIG_FILE,
         **dock_paths(dirs),
     }
     if dirs.floorp is not None:
@@ -163,6 +165,7 @@ def build_outputs(settings: dict, dirs: TargetDirs, revision: int) -> dict[str, 
         "yazi": yazi_theme(settings, dirs),
         "copyq": copyq_theme(settings, dirs),
         "gtk_overrides": gtk_overrides_css(settings),
+        "peel_commands": peel_commands_config(settings),
         "dock_config": dock_config(settings),
         "dock_theme": dock_theme(settings),
         "dock_service": dock_service(),

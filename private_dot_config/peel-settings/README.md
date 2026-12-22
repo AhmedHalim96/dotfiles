@@ -1,8 +1,8 @@
 # Peel Settings
 
-One GTK4/libadwaita control center for the Mango session. It edits a single
-`settings.json` and renders that one shared palette into generated fragments
-for every part of the desktop:
+One GTK4/libadwaita control center and `peel` CLI for the Mango session. It
+edits a single `settings.json` and renders that one shared palette into
+generated fragments for every part of the desktop:
 
 ```
 ~/.config/eww/modules/bar/_generated_tokens.scss
@@ -23,6 +23,7 @@ for every part of the desktop:
 ~/.config/systemd/user/peel-lock.service
 ~/.config/peel-dock/config.json
 ~/.config/peel-dock/theme.css
+~/.config/peel/config.toml
 ~/.config/systemd/user/peel-dock.service
 ~/.local/share/peel-settings/wallpaper/lock.jpg
 ~/.local/share/peel-settings/system/sddm/
@@ -48,25 +49,58 @@ after startup and applies `colors/peel.lua`.
 ## Run
 
 ```sh
-peel-settings
+peel settings          # open the GTK app (alias: peel ui)
+peel-settings          # same app via the launcher/desktop entry point
+peel generate          # regenerate all fragments from settings.json
+peel wallpaper         # recolour from the current Variety wallpaper
 ```
 
 It also appears in the application menu as **Peel Settings**.
 `eww-settings` remains available as a transitional alias.
+
+`peel` is the CLI interface for this project. It also exposes the desktop
+command modules using the configuration generated from the **Commands** tab:
+
+```sh
+peel screenshot region
+peel notify "Title" "Body"
+peel record --quick
+peel bin myscript
+peel desktop "My App"
+```
+
+Install or refresh the CLI from this checkout:
+
+```sh
+pipx install --editable ~/.config/peel-settings --force
+# or run the installer, which also links the completion:
+~/.config/peel-settings/install.sh
+```
+
+The GTK app runs with the system Python (which provides GTK 4/libadwaita),
+while `peel` runs from its pipx environment. `peel settings`, `peel generate`
+and `peel wallpaper` route to the project's entry points so both stay wired
+to the same checkout.
 
 ## Code layout
 
 `gen_config.py` and `peel_settings.py` are thin entry points that keep the
 existing commands and imports working. The implementation is split by concern:
 
+- `peel/cli.py` and `peel/modules/` — the unified `peel` CLI (`settings`, `ui`,
+  `generate`, `wallpaper`, `screenshot`, `notify`, `record`, `bin`, `desktop`)
+  and its command modules. `peel/config.py` loads `~/.config/peel/config.toml`
+  with defaults and a legacy `screenshot.toml` fallback.
+- `completions/_peel` — Zsh completion for every `peel` subcommand and option.
+- `setup.py` and `install.sh` — editable pipx packaging and installer.
 - `peelgen/modules.py` — the shared bar-module catalog, default per-monitor
   layouts and layout validation helpers.
 - `peelgen/schema.py` — defaults, target directories, Floorp resolution and the
   settings sanitizer.
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
   `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `floorp`, `copyq`,
-  `swaync`, `gtklock`, `gtk`, `sddm`, `limine`, `dock`), plus `floorp_ext`
-  for packaging and registering the local page-theme extension.
+  `swaync`, `gtklock`, `gtk`, `sddm`, `limine`, `dock`, `commands`), plus
+  `floorp_ext` for packaging and registering the local page-theme extension.
 - `peelgen/dock_entries.py` — freedesktop `.desktop` entry parser shared by the
   dock daemon and for resolving installed applications and their icons.
 - `peel-dock/peel_dock.py` — executable entry point for the GTK3 +
@@ -97,8 +131,8 @@ existing commands and imports working. The implementation is split by concern:
 - `system/` — the one-time root helper installer, the fixed-scope root helper
   and the `peel-system-sync` systemd units.
 - `peelui/widgets.py` — reusable colour/number/text/dropdown rows.
-- `peelui/pages/` — one mixin per tab (`bar`, `mango`, `apps`, `dock`,
-  `wallpaper`) with its `build_*`, `populate_*` and `collect_*` methods.
+- `peelui/pages/` — one mixin per tab (`bar`, `mango`, `apps`, `commands`,
+  `dock`, `wallpaper`) with its `build_*`, `populate_*` and `collect_*` methods.
 - `peelui/window.py` — window shell, populate/collect orchestration and the
   apply pipeline.
 - `peelui/app.py` — application object, wallpaper sync worker and CLI.
@@ -124,6 +158,19 @@ existing commands and imports working. The implementation is split by concern:
   theme” switch; the gtklock switch and logind bridge; the SDDM Astronaut theme
   switch; the Limine palette and wallpaper switch; and the Floorp chrome
   and page palette switches with their accent choice and ignored-sites list.
+- **Commands** — settings for the `peel` CLI command modules, written to
+  `~/.config/peel/config.toml`: screenshot capture behaviour, save folder,
+  format and external command templates; notification dedupe window,
+  urgency, app name and icon defaults; recording save folder, container,
+  codec, preset, CRF, audio and audio source; script install folder, editor
+  and shebang; desktop entry applications folder, editor, categories and
+  terminal preference. Each group also has an action row: **Capture** opens
+  the screenshot modes, **Notify** sends a test notification, **Region** and
+  **Monitor** start recording, **New script** opens `peel bin`, and **New
+  entry** opens `peel desktop`. Background actions run with the values
+  currently shown in the tab and report their result in a toast; interactive
+  and long-running commands open in a terminal. The `peel` modules read the
+  generated file on their next run; no running service needs reloading.
 - **Dock** — enable/start or disable/stop the Peel dock service, choose the
   monitor (`Auto` follows the focused monitor), auto-hide, hover reveal delay,
   hide delay, bottom reveal-strip height, icon size, panel opacity, hover
@@ -146,6 +193,12 @@ and reports exactly which targets were updated.
   all configured windows are reopened, and the loaded revision is verified
   before the apply is reported as successful. The bar is stopped before writing
   generated fragments so eww never hot-reloads them in place.
+- **Commands** — `~/.config/peel/config.toml` is regenerated from the shared
+  `settings.json` and validated as TOML before anything is applied. The
+  `peel` CLI modules (`screenshot`, `notify`, `record`, `bin`, `desktop`)
+  load their section from it at invocation time. The legacy
+  `~/.config/peel/screenshot.toml` is still used as a fallback until the
+  generated config exists, and is never modified by Peel Settings.
 - **Dock** — `config.json`, the palette-driven `theme.css` and
   `peel-dock.service` are generated, then Apply either enables/starts (or
   reloads with `SIGHUP` when already running) the dock service, or disables and
@@ -331,9 +384,10 @@ bar, the app checks that eww actually loaded that revision and that every
 configured window is open, so a failed compile cannot leave the bar and the
 settings window out of sync. If eww rejects the config, the previous generated
 files and settings are restored and the bar is restarted with the old config.
-Mango, fuzzel, Yazi and Strata TOML outputs are validated before anything is
-applied, along with the SwayNC JSON, the CopyQ theme INI, the generated Neovim
-Lua, the GTK theme CSS/assets and contrast, the Kvantum theme INI/SVG and
+Mango, fuzzel, Yazi, Strata and the peel command config TOML are validated
+before anything is applied, along with the SwayNC JSON, the CopyQ theme INI,
+the generated Neovim Lua, the GTK theme CSS/assets and contrast, the Kvantum
+theme INI/SVG and
 contrast, the gtklock INI/CSS and its background image, the staged SDDM theme
 configuration/metadata, the Limine palette key syntax, the Floorp CSS
 imports, its minimal palette variable block, the registered page-theme
@@ -437,11 +491,13 @@ journalctl -u peel-system-sync.service
 
 ```sh
 cd ~/.config/peel-settings
-./gen_config.py                       # write every generated fragment
-./gen_config.py --print-settings      # show the sanitized settings
-./gen_config.py --restore-backup      # restore the last generated backup
-./gen_config.py --skip-hooks          # write files without touching includes
-peel-settings --sync-wallpaper        # recolour from the current wallpaper
+peel generate                         # write every generated fragment
+peel generate --print-settings        # show the sanitized settings
+peel generate --restore-backup        # restore the last generated backup
+peel generate --skip-hooks            # write files without touching includes
+peel wallpaper                        # recolour from the current wallpaper
+./gen_config.py                       # equivalent direct entry points
+peel-settings --sync-wallpaper
 ```
 
 ## Presets

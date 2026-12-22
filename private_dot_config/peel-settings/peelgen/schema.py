@@ -92,6 +92,80 @@ SCHEME_PREFERS = [
     "value",
     "closest-to-fallback",
 ]
+SCREENSHOT_FORMATS = ["png", "jpg", "webp"]
+NOTIFY_URGENCIES = ["low", "normal", "critical"]
+RECORD_CONTAINERS = ["mkv", "mp4", "webm"]
+RECORD_CODECS = [
+    "libx264rgb",
+    "libx264",
+    "libx265",
+    "libvpx-vp9",
+    "h264_vaapi",
+    "hevc_vaapi",
+]
+RECORD_PRESETS = [
+    "ultrafast",
+    "superfast",
+    "veryfast",
+    "faster",
+    "fast",
+    "medium",
+    "slow",
+    "slower",
+    "veryslow",
+    "placebo",
+]
+DEFAULT_COMMANDS = {
+    "screenshot": {
+        "save_dir": "~/Pictures/Screenshots",
+        "edit": True,
+        "notify": True,
+        "clipboard": True,
+        "delay": 0,
+        "format": "png",
+        "grim_cmd": "grim",
+        "region_cmd": "slurp -d",
+        "freeze_cmd": "wayfreeze",
+        "window_info_cmd": "mmsg get focusing-client",
+        "editor_cmd": (
+            "satty --filename {input} --output-filename {output} "
+            "--actions-on-enter save-to-file --early-exit"
+        ),
+        "editor_writes_output": True,
+        "clipboard_copy_cmd": "wl-copy --type {mime}",
+        "clipboard_paste_once_flag": "--paste-once",
+        "notify_cmd": (
+            "notify-send --app-name {app} --urgency normal --icon {icon}"
+        ),
+        "imagemagick_cmd": "convert {input} {output}",
+    },
+    "notify": {
+        "dedupe_window": 1.0,
+        "default_urgency": "normal",
+        "default_app_name": "",
+        "default_icon": "",
+    },
+    "record": {
+        "save_dir": "",
+        "container": "mkv",
+        "codec": "libx264rgb",
+        "preset": "fast",
+        "crf": 18,
+        "audio": True,
+        "audio_source": "",
+    },
+    "bin": {
+        "scripts_dir": "~/.local/bin",
+        "editor": "",
+        "shebang": "#!/usr/bin/env bash",
+    },
+    "desktop": {
+        "applications_dir": "~/.local/share/applications",
+        "editor": "",
+        "categories": "Utility;",
+        "terminal": False,
+    },
+}
 DEFAULT_DOCK_ITEMS = [
     {"type": "app", "id": "floorp.desktop"},
     {"type": "app", "id": "org.gnome.Nautilus.desktop"},
@@ -233,6 +307,7 @@ DEFAULTS = {
             "border_radius": 12,
         },
     },
+    "commands": DEFAULT_COMMANDS,
     "wallpaper": {
         "auto_sync": False,
         "scheme": "scheme-tonal-spot",
@@ -258,6 +333,7 @@ class TargetDirs:
     copyq: Path = field(default_factory=lambda: Path.home() / ".config/copyq")
     swaync: Path = field(default_factory=lambda: Path.home() / ".config/swaync")
     dock: Path = field(default_factory=lambda: Path.home() / ".config/peel-dock")
+    peel: Path = field(default_factory=lambda: Path.home() / ".config/peel")
     kvantum: Path = field(default_factory=lambda: Path.home() / ".config/Kvantum")
     gtklock: Path = field(default_factory=lambda: Path.home() / ".config/gtklock")
     themes: Path = field(default_factory=lambda: Path.home() / ".local/share/themes")
@@ -484,6 +560,146 @@ def _sanitize_dock(raw: dict) -> dict:
     }
 
 
+def _sanitize_commands(raw: dict) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    shot = raw.get("screenshot") if isinstance(raw.get("screenshot"), dict) else {}
+    notify = raw.get("notify") if isinstance(raw.get("notify"), dict) else {}
+    record = raw.get("record") if isinstance(raw.get("record"), dict) else {}
+    scripts = raw.get("bin") if isinstance(raw.get("bin"), dict) else {}
+    desktop = raw.get("desktop") if isinstance(raw.get("desktop"), dict) else {}
+
+    def line(value, fallback, max_len=500):
+        cleaned = text(value, fallback, max_len)
+        return cleaned.replace("\n", " ").replace("\r", " ")
+
+    defaults = DEFAULT_COMMANDS
+    shot_defaults = defaults["screenshot"]
+    notify_defaults = defaults["notify"]
+    record_defaults = defaults["record"]
+    bin_defaults = defaults["bin"]
+    desktop_defaults = defaults["desktop"]
+
+    shot_format = shot.get("format")
+    urgency = notify.get("default_urgency")
+    container = record.get("container")
+    codec = record.get("codec")
+    preset = record.get("preset")
+
+    return {
+        "screenshot": {
+            "save_dir": line(
+                shot.get("save_dir"), shot_defaults["save_dir"], 400
+            ),
+            "edit": bool(shot.get("edit", shot_defaults["edit"])),
+            "notify": bool(shot.get("notify", shot_defaults["notify"])),
+            "clipboard": bool(shot.get("clipboard", shot_defaults["clipboard"])),
+            "delay": clamp_int(shot.get("delay"), 0, 60, shot_defaults["delay"]),
+            "format": (
+                shot_format
+                if shot_format in SCREENSHOT_FORMATS
+                else shot_defaults["format"]
+            ),
+            "grim_cmd": line(shot.get("grim_cmd"), shot_defaults["grim_cmd"]),
+            "region_cmd": line(
+                shot.get("region_cmd"), shot_defaults["region_cmd"]
+            ),
+            "freeze_cmd": line(
+                shot.get("freeze_cmd"), shot_defaults["freeze_cmd"]
+            ),
+            "window_info_cmd": line(
+                shot.get("window_info_cmd"), shot_defaults["window_info_cmd"]
+            ),
+            "editor_cmd": line(
+                shot.get("editor_cmd"), shot_defaults["editor_cmd"]
+            ),
+            "editor_writes_output": bool(
+                shot.get(
+                    "editor_writes_output", shot_defaults["editor_writes_output"]
+                )
+            ),
+            "clipboard_copy_cmd": line(
+                shot.get("clipboard_copy_cmd"),
+                shot_defaults["clipboard_copy_cmd"],
+            ),
+            "clipboard_paste_once_flag": line(
+                shot.get("clipboard_paste_once_flag"),
+                shot_defaults["clipboard_paste_once_flag"],
+                100,
+            ),
+            "notify_cmd": line(
+                shot.get("notify_cmd"), shot_defaults["notify_cmd"]
+            ),
+            "imagemagick_cmd": line(
+                shot.get("imagemagick_cmd"), shot_defaults["imagemagick_cmd"]
+            ),
+        },
+        "notify": {
+            "dedupe_window": round(
+                clamp_float(
+                    notify.get("dedupe_window"),
+                    0.0,
+                    60.0,
+                    notify_defaults["dedupe_window"],
+                ),
+                1,
+            ),
+            "default_urgency": (
+                urgency
+                if urgency in NOTIFY_URGENCIES
+                else notify_defaults["default_urgency"]
+            ),
+            "default_app_name": line(
+                notify.get("default_app_name"),
+                notify_defaults["default_app_name"],
+                120,
+            ),
+            "default_icon": line(
+                notify.get("default_icon"), notify_defaults["default_icon"], 200
+            ),
+        },
+        "record": {
+            "save_dir": line(record.get("save_dir"), "", 400),
+            "container": (
+                container
+                if container in RECORD_CONTAINERS
+                else record_defaults["container"]
+            ),
+            "codec": (
+                codec if codec in RECORD_CODECS else record_defaults["codec"]
+            ),
+            "preset": (
+                preset if preset in RECORD_PRESETS else record_defaults["preset"]
+            ),
+            "crf": clamp_int(record.get("crf"), 0, 51, record_defaults["crf"]),
+            "audio": bool(record.get("audio", record_defaults["audio"])),
+            "audio_source": line(record.get("audio_source"), "", 200),
+        },
+        "bin": {
+            "scripts_dir": line(
+                scripts.get("scripts_dir"), bin_defaults["scripts_dir"], 400
+            ),
+            "editor": line(scripts.get("editor"), "", 300),
+            "shebang": line(
+                scripts.get("shebang"), bin_defaults["shebang"], 200
+            ),
+        },
+        "desktop": {
+            "applications_dir": line(
+                desktop.get("applications_dir"),
+                desktop_defaults["applications_dir"],
+                400,
+            ),
+            "editor": line(desktop.get("editor"), "", 300),
+            "categories": line(
+                desktop.get("categories"), desktop_defaults["categories"], 200
+            ),
+            "terminal": bool(
+                desktop.get("terminal", desktop_defaults["terminal"])
+            ),
+        },
+    }
+
+
 def sanitize(settings: dict) -> dict:
     clean = {"version": 4}
 
@@ -670,6 +886,8 @@ def sanitize(settings: dict) -> dict:
             "enabled": bool((raw_apps.get("limine") or {}).get("enabled", True)),
         },
     }
+
+    clean["commands"] = _sanitize_commands(settings.get("commands") or {})
 
     raw_wallpaper = settings.get("wallpaper") or {}
     scheme = raw_wallpaper.get("scheme")

@@ -51,6 +51,7 @@ from .integrations import (
 from .pages import (
     AppsPageMixin,
     BarPageMixin,
+    CommandsPageMixin,
     DockPageMixin,
     MangoPageMixin,
     WallpaperPageMixin,
@@ -62,6 +63,7 @@ class PeelSettingsWindow(
     BarPageMixin,
     MangoPageMixin,
     AppsPageMixin,
+    CommandsPageMixin,
     DockPageMixin,
     WallpaperPageMixin,
     Adw.ApplicationWindow,
@@ -148,6 +150,7 @@ class PeelSettingsWindow(
         self.stack.add_titled(self.build_bar_page(), "bar", "Bar")
         self.stack.add_titled(self.build_mango_page(), "mango", "Mango")
         self.stack.add_titled(self.build_apps_page(), "apps", "Apps")
+        self.stack.add_titled(self.build_commands_page(), "commands", "Commands")
         self.stack.add_titled(self.build_dock_page(), "dock", "Dock")
         self.stack.add_titled(self.build_wallpaper_page(), "wallpaper", "Wallpaper")
 
@@ -187,6 +190,7 @@ class PeelSettingsWindow(
         self.populate_bar(settings)
         self.populate_mango(settings)
         self.populate_apps(settings)
+        self.populate_commands(settings)
         self.populate_dock(settings)
         self.populate_wallpaper(settings)
 
@@ -227,6 +231,7 @@ class PeelSettingsWindow(
         self.collect_bar(data)
         self.collect_mango(data)
         self.collect_apps(data)
+        self.collect_commands(data)
         self.collect_dock(data)
         self.collect_wallpaper(data)
         return gen.sanitize(data)
@@ -480,6 +485,9 @@ class PeelSettingsWindow(
                 wp.install_units(LAUNCHER)
             else:
                 wp.remove_units()
+
+        if dirty["commands"]:
+            summary.append("Peel commands")
 
         if not summary:
             summary.append("settings")

@@ -66,6 +66,7 @@ DIRTY_SECTIONS = (
     "monitors",
     "mango",
     "apps",
+    "commands",
     "dock",
     "wallpaper",
 )
