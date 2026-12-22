@@ -6,6 +6,7 @@ import json
 import os
 import signal
 import sys
+import time
 import typing
 import urllib.parse
 
@@ -26,6 +27,10 @@ PLAYER_PATH = "/org/mpris/MediaPlayer2"
 IGNORED_PLAYERS = {"org.mpris.MediaPlayer2.playerctld"}
 # Dot clicks select a player with SIGRTMIN + index.
 MAX_SELECTABLE_PLAYERS = 16
+# Bridge brief Stopped/empty-metadata transitions (track changes) before
+# hiding a player or resetting the card.
+STOP_GRACE = 0.8
+EMIT_DEBOUNCE = 0.18
 
 EMPTY_STATE = {
     "visible": False,
@@ -73,6 +78,11 @@ class MprisMonitor:
         self.queue = asyncio.Queue()
         # Set only after the switcher is used; None means "first playing".
         self.pinned_player = None
+        # Last complete metadata per player, used to bridge partial updates.
+        self.last_good = {}
+        self.stop_since = {}
+        self.emit_handle = None
+        self.expiry_handle = None
 
     async def _call(self, message: Message):
         reply = await self.bus.call(message)
@@ -113,84 +123,140 @@ class MprisMonitor:
             return None
         return unwrap(body[0]) or {}
 
-    def _candidates(self) -> list[tuple[int, str, dict]]:
+    def _candidates(self) -> list[tuple[str, dict]]:
+        now = time.monotonic()
         candidates = []
         for name, props in self.players.items():
             status = str(props.get("PlaybackStatus") or "Stopped")
+            if status not in ("Playing", "Paused", "Stopped"):
+                continue
             meta = props.get("Metadata") or {}
             title = first_text(str(meta.get("xesam:title") or ""))
-            if not title or status == "Stopped":
+
+            if status == "Stopped":
+                # Players often report Stopped while switching tracks. Keep the
+                # previous snapshot for a short grace period, then drop it.
+                if name in self.last_good:
+                    since = self.stop_since.setdefault(name, now)
+                    if now - since < STOP_GRACE:
+                        candidates.append((name, dict(self.last_good[name])))
                 continue
-            if status == "Playing":
-                rank = 0
-            elif status == "Paused":
-                rank = 1
+
+            self.stop_since.pop(name, None)
+            if title:
+                artists = meta.get("xesam:artist") or []
+                if isinstance(artists, str):
+                    artists = [artists]
+                base = {
+                    "visible": True,
+                    "status": status.lower(),
+                    "title": title,
+                    "artist": first_text(", ".join(str(a) for a in artists if a)),
+                    "album": first_text(str(meta.get("xesam:album") or "")),
+                    "art": art_to_path(meta.get("mpris:artUrl")),
+                    "player": name[len(MPRIS_PREFIX):],
+                }
+                self.last_good[name] = base
+            elif name in self.last_good:
+                # Bridge transient metadata updates (track change, etc.) so
+                # the card does not flash or switch players while reloading.
+                base = dict(self.last_good[name])
+                base["status"] = status.lower()
             else:
                 continue
 
-            artists = meta.get("xesam:artist") or []
-            if isinstance(artists, str):
-                artists = [artists]
-            artist = first_text(", ".join(str(a) for a in artists if a))
+            candidates.append((name, dict(base)))
 
-            candidates.append(
-                (
-                    rank,
-                    name,
-                    {
-                        "visible": True,
-                        "status": status.lower(),
-                        "title": title,
-                        "artist": artist,
-                        "album": first_text(str(meta.get("xesam:album") or "")),
-                        "art": art_to_path(meta.get("mpris:artUrl")),
-                        "player": name[len(MPRIS_PREFIX):],
-                    },
-                )
-            )
-        candidates.sort(key=lambda item: (item[0], item[1]))
+        # Keep dot order stable; selection ranking is applied separately.
+        candidates.sort(key=lambda item: item[0])
         return candidates
 
-    def _selected_index(self, candidates: list[tuple[int, str, dict]]) -> int:
+    def _selected_index(self, candidates: list[tuple[str, dict]]) -> int:
         if self.pinned_player:
-            for index, (_, name, _) in enumerate(candidates):
+            for index, (name, _) in enumerate(candidates):
                 if name == self.pinned_player:
                     return index
-            # Pinned player stopped or disappeared; fall back to the default.
-            self.pinned_player = None
+        for wanted in ("playing", "paused"):
+            for index, (_, payload) in enumerate(candidates):
+                if payload.get("status") == wanted:
+                    return index
         return 0
 
     def _build_state(self) -> dict:
         candidates = self._candidates()
+        if self.pinned_player and not any(
+            name == self.pinned_player for name, _ in candidates
+        ):
+            props = self.players.get(self.pinned_player)
+            status = str((props or {}).get("PlaybackStatus") or "Stopped")
+            if props is None:
+                self.pinned_player = None
+            elif status == "Stopped":
+                since = self.stop_since.get(self.pinned_player)
+                if since is None or time.monotonic() - since >= STOP_GRACE:
+                    self.pinned_player = None
         if not candidates:
-            self.pinned_player = None
             return dict(EMPTY_STATE)
         index = self._selected_index(candidates)
-        state = dict(candidates[index][2])
+        state = dict(candidates[index][1])
         state["index"] = index + 1
         state["count"] = len(candidates)
         state["dots"] = [
-            {"index": i, "number": i + 1, "active": i == index}
-            for i in range(len(candidates))
+            {"index": i, "number": i + 1} for i in range(len(candidates))
         ]
         return state
 
+    def _schedule_expiry(self):
+        if self.expiry_handle is not None:
+            self.expiry_handle.cancel()
+            self.expiry_handle = None
+        now = time.monotonic()
+        earliest = None
+        for name, since in list(self.stop_since.items()):
+            props = self.players.get(name)
+            if props is None or name not in self.last_good:
+                self.stop_since.pop(name, None)
+                continue
+            if str(props.get("PlaybackStatus") or "") != "Stopped":
+                self.stop_since.pop(name, None)
+                continue
+            remaining = STOP_GRACE - (now - since)
+            if remaining > 0 and (earliest is None or remaining < earliest):
+                earliest = remaining
+        if earliest is not None:
+            self.expiry_handle = asyncio.get_running_loop().call_later(
+                earliest + 0.02, self._emit
+            )
+
     def _emit(self):
+        if self.emit_handle is not None:
+            self.emit_handle.cancel()
+            self.emit_handle = None
         state = self._build_state()
         if state != self.last_state:
             print(json.dumps(state), flush=True)
             self.last_state = state
+        self._schedule_expiry()
+
+    def _schedule_emit(self):
+        if self.emit_handle is not None:
+            self.emit_handle.cancel()
+        self.emit_handle = asyncio.get_running_loop().call_later(
+            EMIT_DEBOUNCE, self._emit
+        )
 
     def _select(self, index: int):
         candidates = self._candidates()
         if 0 <= index < len(candidates):
-            self.pinned_player = candidates[index][1]
+            self.pinned_player = candidates[index][0]
             self._emit()
 
-    async def _refresh(self):
+    async def _refresh(self, debounce: bool = True):
         names = await self._list_players()
         for stale in [name for name in self.players if name not in names]:
             del self.players[stale]
+            self.last_good.pop(stale, None)
+            self.stop_since.pop(stale, None)
             if self.pinned_player == stale:
                 self.pinned_player = None
         for name in names:
@@ -199,12 +265,14 @@ class MprisMonitor:
             except Exception:
                 props = None
             if props is None:
-                self.players.pop(name, None)
-                if self.pinned_player == name:
-                    self.pinned_player = None
-            else:
-                self.players[name] = props
-        self._emit()
+                # Keep the previous snapshot; the player may be mid-transition
+                # or shutting down, and NameOwnerChanged will clean it up.
+                continue
+            self.players[name] = props
+        if debounce:
+            self._schedule_emit()
+        else:
+            self._emit()
 
     async def _worker(self):
         while True:
@@ -232,7 +300,13 @@ class MprisMonitor:
             ):
                 body = unwrap(msg.body) or []
                 if body and body[0] == PLAYER_IFACE:
-                    self._schedule()
+                    changed = body[1] if len(body) > 1 and isinstance(body[1], dict) else {}
+                    invalidated = (
+                        body[2] if len(body) > 2 and isinstance(body[2], list) else []
+                    )
+                    keys = set(changed) | set(invalidated)
+                    if keys & {"PlaybackStatus", "Metadata"}:
+                        self._schedule()
             elif (
                 msg.interface == "org.freedesktop.DBus"
                 and msg.member == "NameOwnerChanged"
@@ -266,7 +340,7 @@ class MprisMonitor:
         loop = asyncio.get_running_loop()
         for index in range(MAX_SELECTABLE_PLAYERS):
             loop.add_signal_handler(int(signal.SIGRTMIN) + index, self._select, index)
-        await self._refresh()
+        await self._refresh(debounce=False)
         asyncio.create_task(self._worker())
         await asyncio.Future()
 

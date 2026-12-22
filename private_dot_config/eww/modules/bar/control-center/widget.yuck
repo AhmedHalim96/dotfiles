@@ -493,7 +493,7 @@
         (box :class "cc-mpris-dots" :orientation "h" :halign "center" :space-evenly false
              :spacing 2 :visible {mpris.count > 1}
           (for dot in {mpris.dots}
-            (eventbox :class "cc-mpris-dot ${dot.active ? 'active' : ''}"
+            (eventbox :class "cc-mpris-dot ${mpris.index == dot.number ? 'active' : ''}"
                       :cursor "pointer" :tooltip "Player ${dot.number}"
                       :onclick "~/.config/eww/modules/bar/control-center/scripts/mpris-select ${dot.index}"
               (box :class "cc-mpris-dot-hit"
