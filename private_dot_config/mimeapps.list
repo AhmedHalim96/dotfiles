@@ -10,6 +10,7 @@ application/x-extension-shtml=userapp-Floorp-OO2ZL3.desktop;
 application/xhtml+xml=userapp-Floorp-OO2ZL3.desktop;
 application/x-extension-xhtml=userapp-Floorp-OO2ZL3.desktop;
 application/x-extension-xht=userapp-Floorp-OO2ZL3.desktop;
+x-scheme-handler/freetube=freetube.desktop;
 
 [Default Applications]
 application/json=nvim.desktop;
@@ -60,7 +61,7 @@ video/x-ms-wmv=smplayer.desktop;
 video/x-msvideo=smplayer.desktop;
 x-scheme-handler/about=floorp.desktop;
 x-scheme-handler/chrome=userapp-Floorp-OO2ZL3.desktop
-x-scheme-handler/freetube=freetube.desktop;
+x-scheme-handler/freetube=freetube.desktop
 x-scheme-handler/http=userapp-Floorp-OO2ZL3.desktop
 x-scheme-handler/https=userapp-Floorp-OO2ZL3.desktop
 x-scheme-handler/tg=org.telegram.desktop.desktop;
