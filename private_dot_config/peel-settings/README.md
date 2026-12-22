@@ -162,20 +162,27 @@ and reports exactly which targets were updated.
   used by current Firefox/Floorp builds, so the selected tab, hover states and
   panels follow the palette. `chrome/userChrome.css` gets one marker-tagged
   `@import` of it; `prefs.js` and `user.js` are not touched. `chrome/peel-pages.css`
-  holds the web page palette: it sets `color-scheme: dark`, `accent-color`, the
-  page canvas and text, link/visited colors, form fields, selection,
-  focus rings and scrollbar colors from the shared palette, leaves images and
-  media alone, and uses each site's own dark theme where available. It applies
-  only to `http(s)` pages and is imported once from `chrome/userContent.css`
-  with a marker-tagged `@import` inserted after any leading comments/`@charset`;
-  domains in the ignored-sites list are excluded from the generated
-  `@-moz-document regexp()` block together with their subdomains. Static CSS
-  cannot recolor arbitrary site styles like Dark Reader, so light-only or
-  broken pages belong on that list. `userContent.css` is backed up once as
+  holds the extensive web page palette: `color-scheme: dark` is forced on every
+  element, hard-coded light backgrounds are cleared, text/borders/shadows and
+  outlines are mapped onto the shared palette, and links/visited links,
+  selection, focus rings and scrollbars keep palette accents. Form fields,
+  buttons, menus/dialogs, code blocks, highlights, placeholders and autofill
+  states are themed too, instead of relying on each site to ship its own dark
+  mode. Images and media content are not filtered or inverted, and content
+  background images/gradients are preserved (only `html`/`body`, form controls
+  and semantic footers/navs have their background images cleared). Pure-black
+  SVG `fill`/`stroke` icons are switched to `currentColor`; SVG icons using
+  other hard-coded colours, canvas content and shadow-DOM widgets cannot be
+  recolored by static CSS, so sites that need their own untouched styling
+  belong on the ignored-sites list. It applies only to `http(s)` pages and is imported once
+  from `chrome/userContent.css` with a marker-tagged `@import` inserted after
+  any leading comments/`@charset`; domains in the ignored-sites list are
+  excluded from the generated `@-moz-document regexp()` block together with
+  their subdomains. `userContent.css` is backed up once as
   `userContent.css.peel-backup` before the marker block is added. Floorp only
-  loads both Chrome and content CSS at startup, so a palette change shows up
-  at the next launch; disabling either switch removes its hook. The profile is
-  read from `~/.floorp/profiles.ini` on every apply.
+  loads both Chrome and content CSS at startup, so a palette or CSS change
+  shows up at the next launch; disabling either switch removes its hook. The
+  profile is read from `~/.floorp/profiles.ini` on every apply.
 - **GTK** — with “Use generated Peel theme” on (the default), Peel writes an
   Adwaita-based **Peel-Dark** theme to `~/.local/share/themes/Peel-Dark/`:
   `gtk-3.0/gtk.css` + `gtk-dark.css` come from GTK3's own dark Adwaita
