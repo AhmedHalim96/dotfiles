@@ -208,6 +208,21 @@ def _sync_wallpaper(settings_path: Path) -> int:
         gen.commit_system_stage(dirs, revision)
     except Exception as exc:  # noqa: BLE001 - wallpaper sync still succeeded
         print(f"SDDM/Limine staging was skipped: {exc}", file=sys.stderr)
+    floorp = updated["apps"]["floorp"]
+    if floorp["enabled"] and floorp.get("pages", True):
+        status = gen.floorp_extension_status(dirs.floorp)
+        if status == "busy":
+            print(
+                "Floorp page theming is staged; close Floorp and apply again "
+                "to activate the extension",
+                file=sys.stderr,
+            )
+        elif status == "pending":
+            print(
+                "Floorp page theming needs one Floorp launch to initialize its "
+                "profile, then apply again",
+                file=sys.stderr,
+            )
     print(f"wallpaper palette applied from {image}")
     return 0
 

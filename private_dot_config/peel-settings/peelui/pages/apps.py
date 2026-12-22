@@ -501,7 +501,7 @@ class AppsPageMixin:
     def build_floorp_group(self):
         group = Adw.PreferencesGroup(
             title="Floorp",
-            description="Chrome and page colours from the shared palette. Floorp applies them at its next launch.",
+            description="Chrome and page colours from the shared palette. Floorp applies them at its next launch; page theming uses the built-in dynamic engine.",
         )
         floorp = self.settings["apps"]["floorp"]
 
@@ -537,7 +537,7 @@ class AppsPageMixin:
 
         self.floorp_pages_switch = Adw.SwitchRow(
             title="Theme web pages",
-            subtitle="Peel canvas, links, fields and selection; websites only",
+            subtitle="Dynamic dark theming from the Peel palette; ignored sites keep their own styling",
         )
         self.floorp_pages_switch.connect(
             "notify::active", lambda *_: self.mark_dirty("apps")

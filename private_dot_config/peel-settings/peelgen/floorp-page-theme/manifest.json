@@ -1,0 +1,26 @@
+{
+  "manifest_version": 2,
+  "name": "Peel Page Theme",
+  "version": "0.2.0",
+  "description": "Dynamic dark page theming driven by the live Peel palette.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "peel-page-theme@peel.local",
+      "strict_min_version": "128.0"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "darkreader.js",
+        "peel-pages.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}

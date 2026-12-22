@@ -392,9 +392,20 @@ class PeelSettingsWindow(
                 summary.append("Strata (next launch)")
 
         if dirty["apps"] and data["apps"]["floorp"]["enabled"]:
-            summary.append(
-                "Floorp (next launch)" if floorp_running() else "Floorp"
+            floorp_settings = data["apps"]["floorp"]
+            pages_status = (
+                gen.floorp_extension_status(dirs.floorp)
+                if floorp_settings.get("pages", True)
+                else "ready"
             )
+            if pages_status == "busy":
+                summary.append("Floorp (close Floorp and Apply again for page theming)")
+            elif pages_status == "pending":
+                summary.append("Floorp pages (launch Floorp once, then Apply again)")
+            else:
+                summary.append(
+                    "Floorp (next launch)" if floorp_running() else "Floorp"
+                )
 
         if any(dirty[key] for key in ("apps", "colors")) and data["apps"]["gtk"][
             "enabled"

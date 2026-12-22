@@ -938,10 +938,24 @@ def validate_generated(
             user_content = dirs.floorp / "chrome/userContent.css"
             if not pages_css.exists():
                 errors.append("Floorp: peel-pages.css is missing")
-            elif not user_content.exists():
+            else:
+                pages_text = pages_css.read_text(encoding="utf-8")
+                if "--peel-page-active" not in pages_text:
+                    errors.append(
+                        "Floorp: peel-pages.css has no page-theme palette variables"
+                    )
+                if "@-moz-document" not in pages_text:
+                    errors.append("Floorp: peel-pages.css has no document scope")
+            if not user_content.exists():
                 errors.append("Floorp: userContent.css is missing")
             elif "peel-pages.css" not in user_content.read_text(encoding="utf-8"):
                 errors.append("Floorp: userContent.css does not import peel-pages.css")
+            extension_status = gen.floorp_extension_status(dirs.floorp)
+            if extension_status == "pending":
+                errors.append(
+                    "Floorp: page-theme extension is not registered; open and "
+                    "close Floorp once, then Apply again"
+                )
 
     swaync_config = dirs.swaync / "config.json"
     if swaync_config.exists():

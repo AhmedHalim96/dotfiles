@@ -86,6 +86,7 @@ from peelgen.generators.eww import (  # noqa: F401
     windows_yuck,
 )
 from peelgen.generators.floorp import floorp_css, floorp_pages_css  # noqa: F401
+from peelgen.generators.floorp_ext import extension_status as floorp_extension_status  # noqa: F401
 from peelgen.generators.fuzzel import fuzzel_conf  # noqa: F401
 from peelgen.generators.gtklock import (  # noqa: F401
     gtklock_config,

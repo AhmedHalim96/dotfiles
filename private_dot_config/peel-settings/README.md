@@ -26,6 +26,7 @@ for every part of the desktop:
 ~/.local/share/peel-settings/system/limine/
 ~/.floorp/<profile>/chrome/peel-theme.css
 ~/.floorp/<profile>/chrome/peel-pages.css
+~/.floorp/<profile>/extensions/peel-page-theme@peel.local.xpi
 ~/.local/share/themes/Peel-Dark/
 ~/.config/gtk-4.0/peel-gtk.css
 ```
@@ -33,10 +34,13 @@ for every part of the desktop:
 Everything else stays hand-written. The generator never rewrites a config you
 own; the first time it runs it adds one marker-tagged include/source/theme
 block (inserted after leading comments/`@charset` when required), and after
-that it only touches its own generated files. Do not edit those
-files by hand — use the app or edit `settings.json`. Neovim needs no edit to
-`init.lua`: its generated `plugin/peel-theme.lua` is auto-sourced after startup
-and applies `colors/peel.lua`.
+that it only touches its own generated files. Floorp's
+`~/.floorp/<profile>/extensions.json` is the one browser-managed file Peel
+updates, and only while Floorp is closed, to register its local page-theme
+extension; `prefs.js` and `user.js` are never modified. Do not edit those
+generated files by hand — use the app or edit `settings.json`. Neovim needs
+no edit to `init.lua`: its generated `plugin/peel-theme.lua` is auto-sourced
+after startup and applies `colors/peel.lua`.
 
 ## Run
 
@@ -58,7 +62,12 @@ existing commands and imports working. The implementation is split by concern:
   settings sanitizer.
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
   `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `floorp`, `copyq`,
-  `swaync`, `gtklock`, `gtk`, `sddm`, `limine`).
+  `swaync`, `gtklock`, `gtk`, `sddm`, `limine`), plus `floorp_ext` for
+  packaging and registering the local page-theme extension.
+- `peelgen/floorp-page-theme/` — source of the sideloaded
+  `peel-page-theme@peel.local` extension: the vendored MIT-licensed Dark
+  Reader API bundle v4.9.135, its licence, the page palette bridge and
+  manifest. Peel Settings builds the deterministic XPI from these files.
 - `peelgen/assets.py` — Variety wallpaper discovery and the 1920×1080 JPEG
   copies for the lock screen, SDDM and Limine.
 - `peelgen/common.py` — shared paths and colour/number helpers.
@@ -161,28 +170,36 @@ and reports exactly which targets were updated.
   colors. It sets both the legacy theme variables and the design-system tokens
   used by current Firefox/Floorp builds, so the selected tab, hover states and
   panels follow the palette. `chrome/userChrome.css` gets one marker-tagged
-  `@import` of it; `prefs.js` and `user.js` are not touched. `chrome/peel-pages.css`
-  holds the extensive web page palette: `color-scheme: dark` is forced on every
-  element, hard-coded light backgrounds are cleared, text/borders/shadows and
-  outlines are mapped onto the shared palette, and links/visited links,
-  selection, focus rings and scrollbars keep palette accents. Form fields,
-  buttons, menus/dialogs, code blocks, highlights, placeholders and autofill
-  states are themed too, instead of relying on each site to ship its own dark
-  mode. Images and media content are not filtered or inverted, and content
-  background images/gradients are preserved (only `html`/`body`, form controls
-  and semantic footers/navs have their background images cleared). Pure-black
-  SVG `fill`/`stroke` icons are switched to `currentColor`; SVG icons using
-  other hard-coded colours, canvas content and shadow-DOM widgets cannot be
-  recolored by static CSS, so sites that need their own untouched styling
-  belong on the ignored-sites list. It applies only to `http(s)` pages and is imported once
-  from `chrome/userContent.css` with a marker-tagged `@import` inserted after
-  any leading comments/`@charset`; domains in the ignored-sites list are
-  excluded from the generated `@-moz-document regexp()` block together with
-  their subdomains. `userContent.css` is backed up once as
-  `userContent.css.peel-backup` before the marker block is added. Floorp only
-  loads both Chrome and content CSS at startup, so a palette or CSS change
-  shows up at the next launch; disabling either switch removes its hook. The
-  profile is read from `~/.floorp/profiles.ini` on every apply.
+  `@import` of it; `prefs.js` and `user.js` are not touched. Page theming is a
+  dynamic, Dark Reader–style engine rather than blanket static overrides:
+  `chrome/peel-pages.css` only defines an active marker and a few palette
+  variables inside one `@-moz-document regexp()` block. The local unsigned XPI
+  `extensions/peel-page-theme@peel.local.xpi` is built from
+  `peelgen/floorp-page-theme/` and embeds the official Dark Reader API bundle
+  v4.9.135 (MIT, patched only so `ignoreImageAnalysis` also preserves inline
+  background images/gradients). Its content script reads the computed palette
+  variables and enables Dark Reader with the live palette background, text,
+  selection and scrollbar colors plus `styleSystemControls: true` and
+  `fixes.ignoreImageAnalysis: ["*"]`. Dark Reader then dynamically fetches and
+  rewrites site styles, watches added DOM nodes, inline styles, SVG
+  presentation attributes, shadow DOM and iframes, and maps light surfaces and
+  text onto the Peel dark palette while preserving images, media, background
+  images and gradients. `chrome/peel-pages.css` is imported once from
+  `chrome/userContent.css` with a marker-tagged `@import` inserted after any
+  leading comments/`@charset`; domains in the ignored-sites list are excluded
+  from its regexp together with their subdomains, so those sites (and any page
+  while page theming is disabled) have no palette variables and the wrapper
+  does nothing. `userContent.css` is backed up once as
+  `userContent.css.peel-backup` before the marker block is added. To activate
+  the extension, Peel Settings writes the XPI and registers an active, seen
+  sideload entry in the profile's `extensions.json`, clearing
+  `addonStartup.json.lz4` so the next Floorp launch loads it; this is only done
+  while Floorp's profile lock is free. If Floorp is running, palette CSS is
+  still updated for the next launch and Apply reports that the extension is
+  deferred until you close Floorp and Apply again; Floorp is never restarted.
+  A brand-new profile needs one Floorp launch to create `extensions.json`
+  before its first registration. The profile is read from
+  `~/.floorp/profiles.ini` on every apply.
 - **GTK** — with “Use generated Peel theme” on (the default), Peel writes an
   Adwaita-based **Peel-Dark** theme to `~/.local/share/themes/Peel-Dark/`:
   `gtk-3.0/gtk.css` + `gtk-dark.css` come from GTK3's own dark Adwaita
@@ -283,8 +300,10 @@ Mango, fuzzel, Yazi and Strata TOML outputs are validated before anything is
 applied, along with the SwayNC JSON, the CopyQ theme INI, the generated Neovim
 Lua, the GTK theme CSS/assets and contrast, the Kvantum theme INI/SVG and
 contrast, the gtklock INI/CSS and its background image, the staged SDDM theme
-configuration/metadata, the Limine palette key syntax and the Floorp CSS
-imports.
+configuration/metadata, the Limine palette key syntax, the Floorp CSS
+imports, its minimal palette variable block, and the registered page-theme
+extension whenever the Floorp profile is closed (a profile in use is allowed
+to defer extension registration).
 
 ## Bar supervision
 
@@ -419,10 +438,13 @@ Selecting a preset applies it immediately across every target.
   so palette and page-theme changes show up the next time you open Floorp. If
   a chrome color refuses to change, the relevant Firefox variable may have
   moved in a new release; add an override below the import in
-  `userChrome.css`. Page rules live in `peel-pages.css` and exclude ignored
-  domains through one generated regexp; if a page stays light or has poor
-  contrast, add its domain under *Ignored sites* rather than editing the
-  generated CSS.
+  `userChrome.css`. Page rules live in `peel-pages.css` as palette variables
+  consumed by the local `peel-page-theme@peel.local` extension, whose Dark
+  Reader engine styles pages dynamically; ignored domains are excluded through
+  one generated regexp. If a site keeps its own styling or a page stays light
+  after a palette change, first check that the extension was not deferred
+  (close Floorp and Apply again), and add domains that need untouched styling
+  under *Ignored sites* rather than editing generated files.
 - The Peel Astronaut theme is a copy, not a modification, of
   `sddm-astronaut-theme`. Package updates to the original do not overwrite the
   Peel copy; re-run the installer if the upstream static QML files need

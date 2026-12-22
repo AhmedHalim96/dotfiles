@@ -21,6 +21,8 @@ from .generators.eww import (
     windows_yuck,
 )
 from .generators.floorp import floorp_css, floorp_pages_css
+from .generators.floorp_ext import extension_status as floorp_extension_status
+from .generators.floorp_ext import write_extension as write_floorp_extension
 from .generators.fuzzel import fuzzel_conf
 from .generators.gtklock import gtklock_config, gtklock_service, gtklock_style
 from .generators.gtk import (
@@ -768,5 +770,13 @@ def generate(
     written.extend(write_gtk_theme(settings, dirs))
     written.extend(write_kvantum(settings, dirs))
     written.extend(write_system_stage(settings, dirs, revision))
+    floorp = settings["apps"]["floorp"]
+    if (
+        dirs.floorp is not None
+        and floorp.get("enabled", True)
+        and floorp.get("pages", True)
+    ):
+        extension_written, _ = write_floorp_extension(dirs.floorp)
+        written.extend(extension_written)
     atomic_write(CACHE_DIR / "last-revision", str(revision) + "\n")
     return written, hooks
