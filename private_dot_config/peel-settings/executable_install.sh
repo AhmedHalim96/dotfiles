@@ -12,7 +12,12 @@ if ! command -v pipx >/dev/null 2>&1; then
 fi
 
 echo "==> Installing peel (editable) from $REPO_DIR..."
-pipx install --editable "$REPO_DIR" --force
+if ! pipx install --editable "$REPO_DIR" --force; then
+    # Older pipx/uv installs can fail to replace an existing venv in place.
+    echo "==> Replacing existing peel installation..."
+    pipx uninstall peel >/dev/null 2>&1 || true
+    pipx install --editable "$REPO_DIR"
+fi
 
 echo "==> Linking Zsh completion..."
 if [[ -f "$REPO_DIR/completions/_peel" ]]; then
