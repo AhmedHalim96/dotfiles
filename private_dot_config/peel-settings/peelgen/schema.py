@@ -104,6 +104,7 @@ DEFAULT_DOCK = {
     "monitor": "auto",
     "icon_size": 48,
     "autohide": True,
+    "reveal_delay": 0.4,
     "hide_delay": 3.0,
     "reveal_zone": 3,
     "opacity": 0.88,
@@ -468,6 +469,9 @@ def _sanitize_dock(raw: dict) -> dict:
         "monitor": monitor,
         "icon_size": clamp_int(raw.get("icon_size"), 24, 96, 48),
         "autohide": bool(raw.get("autohide", True)),
+        "reveal_delay": round(
+            clamp_float(raw.get("reveal_delay"), 0.0, 5.0, 0.4), 1
+        ),
         "hide_delay": round(clamp_float(raw.get("hide_delay"), 0.5, 30.0, 3.0), 1),
         "reveal_zone": clamp_int(raw.get("reveal_zone"), 1, 12, 3),
         "opacity": round(clamp_float(raw.get("opacity"), 0.3, 1.0, 0.88), 2),

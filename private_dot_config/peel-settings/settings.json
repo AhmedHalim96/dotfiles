@@ -94,6 +94,39 @@
     "kbd": true,
     "sys_stats": true
   },
+  "dock": {
+    "enabled": true,
+    "monitor": "auto",
+    "icon_size": 48,
+    "autohide": true,
+    "hide_delay": 2.0,
+    "reveal_zone": 1,
+    "opacity": 0.88,
+    "magnify": true,
+    "magnify_scale": 1.35,
+    "running_dots": true,
+    "items": [
+      {
+        "type": "app",
+        "id": "floorp.desktop"
+      },
+      {
+        "type": "app",
+        "id": "org.gnome.Nautilus.desktop"
+      },
+      {
+        "type": "app",
+        "id": "kitty.desktop"
+      },
+      {
+        "type": "separator"
+      },
+      {
+        "type": "app",
+        "id": "dev.ahmed.PeelSettings.desktop"
+      }
+    ]
+  },
   "mango": {
     "border_width": 4,
     "border_radius": 5,

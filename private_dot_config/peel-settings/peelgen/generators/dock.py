@@ -24,6 +24,7 @@ def dock_config(settings: dict) -> str:
         "icon_size": dock["icon_size"],
         "monitor": dock["monitor"],
         "autohide": dock["autohide"],
+        "reveal_delay": dock["reveal_delay"],
         "hide_delay": dock["hide_delay"],
         "reveal_zone": dock["reveal_zone"],
         "opacity": dock["opacity"],

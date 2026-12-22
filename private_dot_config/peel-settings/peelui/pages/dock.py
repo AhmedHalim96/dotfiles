@@ -104,6 +104,17 @@ class DockPageMixin:
             return row
 
         number(
+            "reveal_delay",
+            "Hover delay",
+            "Seconds the pointer must rest on the bottom edge before the dock appears",
+            dock["reveal_delay"],
+            0.0,
+            5.0,
+            0.1,
+            1,
+            "s",
+        )
+        number(
             "hide_delay",
             "Hide delay",
             "Seconds to wait after the pointer leaves",
@@ -422,6 +433,7 @@ class DockPageMixin:
 
     def _sync_dock_controls(self) -> None:
         autohide = self.dock_autohide_switch.get_active()
+        self.dock_number_rows["reveal_delay"].set_sensitive(autohide)
         self.dock_number_rows["hide_delay"].set_sensitive(autohide)
         self.dock_number_rows["reveal_zone"].set_sensitive(autohide)
         self.dock_number_rows["magnify_scale"].set_sensitive(
@@ -468,6 +480,7 @@ class DockPageMixin:
             "monitor": monitor,
             "icon_size": round(self.dock_number_rows["icon_size"].get_value()),
             "autohide": self.dock_autohide_switch.get_active(),
+            "reveal_delay": self.dock_number_rows["reveal_delay"].get_value(),
             "hide_delay": self.dock_number_rows["hide_delay"].get_value(),
             "reveal_zone": round(self.dock_number_rows["reveal_zone"].get_value()),
             "opacity": self.dock_number_rows["opacity"].get_value(),

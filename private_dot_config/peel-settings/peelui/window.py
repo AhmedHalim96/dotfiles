@@ -360,8 +360,8 @@ class PeelSettingsWindow(
                 status = apply_dock(dirs, True)
                 summary.append("Dock" if status == "live" else "Dock (saved)")
             else:
-                apply_dock(dirs, False)
-                summary.append("Dock (disabled)")
+                status = apply_dock(dirs, False)
+                summary.append("Dock (disabled)" if status == "removed" else "Dock (saved)")
         elif data["dock"]["enabled"] and dock_theme_changed:
             summary.append("Dock" if reload_dock() else "Dock (saved)")
 

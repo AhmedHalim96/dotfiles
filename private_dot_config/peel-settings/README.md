@@ -21,6 +21,9 @@ for every part of the desktop:
 ~/.config/gtklock/config.ini
 ~/.config/gtklock/style.css
 ~/.config/systemd/user/peel-lock.service
+~/.config/peel-dock/config.json
+~/.config/peel-dock/theme.css
+~/.config/systemd/user/peel-dock.service
 ~/.local/share/peel-settings/wallpaper/lock.jpg
 ~/.local/share/peel-settings/system/sddm/
 ~/.local/share/peel-settings/system/limine/
@@ -62,8 +65,17 @@ existing commands and imports working. The implementation is split by concern:
   settings sanitizer.
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
   `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `floorp`, `copyq`,
-  `swaync`, `gtklock`, `gtk`, `sddm`, `limine`), plus `floorp_ext` for
-  packaging and registering the local page-theme extension.
+  `swaync`, `gtklock`, `gtk`, `sddm`, `limine`, `dock`), plus `floorp_ext`
+  for packaging and registering the local page-theme extension.
+- `peelgen/dock_entries.py` — freedesktop `.desktop` entry parser shared by the
+  dock daemon and for resolving installed applications and their icons.
+- `peel-dock/peel_dock.py` — executable entry point for the GTK3 +
+  gtk-layer-shell dock daemon. The implementation lives in the
+  `peel-dock/peeldock/` package (`config`, `loaders`, `mango`, `render`,
+  `windows`, `animation`, `pointer`, `actions`, `lifecycle` and `app`). It reads
+  `~/.config/peel-dock/config.json` and `theme.css`, tracks Mango clients and
+  monitors with `mmsg`, renders hover magnification, and reloads live on
+  `SIGHUP`.
 - `peelgen/floorp-page-theme/` — source of the sideloaded
   `peel-page-theme@peel.local` extension: the vendored MIT-licensed Dark
   Reader API bundle v4.9.135, its licence, the page palette bridge and
@@ -75,14 +87,18 @@ existing commands and imports working. The implementation is split by concern:
   write pipeline.
 - `peelgen/cli.py` — the generator command line.
 - `peelui/eww.py` — bar process control, revisions, windows and apply lock.
-- `peelui/integrations.py` — Mango/Strata/SwayNC/CopyQ/Neovim/GTK reloads,
-  the gtklock bridge switch and output validation.
+- `peelui/integrations/` — bindings split by domain: Mango/Strata/SwayNC
+  reloads and lock bridge (`services`), Neovim (`neovim`), CopyQ (`copyq`),
+  GTK application (`gtk`), dock service supervision (`dock`), generated-output
+  validation (`validate`, `bar_validation`, `gtk_validation`,
+  `kvantum_validation`), with public names re-exported from
+  `peelui.integrations`.
 - `peelui/lockwatch.py` — the logind `Lock` signal to gtklock bridge.
 - `system/` — the one-time root helper installer, the fixed-scope root helper
   and the `peel-system-sync` systemd units.
 - `peelui/widgets.py` — reusable colour/number/text/dropdown rows.
-- `peelui/pages/` — one mixin per tab (`bar`, `mango`, `apps`, `wallpaper`) with
-  its `build_*`, `populate_*` and `collect_*` methods.
+- `peelui/pages/` — one mixin per tab (`bar`, `mango`, `apps`, `dock`,
+  `wallpaper`) with its `build_*`, `populate_*` and `collect_*` methods.
 - `peelui/window.py` — window shell, populate/collect orchestration and the
   apply pipeline.
 - `peelui/app.py` — application object, wallpaper sync worker and CLI.
@@ -108,6 +124,13 @@ existing commands and imports working. The implementation is split by concern:
   theme” switch; the gtklock switch and logind bridge; the SDDM Astronaut theme
   switch; the Limine palette and wallpaper switch; and the Floorp chrome
   and page palette switches with their accent choice and ignored-sites list.
+- **Dock** — enable/start or disable/stop the Peel dock service, choose the
+  monitor (`Auto` follows the focused monitor), auto-hide, hover reveal delay,
+  hide delay, bottom reveal-strip height, icon size, panel opacity, hover
+  magnification and
+  maximum scale, running indicators, and the ordered dock item list. Items can
+  be added from installed desktop applications, separators, or custom shell
+  commands with a name and icon; items can be reordered or removed.
 - **Wallpaper** — the current Variety wallpaper with a preview, a one-click
   *Use wallpaper colors* action, matugen scheme/mode/source-color pickers and
   the automatic-sync switch.
@@ -123,6 +146,16 @@ and reports exactly which targets were updated.
   all configured windows are reopened, and the loaded revision is verified
   before the apply is reported as successful. The bar is stopped before writing
   generated fragments so eww never hot-reloads them in place.
+- **Dock** — `config.json`, the palette-driven `theme.css` and
+  `peel-dock.service` are generated, then Apply either enables/starts (or
+  reloads with `SIGHUP` when already running) the dock service, or disables and
+  stops it. A palette-only change reloads a running dock without starting a
+  stopped one. The dock keeps its hidden layer unmapped and maps only a thin
+  transparent bottom trigger, so it reserves no screen space and passes clicks
+  through everywhere else. Clicking an application with open windows focuses
+  its most recent window (restoring it if minimized) instead of launching a
+  second copy; otherwise the desktop entry is launched in its own transient
+  systemd scope so stopping the dock does not stop apps it started.
 - **Mango** — `peel.conf` is sourced last from `config.conf`; the app asks
   `mmsg dispatch reload_config` to reload it.
 - **kitty / fuzzel** — the generated fragment is included last, so it wins over
@@ -303,9 +336,10 @@ applied, along with the SwayNC JSON, the CopyQ theme INI, the generated Neovim
 Lua, the GTK theme CSS/assets and contrast, the Kvantum theme INI/SVG and
 contrast, the gtklock INI/CSS and its background image, the staged SDDM theme
 configuration/metadata, the Limine palette key syntax, the Floorp CSS
-imports, its minimal palette variable block, and the registered page-theme
+imports, its minimal palette variable block, the registered page-theme
 extension whenever the Floorp profile is closed (a profile in use is allowed
-to defer extension registration).
+to defer extension registration), and the dock `config.json`, palette token
+definitions, service unit and daemon file.
 
 ## Bar supervision
 
@@ -328,6 +362,25 @@ systray, so Peel stops `eww-bar.service` first, writes the generated files, and
 then starts it again. If generation or the isolated compile check fails, the
 backup is restored and the old bar is started instead.
 
+## Dock supervision
+
+`~/.config/systemd/user/peel-dock.service` owns the dock daemon. It is
+generated with the dock config and palette theme and restarts on failure;
+Apply enables and starts it, or sends `SIGHUP` to reload configuration and
+theme without restarting the process. Disabling the dock stops and disables the
+service. `peel-dock/peel_dock.py` loads the `peel-dock/peeldock/` package and maps a
+bottom layer-shell trigger plus (while shown) the floating dock panel.
+Running indicators come from `mmsg watch all-clients`, with focused-client and
+monitor watchers keeping focus order and `Auto` placement current. Custom
+commands run as single-line `/bin/sh -c` commands. The dock reads its generated
+`config.json` and `theme.css` from `~/.config/peel-dock/` and writes no files of
+its own.
+
+```sh
+systemctl --user status peel-dock.service
+journalctl --user -u peel-dock.service
+```
+
 ## Automatic wallpaper sync
 
 Turn on *Update automatically* on the Wallpaper tab. The app installs a
@@ -344,9 +397,11 @@ Variety's own scripts are not patched. The sync waits for the wallpaper
 metadata and image to stop changing, then skips the run entirely when the image
 hash and matugen options are unchanged, so Variety's duplicate triggers no
 longer cause repeated bar restarts. The bar is stopped before the generated
-files are rewritten, which avoids eww's crash-prone hot-reload path. Failures
-roll back the generated files and exit non-zero, which makes them visible in the
-journal instead of silently leaving the old palette in place.
+files are rewritten, which avoids eww's crash-prone hot-reload path. When the
+dock is enabled, its generated theme is refreshed too and the running service
+is sent `SIGHUP` so the palette updates live. Failures roll back the generated
+files and exit non-zero, which makes them visible in the journal instead of
+silently leaving the old palette in place.
 
 ## SDDM, Limine and root sync
 
