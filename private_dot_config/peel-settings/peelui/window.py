@@ -70,7 +70,7 @@ class PeelSettingsWindow(
 ):
     def __init__(self, app: Gtk.Application, settings_path: Path):
         super().__init__(application=app, title="Peel Settings")
-        self.set_default_size(760, 900)
+        self.set_default_size(1040, 840)
         self.settings_path = settings_path
         self.presets = self.load_presets()
         self.dirty = {key: False for key in DIRTY_SECTIONS}
@@ -135,37 +135,108 @@ class PeelSettingsWindow(
             )
 
     def build_ui(self):
-        header = Adw.HeaderBar()
+        self.stack = Adw.ViewStack()
+        pages = (
+            ("bar", "Bar", "view-grid-symbolic", self.build_bar_page),
+            (
+                "mango",
+                "Mango",
+                "preferences-desktop-appearance-symbolic",
+                self.build_mango_page,
+            ),
+            (
+                "apps",
+                "Apps",
+                "preferences-desktop-apps-symbolic",
+                self.build_apps_page,
+            ),
+            (
+                "commands",
+                "Commands",
+                "utilities-terminal-symbolic",
+                self.build_commands_page,
+            ),
+            ("dock", "Dock", "view-bottom-pane-symbolic", self.build_dock_page),
+            (
+                "wallpaper",
+                "Wallpaper",
+                "preferences-desktop-wallpaper-symbolic",
+                self.build_wallpaper_page,
+            ),
+        )
+        self._page_titles = {name: title for name, title, _, _ in pages}
+        for name, title, icon_name, builder in pages:
+            self.stack.add_titled_with_icon(builder(), name, title, icon_name)
+
+        self.sidebar = Adw.ViewSwitcherSidebar()
+        self.sidebar.set_stack(self.stack)
+        self.sidebar.connect("activated", self._on_sidebar_activated)
+        sidebar_header = Adw.HeaderBar()
+        sidebar_header.set_title_widget(Adw.WindowTitle(title="Peel Settings"))
+        sidebar_toolbar = Adw.ToolbarView()
+        sidebar_toolbar.add_top_bar(sidebar_header)
+        sidebar_toolbar.set_content(self.sidebar)
+        sidebar_page = Adw.NavigationPage(
+            title="Peel Settings",
+            tag="sidebar",
+            child=sidebar_toolbar,
+        )
+
+        content_header = Adw.HeaderBar()
+        self.page_title = Adw.WindowTitle(title="Bar")
+        content_header.set_title_widget(self.page_title)
 
         self.apply_button = Gtk.Button(label="Apply")
         self.apply_button.add_css_class("suggested-action")
         self.apply_button.connect("clicked", self.on_apply)
-        header.pack_end(self.apply_button)
+        content_header.pack_end(self.apply_button)
 
         reset_button = Gtk.Button(label="Reset")
         reset_button.connect("clicked", self.on_reset)
-        header.pack_start(reset_button)
+        content_header.pack_start(reset_button)
 
-        self.stack = Adw.ViewStack()
-        self.stack.add_titled(self.build_bar_page(), "bar", "Bar")
-        self.stack.add_titled(self.build_mango_page(), "mango", "Mango")
-        self.stack.add_titled(self.build_apps_page(), "apps", "Apps")
-        self.stack.add_titled(self.build_commands_page(), "commands", "Commands")
-        self.stack.add_titled(self.build_dock_page(), "dock", "Dock")
-        self.stack.add_titled(self.build_wallpaper_page(), "wallpaper", "Wallpaper")
+        content_toolbar = Adw.ToolbarView()
+        content_toolbar.add_top_bar(content_header)
+        content_toolbar.set_content(self.stack)
+        self.content_page = Adw.NavigationPage(
+            title="Bar",
+            tag="content",
+            child=content_toolbar,
+        )
 
-        self.switcher = Adw.ViewSwitcher()
-        self.switcher.set_policy(Adw.ViewSwitcherPolicy.WIDE)
-        self.switcher.set_stack(self.stack)
-        header.set_title_widget(self.switcher)
+        self.split_view = Adw.NavigationSplitView()
+        self.split_view.set_min_sidebar_width(210)
+        self.split_view.set_max_sidebar_width(260)
+        self.split_view.set_sidebar_width_fraction(0.24)
+        self.split_view.set_sidebar(sidebar_page)
+        self.split_view.set_content(self.content_page)
 
-        toolbar = Adw.ToolbarView()
-        toolbar.add_top_bar(header)
-        toolbar.set_content(self.stack)
+        self.stack.connect("notify::visible-child", self._on_visible_page_changed)
+        self._update_page_title()
+
+        breakpoint = Adw.Breakpoint.new(
+            Adw.BreakpointCondition.parse("max-width: 700sp")
+        )
+        breakpoint.add_setter(self.split_view, "collapsed", True)
+        breakpoint.add_setter(self.sidebar, "mode", Adw.SidebarMode.PAGE)
+        self.add_breakpoint(breakpoint)
 
         self.toast_overlay = Adw.ToastOverlay()
-        self.toast_overlay.set_child(toolbar)
+        self.toast_overlay.set_child(self.split_view)
         self.set_content(self.toast_overlay)
+
+    def _on_sidebar_activated(self, *_args):
+        if self.split_view.get_collapsed():
+            self.split_view.set_show_content(True)
+
+    def _on_visible_page_changed(self, *_args):
+        self._update_page_title()
+
+    def _update_page_title(self):
+        name = self.stack.get_visible_child_name()
+        title = self._page_titles.get(name, "Peel Settings")
+        self.page_title.set_title(title)
+        self.content_page.set_title(title)
 
     def make_page(self, groups) -> Gtk.ScrolledWindow:
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)

@@ -137,7 +137,11 @@ existing commands and imports working. The implementation is split by concern:
   apply pipeline.
 - `peelui/app.py` — application object, wallpaper sync worker and CLI.
 
-## Tabs
+## Pages
+
+The app uses a GNOME Settings-style vertical sidebar. On narrow windows it
+collapses into a page list with back navigation, while the Apply and Reset
+buttons stay in the page header.
 
 - **Bar** — presets, base colors, accent colors, bar geometry (height, margins,
   padding, opacity, radius scale, font scale, border), and a per-monitor
