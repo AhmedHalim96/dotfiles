@@ -175,7 +175,9 @@ buttons stay in the page header.
   **New entry** opens a desktop-entry form (name, command, comment,
   categories, keywords and terminal preference). The CLI still uses the
   configured editor for `peel bin` and `peel desktop`. **Region** and
-  **Monitor** start `wf-recorder` directly without opening a terminal; the
+  **Monitor** start `wf-recorder` directly without opening a terminal;
+  **Monitor** records the focused output (detected from Niri, Hyprland or Sway,
+  otherwise the first connected output). The
   **Recording status** row shows selection/starting, elapsed recording time,
   the output path, paused/stopping state and the last saved or failed result.
   **Pause** / **Resume** suspends and resumes `wf-recorder` with

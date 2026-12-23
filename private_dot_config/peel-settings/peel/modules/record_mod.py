@@ -31,40 +31,113 @@ def get_default_monitor_audio() -> str | None:
         return None
 
 
-def list_monitors() -> str | None:
-    """Returns a list of the currently connected monitors using `wf-recorder -L`. and let the user select one if multiple are found."""
+def _parse_monitor_names(output: str) -> list[str]:
+    monitors: list[str] = []
+    for line in output.splitlines():
+        if "Name:" not in line:
+            continue
+        parts = line.split("Name:", 1)[1].split()
+        if parts and parts[0] not in monitors:
+            monitors.append(parts[0])
+    return monitors
+
+
+def list_monitor_names() -> list[str]:
+    """Return connected output names reported by `wf-recorder -L`."""
     try:
-        result = subprocess.run(["wf-recorder", "-L"], capture_output=True, text=True, check=True)
-        # wf-recorder output is 1. Name: eDP-1 Description: Thermotrex Corporation 0x1560 (eDP-1) we can extract the monitor names from this output
-        monitors = []
-        for line in result.stdout.splitlines():
-            if line.find("Name:"):
-                name = line.split("Name:")[1].split()[0]
-                monitors.append(name)
-        print("\n[+] Connected Monitors:")
-        for idx, monitor in enumerate(monitors, start=1):
-            print(f"{idx}. {monitor}")
-        if not monitors:
-            print("[-] No monitors detected.")
-            return None
-        selected_monitor = None
-        if len(monitors) == 1:
-            selected_monitor = monitors[0]
-        else:
-            while True:
-                choice = input(f"Select monitor [1-{len(monitors)}]: ").strip()
-                if choice.isdigit() and 1 <= int(choice) <= len(monitors):
-                    selected_monitor = monitors[int(choice) - 1]
-                    break
-                else:
-                    print("[-] Invalid selection. Please try again.")
-        return selected_monitor
+        result = subprocess.run(
+            ["wf-recorder", "-L"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=3,
+        )
+    except Exception:
+        return []
+    return _parse_monitor_names(result.stdout)
+
+
+def _focused_output_from_compositor() -> str | None:
+    probes = []
+    if shutil.which("niri"):
+        probes.append(("niri", ["niri", "msg", "--json", "focused-output"]))
+    if shutil.which("hyprctl"):
+        probes.append(("hyprctl", ["hyprctl", "-j", "monitors"]))
+    if shutil.which("swaymsg"):
+        probes.append(("swaymsg", ["swaymsg", "-t", "get_outputs"]))
+    for kind, argv in probes:
+        try:
+            raw = subprocess.check_output(
+                argv, text=True, stderr=subprocess.DEVNULL, timeout=1.5
+            )
+            data = json.loads(raw)
+        except Exception:
+            continue
+        if kind == "niri" and isinstance(data, dict):
+            name = data.get("name")
+            if isinstance(name, str) and name:
+                return name
+        elif kind == "hyprctl" and isinstance(data, list):
+            for monitor in data:
+                if isinstance(monitor, dict) and monitor.get("focused"):
+                    name = monitor.get("name")
+                    if isinstance(name, str) and name:
+                        return name
+        elif kind == "swaymsg" and isinstance(data, list):
+            for output in data:
+                if isinstance(output, dict) and output.get("focused"):
+                    name = output.get("name")
+                    if isinstance(name, str) and name:
+                        return name
+    return None
+
+
+def detect_active_monitor(candidates: list[str] | None = None) -> str | None:
+    """Return the focused output, falling back to the first connected one."""
+    focused = _focused_output_from_compositor()
+    if focused:
+        return focused
+    names = candidates if candidates is not None else list_monitor_names()
+    return names[0] if names else None
+
+
+def list_monitors() -> str | None:
+    """List monitors with `wf-recorder -L` and choose one to record."""
+    try:
+        result = subprocess.run(
+            ["wf-recorder", "-L"], capture_output=True, text=True, check=True
+        )
     except FileNotFoundError:
         print("[-] wf-recorder is not installed or not found in PATH.")
         return None
     except subprocess.CalledProcessError as e:
         print(f"[-] Error while listing monitors: {e}")
         return None
+    monitors = _parse_monitor_names(result.stdout)
+    print("\n[+] Connected Monitors:")
+    for idx, monitor in enumerate(monitors, start=1):
+        print(f"{idx}. {monitor}")
+    if not monitors:
+        print("[-] No monitors detected.")
+        return None
+    if len(monitors) == 1:
+        return monitors[0]
+    if not sys.stdin.isatty():
+        selected = detect_active_monitor(monitors)
+        if selected:
+            print(f"[+] Selected monitor: {selected}")
+        return selected
+    while True:
+        try:
+            choice = input(f"Select monitor [1-{len(monitors)}]: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            selected = detect_active_monitor(monitors)
+            if selected:
+                print(f"\n[+] Selected monitor: {selected}")
+            return selected
+        if choice.isdigit() and 1 <= int(choice) <= len(monitors):
+            return monitors[int(choice) - 1]
+        print("[-] Invalid selection. Please try again.")
 
 
 def snap_geometry_even(geom: str) -> str:

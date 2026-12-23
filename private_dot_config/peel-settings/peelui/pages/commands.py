@@ -19,6 +19,7 @@ from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from peel.modules.bin_mod import save_bin_script, script_template  # noqa: E402
 from peel.modules.desk_mod import desktop_content, save_desktop_entry  # noqa: E402
+from peel.modules.record_mod import detect_active_monitor  # noqa: E402
 
 from peelgen.common import CACHE_DIR, atomic_write  # noqa: E402
 from peelgen.generators.commands import peel_commands_config  # noqa: E402
@@ -771,9 +772,15 @@ class CommandsPageMixin:
         except Exception as exc:  # noqa: BLE001 - report in the UI
             self.toast(f"Could not prepare recording settings: {exc}")
             return
-        args = ["record", "--quick"]
         if monitor:
-            args.append("--monitor")
+            target = detect_active_monitor()
+            if not target:
+                self.toast("Could not detect a monitor for recording")
+                return
+            args = ["record", "--quick", "--monitor", target]
+        else:
+            target = "region"
+            args = ["record", "--quick"]
         try:
             proc = subprocess.Popen(
                 self._peel_argv(*args),
@@ -789,7 +796,7 @@ class CommandsPageMixin:
             self.toast(f"Could not start recording: {exc}")
             return
         self._record_proc = proc
-        self._record_mode = "monitor" if monitor else "region"
+        self._record_mode = target
         self._record_state = "starting" if monitor else "selecting"
         self._record_output = ""
         self._record_active_since = None
@@ -940,7 +947,10 @@ class CommandsPageMixin:
             subtitle = "Selecting region…"
             icon_name = "selection-mode-symbolic"
         elif state == "starting":
-            subtitle = "Starting wf-recorder…"
+            if self._record_mode and self._record_mode != "region":
+                subtitle = f"Starting wf-recorder on {self._record_mode}…"
+            else:
+                subtitle = "Starting wf-recorder…"
             icon_name = "media-record-symbolic"
         elif state in ("recording", "paused", "stopping"):
             if state == "stopping":
