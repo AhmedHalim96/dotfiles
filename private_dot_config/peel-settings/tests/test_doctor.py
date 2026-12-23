@@ -370,6 +370,110 @@ class DoctorTests(unittest.TestCase):
             category="services",
             fix_safe=True,
             fix_id="fix_regenerate",
+            sync_chezmoi_from=False,
+            sync_chezmoi_to=False,
+        )
+
+    def test_sync_chezmoi_flags_map_to_fix_ids(self) -> None:
+        cases = (
+            ("sync_chezmoi_from", "fix_chezmoi_from_repo"),
+            ("sync_chezmoi_to", "fix_chezmoi_to_repo"),
+        )
+        for flag, fix_id in cases:
+            with self.subTest(flag=flag):
+                checks = [
+                    _check(
+                        "dotfiles.status",
+                        "dotfiles",
+                        "warn",
+                        fix_id=fix_id,
+                    ),
+                ]
+                fixed = health.FixResult(
+                    fix_id, True, "synced", ["changed .zshrc"], "needs_apply"
+                )
+                out = io.StringIO()
+                with mock.patch.object(
+                    health, "run_checks", side_effect=[checks, checks]
+                ) as run_checks, mock.patch.object(
+                    health, "apply_fix", return_value=fixed
+                ) as apply_fix:
+                    code = doctor_mod.run_doctor(
+                        "/tmp/s.json",
+                        as_json=True,
+                        out=out,
+                        **{flag: True},
+                    )
+                self.assertEqual(code, 0)
+                apply_fix.assert_called_once_with(fix_id, "/tmp/s.json")
+                self.assertEqual(run_checks.call_count, 2)
+                payload = json.loads(out.getvalue())
+                self.assertEqual(payload["fixes"][0]["fix_id"], fix_id)
+                self.assertEqual(payload["fixes"][0]["changed"], ["changed .zshrc"])
+
+    def test_sync_chezmoi_rejects_conflicting_options(self) -> None:
+        err = io.StringIO()
+        with mock.patch.object(health, "run_checks") as run_checks:
+            code = doctor_mod.run_doctor(
+                "/tmp/s.json",
+                fix_id="fix_services",
+                sync_chezmoi_from=True,
+                err=err,
+            )
+        self.assertEqual(code, 2)
+        run_checks.assert_not_called()
+        self.assertIn("--sync-chezmoi-from", err.getvalue())
+
+        err = io.StringIO()
+        with mock.patch.object(health, "run_checks") as run_checks:
+            code = doctor_mod.run_doctor(
+                "/tmp/s.json",
+                sync_chezmoi_from=True,
+                sync_chezmoi_to=True,
+                err=err,
+            )
+        self.assertEqual(code, 2)
+        run_checks.assert_not_called()
+        self.assertIn("--sync-chezmoi-to", err.getvalue())
+
+        checks = [_check("dotfiles.status", "dotfiles", "ok")]
+        fixed = health.FixResult(
+            "fix_chezmoi_to_repo", True, "synced", [], "needs_apply"
+        )
+        with mock.patch.object(
+            health, "run_checks", side_effect=[checks, checks]
+        ), mock.patch.object(
+            health, "apply_fix", return_value=fixed
+        ) as apply_fix:
+            code = doctor_mod.run_doctor(
+                "/tmp/s.json",
+                fix_id="fix_chezmoi_to_repo",
+                sync_chezmoi_to=True,
+                out=io.StringIO(),
+            )
+        self.assertEqual(code, 0)
+        apply_fix.assert_called_once_with("fix_chezmoi_to_repo", "/tmp/s.json")
+
+    def test_cli_sync_chezmoi_flag_dispatch(self) -> None:
+        parser = peel_cli.build_parser()
+        args = parser.parse_args(["doctor", "--sync-chezmoi-from"])
+        self.assertTrue(args.sync_chezmoi_from)
+        self.assertFalse(args.sync_chezmoi_to)
+        args = parser.parse_args(["doctor", "--sync-chezmoi-to"])
+        self.assertFalse(args.sync_chezmoi_from)
+        self.assertTrue(args.sync_chezmoi_to)
+
+        with mock.patch.object(peel_cli, "run_doctor", return_value=0) as run:
+            code = peel_cli.main(["doctor", "--sync-chezmoi-to"])
+        self.assertEqual(code, 0)
+        run.assert_called_once_with(
+            None,
+            as_json=False,
+            category=None,
+            fix_safe=False,
+            fix_id=None,
+            sync_chezmoi_from=False,
+            sync_chezmoi_to=True,
         )
 
     def test_cli_main_doctor_json_end_to_end(self) -> None:

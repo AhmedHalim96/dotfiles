@@ -507,6 +507,189 @@ class HealthTests(unittest.TestCase):
         self.assertIn("Unknown fix", result.message)
         self.assertEqual(result.changed, [])
 
+    def test_dotfiles_status_offers_both_chezmoi_sync_fixes(self) -> None:
+        env = self._env()
+        env.make_healthy()
+        self.assertEqual(
+            health.DOTFILES_SYNC_FIXES,
+            ("fix_chezmoi_to_repo", "fix_chezmoi_from_repo"),
+        )
+        checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        status = checks["dotfiles.status"]
+        self.assertEqual(status.status, "ok")
+        self.assertEqual(status.fix_id, "fix_chezmoi_from_repo")
+        self.assertEqual(status.fix_risk, "needs_apply")
+        self.assertEqual(status.fix_label, "Sync from repo")
+
+        with mock.patch.dict(
+            os.environ, {"FAKE_CHEZMOI_STATUS": " M .zshrc\n M .gitconfig\n"}
+        ):
+            checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        status = checks["dotfiles.status"]
+        self.assertEqual(status.status, "warn")
+        self.assertEqual(status.fix_id, "fix_chezmoi_to_repo")
+        self.assertEqual(status.fix_label, "Sync to repo")
+        self.assertEqual(status.fix_risk, "needs_apply")
+        self.assertIn("2 file(s) differ", status.summary)
+
+    def test_fix_chezmoi_from_repo_runs_update_and_reports_output(self) -> None:
+        env = self._env()
+        env.make_healthy()
+        environment = {
+            "FAKE_CHEZMOI_UPDATE_OUTPUT": "Fast-forward\nchanged .zshrc\n",
+        }
+        with mock.patch.dict(os.environ, environment):
+            result = health.apply_fix(
+                "fix_chezmoi_from_repo", env.settings_path, home=env.home
+            )
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("Synced dotfiles from", result.message)
+        self.assertEqual(result.changed, ["Fast-forward", "changed .zshrc"])
+        self.assertEqual(result.risk, "needs_apply")
+        lines = env.chezmoi_log()
+        self.assertEqual(lines[-1], "update --force")
+
+        again = health.apply_fix(
+            "fix_chezmoi_from_repo", env.settings_path, home=env.home
+        )
+        self.assertTrue(again.ok, again.message)
+        self.assertIn("already up to date", again.message)
+        self.assertEqual(again.changed, [])
+
+    def test_fix_chezmoi_from_repo_failure_modes(self) -> None:
+        env = self._env()
+        env.make_healthy()
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "FAKE_CHEZMOI_UPDATE_RC": "1",
+                "FAKE_CHEZMOI_UPDATE_ERROR": "fatal: merge conflict\n",
+            },
+        ):
+            failed = health.apply_fix(
+                "fix_chezmoi_from_repo", env.settings_path, home=env.home
+            )
+        self.assertFalse(failed.ok)
+        self.assertIn("merge conflict", failed.message)
+
+        with mock.patch.object(health, "_run_tool", return_value=None):
+            timed_out = health.apply_fix(
+                "fix_chezmoi_from_repo", env.settings_path, home=env.home
+            )
+        self.assertFalse(timed_out.ok)
+        self.assertIn("timed out", timed_out.message)
+
+        source = env.home / ".local/share/chezmoi"
+        source.rmdir()
+        missing_source = health.apply_fix(
+            "fix_chezmoi_from_repo", env.settings_path, home=env.home
+        )
+        self.assertFalse(missing_source.ok)
+        self.assertIn("source tree was not found", missing_source.message)
+        source.mkdir()
+
+        empty = self.root / "empty-bin"
+        empty.mkdir()
+        with mock.patch.dict(os.environ, {"PATH": str(empty)}):
+            missing_tool = health.apply_fix(
+                "fix_chezmoi_from_repo", env.settings_path, home=env.home
+            )
+        self.assertFalse(missing_tool.ok)
+        self.assertIn("chezmoi was not found", missing_tool.message)
+
+    def test_fix_chezmoi_to_repo_runs_sync_script_and_reports_output(self) -> None:
+        env = self._env()
+        env.make_healthy()
+        environment = {
+            "FAKE_CHEZMOI_SYNC_OUTPUT": (
+                "chezmoi-sync: adding 1 new file(s):\n"
+                "To https://github.com/AhmedHalim96/dotfiles.git\n"
+            ),
+        }
+        with mock.patch.dict(os.environ, environment):
+            result = health.apply_fix(
+                "fix_chezmoi_to_repo", env.settings_path, home=env.home
+            )
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("Synced local dotfiles to", result.message)
+        self.assertEqual(
+            result.changed,
+            [
+                "chezmoi-sync: adding 1 new file(s):",
+                "To https://github.com/AhmedHalim96/dotfiles.git",
+            ],
+        )
+        self.assertEqual(result.risk, "needs_apply")
+        self.assertEqual(env.chezmoi_sync_log(), ["run"])
+
+        again = health.apply_fix(
+            "fix_chezmoi_to_repo", env.settings_path, home=env.home
+        )
+        self.assertTrue(again.ok, again.message)
+        self.assertIn("already up to date", again.message)
+        self.assertEqual(again.changed, [])
+        self.assertEqual(env.chezmoi_sync_log(), ["run", "run"])
+        self.assertEqual(env.chezmoi_log(), [])
+
+    def test_fix_chezmoi_to_repo_failure_modes(self) -> None:
+        env = self._env()
+        env.make_healthy()
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "FAKE_CHEZMOI_SYNC_RC": "1",
+                "FAKE_CHEZMOI_SYNC_ERROR": "fatal: push rejected\n",
+            },
+        ):
+            failed = health.apply_fix(
+                "fix_chezmoi_to_repo", env.settings_path, home=env.home
+            )
+        self.assertFalse(failed.ok)
+        self.assertIn("push rejected", failed.message)
+
+        with mock.patch.object(health, "_run_tool", return_value=None):
+            timed_out = health.apply_fix(
+                "fix_chezmoi_to_repo", env.settings_path, home=env.home
+            )
+        self.assertFalse(timed_out.ok)
+        self.assertIn("timed out", timed_out.message)
+
+        script = env.home / ".local/bin/chezmoi-sync"
+        script.chmod(0o644)
+        not_executable = health.apply_fix(
+            "fix_chezmoi_to_repo", env.settings_path, home=env.home
+        )
+        self.assertFalse(not_executable.ok)
+        self.assertIn("not executable", not_executable.message)
+
+        script.unlink()
+        missing_script = health.apply_fix(
+            "fix_chezmoi_to_repo", env.settings_path, home=env.home
+        )
+        self.assertFalse(missing_script.ok)
+        self.assertIn("script was not found", missing_script.message)
+
+        source = env.home / ".local/share/chezmoi"
+        source.rmdir()
+        missing_source = health.apply_fix(
+            "fix_chezmoi_to_repo", env.settings_path, home=env.home
+        )
+        self.assertFalse(missing_source.ok)
+        self.assertIn("source tree was not found", missing_source.message)
+        source.mkdir()
+
+        env.install_tools()
+        empty = self.root / "empty-bin"
+        empty.mkdir()
+        with mock.patch.dict(os.environ, {"PATH": str(empty)}):
+            missing_tool = health.apply_fix(
+                "fix_chezmoi_to_repo", env.settings_path, home=env.home
+            )
+        self.assertFalse(missing_tool.ok)
+        self.assertIn("chezmoi was not found", missing_tool.message)
+
 
 if __name__ == "__main__":
     unittest.main()

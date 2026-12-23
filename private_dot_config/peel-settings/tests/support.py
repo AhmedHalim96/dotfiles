@@ -58,6 +58,8 @@ class PeelTestEnv:
         )
         self.systemctl_state_path = self.log_dir / "systemctl-state.json"
         self.systemctl_log_path = self.log_dir / "systemctl.log"
+        self.chezmoi_log_path = self.log_dir / "chezmoi.log"
+        self.chezmoi_sync_log_path = self.log_dir / "chezmoi-sync.log"
         self.socket: socket.socket | None = None
         self._patchers: list[mock._patch] = []
         self._env_patch: mock._patch | None = None
@@ -114,6 +116,8 @@ class PeelTestEnv:
             "FAKE_SYSTEMCTL_STATE": str(self.systemctl_state_path),
             "FAKE_SYSTEMCTL_LOG": str(self.systemctl_log_path),
             "FAKE_CHEZMOI_STATUS": "",
+            "FAKE_CHEZMOI_LOG": str(self.chezmoi_log_path),
+            "FAKE_CHEZMOI_SYNC_LOG": str(self.chezmoi_sync_log_path),
         }
         self._env_patch = mock.patch.dict(os.environ, environment, clear=False)
         self._env_patch.start()
@@ -290,6 +294,18 @@ class PeelTestEnv:
             return []
         return self.systemctl_log_path.read_text(encoding="utf-8").splitlines()
 
+    def chezmoi_log(self) -> list[str]:
+        if not self.chezmoi_log_path.exists():
+            return []
+        return self.chezmoi_log_path.read_text(encoding="utf-8").splitlines()
+
+    def chezmoi_sync_log(self) -> list[str]:
+        if not self.chezmoi_sync_log_path.exists():
+            return []
+        return self.chezmoi_sync_log_path.read_text(
+            encoding="utf-8"
+        ).splitlines()
+
     def make_healthy(self, settings: dict | None = None):
         """Generate outputs and install all healthy fixture pieces."""
         if settings is not None:
@@ -354,6 +370,19 @@ class PeelTestEnv:
             "chezmoi",
             """
             import os, sys
+            args = sys.argv[1:]
+            log = os.environ.get("FAKE_CHEZMOI_LOG", "")
+            if log:
+                with open(log, "a", encoding="utf-8") as handle:
+                    handle.write(" ".join(args) + "\\n")
+            if args and args[0] == "update":
+                output = os.environ.get("FAKE_CHEZMOI_UPDATE_OUTPUT", "")
+                if output:
+                    print(output, end="" if output.endswith("\\n") else "\\n")
+                error = os.environ.get("FAKE_CHEZMOI_UPDATE_ERROR", "")
+                if error:
+                    print(error, end="" if error.endswith("\\n") else "\\n", file=sys.stderr)
+                sys.exit(int(os.environ.get("FAKE_CHEZMOI_UPDATE_RC", "0")))
             status = os.environ.get("FAKE_CHEZMOI_STATUS", "")
             if status:
                 print(status, end="" if status.endswith("\\n") else "\\n")
@@ -436,6 +465,28 @@ class PeelTestEnv:
             sys.exit(0)
             """,
         )
+        sync_script = self.home / ".local/bin/chezmoi-sync"
+        sync_script.parent.mkdir(parents=True, exist_ok=True)
+        sync_body = textwrap.dedent(
+            """
+            import os, sys
+            log = os.environ.get("FAKE_CHEZMOI_SYNC_LOG", "")
+            if log:
+                with open(log, "a", encoding="utf-8") as handle:
+                    handle.write("run\\n")
+            output = os.environ.get("FAKE_CHEZMOI_SYNC_OUTPUT", "")
+            if output:
+                print(output, end="" if output.endswith("\\n") else "\\n")
+            error = os.environ.get("FAKE_CHEZMOI_SYNC_ERROR", "")
+            if error:
+                print(error, end="" if error.endswith("\\n") else "\\n", file=sys.stderr)
+            sys.exit(int(os.environ.get("FAKE_CHEZMOI_SYNC_RC", "0")))
+            """
+        ).strip()
+        sync_script.write_text(
+            f"#!{sys.executable}\n{sync_body}\n", encoding="utf-8"
+        )
+        sync_script.chmod(0o755)
         self._tools_installed = True
 
     def _script(

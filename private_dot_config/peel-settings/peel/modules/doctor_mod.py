@@ -77,12 +77,33 @@ def run_doctor(
     category: str | None = None,
     fix_safe: bool = False,
     fix_id: str | None = None,
+    sync_chezmoi_from: bool = False,
+    sync_chezmoi_to: bool = False,
     out: TextIO | None = None,
     err: TextIO | None = None,
 ) -> int:
     out = out or sys.stdout
     err = err or sys.stderr
 
+    if sync_chezmoi_from and sync_chezmoi_to:
+        print(
+            "Use only one of --sync-chezmoi-from and --sync-chezmoi-to",
+            file=err,
+        )
+        return 2
+    sync_fix_id = (
+        "fix_chezmoi_from_repo"
+        if sync_chezmoi_from
+        else ("fix_chezmoi_to_repo" if sync_chezmoi_to else None)
+    )
+    if sync_fix_id is not None:
+        if fix_id is not None and fix_id != sync_fix_id:
+            print(
+                "Use only one of --fix-id and --sync-chezmoi-from/--sync-chezmoi-to",
+                file=err,
+            )
+            return 2
+        fix_id = sync_fix_id
     if category is not None and category not in health.CATEGORY_ORDER:
         print(
             f"Unknown category {category!r}; choose from: "

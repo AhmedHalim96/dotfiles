@@ -206,17 +206,11 @@ class SystemPageMixin:
             detail_box.append(label)
             row.add_row(detail_box)
 
-        if check.fix_id and check.fix_risk in ("safe", "needs_apply"):
-            button = Gtk.Button(label=check.fix_label or "Fix")
-            button.set_valign(Gtk.Align.CENTER)
-            description = health.fix_description(check.fix_id)
-            if description:
-                button.set_tooltip_text(description)
-            button.connect(
-                "clicked",
-                lambda *_args, item=check: self._on_system_fix_clicked(item),
-            )
-            row.add_suffix(button)
+        if check.fix_id in health.DOTFILES_SYNC_FIXES:
+            for fix_id in health.DOTFILES_SYNC_FIXES:
+                self._add_system_fix_button(row, check, fix_id)
+        elif check.fix_id and check.fix_risk in ("safe", "needs_apply"):
+            self._add_system_fix_button(row, check, check.fix_id)
         elif check.command:
             button = Gtk.Button(label="Copy command")
             button.set_valign(Gtk.Align.CENTER)
@@ -231,27 +225,53 @@ class SystemPageMixin:
             row.add_suffix(button)
         return row
 
+    def _add_system_fix_button(self, row, check, fix_id: str):
+        meta = health.fix_meta(fix_id)
+        label = meta.get("label") or check.fix_label or "Fix"
+        risk = meta.get("risk") or check.fix_risk
+        if risk not in ("safe", "needs_apply"):
+            return
+        button = Gtk.Button(label=label)
+        button.set_valign(Gtk.Align.CENTER)
+        description = health.fix_description(fix_id)
+        if description:
+            button.set_tooltip_text(description)
+        button.connect(
+            "clicked",
+            lambda *_args, item=check, target=fix_id: (
+                self._on_system_fix_clicked(item, target)
+            ),
+        )
+        row.add_suffix(button)
+
     # ---- Fix actions ---------------------------------------------------
 
-    def _on_system_fix_clicked(self, check: health.CheckResult):
+    def _on_system_fix_clicked(
+        self, check: health.CheckResult, fix_id: str | None = None
+    ):
         if self._system_fix_running:
             self.toast("A fix is already running")
             return
-        label = check.fix_label or "Fix"
-        if check.fix_risk == "needs_apply":
-            self._confirm_system_fix(check)
+        target = fix_id or check.fix_id or ""
+        meta = health.fix_meta(target)
+        label = meta.get("label") or check.fix_label or "Fix"
+        risk = meta.get("risk") or check.fix_risk
+        if risk == "needs_apply":
+            self._confirm_system_fix(check, target, label)
             return
-        self._start_system_fix(check.fix_id or "", label)
+        self._start_system_fix(target, label)
 
-    def _confirm_system_fix(self, check: health.CheckResult):
-        description = health.fix_description(check.fix_id)
+    def _confirm_system_fix(
+        self, check: health.CheckResult, fix_id: str, label: str
+    ):
+        description = health.fix_description(fix_id)
         body = description or check.summary
         dialog = Adw.AlertDialog.new(
-            f"Run {check.fix_label or 'fix'}?",
+            f"Run {label}?",
             body,
         )
         dialog.add_response("cancel", "Cancel")
-        dialog.add_response("fix", check.fix_label or "Run fix")
+        dialog.add_response("fix", label)
         dialog.set_response_appearance(
             "fix", Adw.ResponseAppearance.SUGGESTED
         )
@@ -260,17 +280,17 @@ class SystemPageMixin:
         dialog.connect(
             "response",
             lambda _dialog, response: self._on_system_fix_response(
-                response, check
+                response, fix_id, label
             ),
         )
         dialog.present(self)
 
     def _on_system_fix_response(
-        self, response: str, check: health.CheckResult
+        self, response: str, fix_id: str, label: str
     ):
         if response != "fix":
             return False
-        self._start_system_fix(check.fix_id or "", check.fix_label or "Fix")
+        self._start_system_fix(fix_id, label)
         return False
 
     def _start_system_fix(self, fix_id: str, label: str):

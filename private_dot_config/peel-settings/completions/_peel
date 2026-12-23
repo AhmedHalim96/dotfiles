@@ -53,7 +53,9 @@ _peel() {
                         '--json[Print the health report as JSON]' \
                         '--category[Only show checks in one category]:category:(runtime config services system environment fonts dotfiles)' \
                         '--fix-safe[Apply all safe fixes, re-check, and print the result]' \
-                        '--fix-id[Apply one allowlisted fix id]:fix id:(fix_create_dirs fix_services fix_age_key_perms fix_regenerate)'
+                        '--fix-id[Apply one allowlisted fix id]:fix id:(fix_create_dirs fix_services fix_age_key_perms fix_regenerate fix_chezmoi_from_repo fix_chezmoi_to_repo)' \
+                        '--sync-chezmoi-from[Pull and apply dotfiles from the chezmoi repo]' \
+                        '--sync-chezmoi-to[Capture local dotfiles and push to the chezmoi repo]'
                     ;;
                 bin)
                     if [[ -d "scripts" ]]; then

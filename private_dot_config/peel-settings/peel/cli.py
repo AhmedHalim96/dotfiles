@@ -194,6 +194,16 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="ID",
         help="Apply one allowlisted fix by id",
     )
+    doctor_parser.add_argument(
+        "--sync-chezmoi-from",
+        action="store_true",
+        help="Pull and apply the chezmoi dotfiles repository (overwrites local diffs)",
+    )
+    doctor_parser.add_argument(
+        "--sync-chezmoi-to",
+        action="store_true",
+        help="Capture local dotfiles and push them to the chezmoi repository",
+    )
 
     # `peel bin`
     bin_parser = subparsers.add_parser(
@@ -302,6 +312,8 @@ def main(argv: list[str] | None = None) -> int:
             category=args.category,
             fix_safe=args.fix_safe,
             fix_id=args.fix_id,
+            sync_chezmoi_from=args.sync_chezmoi_from,
+            sync_chezmoi_to=args.sync_chezmoi_to,
         )
     if args.command == "bin":
         create_bin_script(name=args.name)

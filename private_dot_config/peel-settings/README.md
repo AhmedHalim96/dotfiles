@@ -234,10 +234,14 @@ System page and `peel doctor`. Checks are read-only by default, tolerate missing
 tools and report `ok`, `warn`, `error` or `unknown`. Categories are `runtime`,
 `config`, `services`, `system`, `environment`, `fonts` and `dotfiles`.
 
-`peel doctor` supports `--json`, `--category`, `--fix-safe` and `--fix-id` and
-exits non-zero when errors remain or a fix fails. `--fix-safe` only runs fixes
-marked `safe` in the selected category (or all categories), then re-runs the
-checks. The current fix registry is:
+`peel doctor` supports `--json`, `--category`, `--fix-safe`, `--fix-id`,
+`--sync-chezmoi-from` and `--sync-chezmoi-to`, and exits non-zero when errors
+remain or a fix fails. `--fix-safe` only runs fixes marked `safe` in the
+selected category (or all categories), then re-runs the checks.
+`--sync-chezmoi-from` and `--sync-chezmoi-to` are shortcuts for
+`--fix-id fix_chezmoi_from_repo` and `--fix-id fix_chezmoi_to_repo`; the two
+directions are always explicit so local modifications are never silently
+overwritten. The current fix registry is:
 
 - `fix_create_dirs` (`safe`) — create missing Peel config/runtime directories.
 - `fix_services` (`safe`) — reload user units, enable and start expected
@@ -248,12 +252,21 @@ checks. The current fix registry is:
 - `fix_regenerate` (`needs_apply`) — run the generator to refresh mismatched or
   missing outputs and stage the system manifest; in the GUI this asks for
   confirmation.
+- `fix_chezmoi_from_repo` (`needs_apply`) — run `chezmoi update --force` to
+  pull the dotfiles repository and apply its tracked state to the home
+  directory. Local pending diffs in managed files are overwritten, so capture
+  local edits to the repo first if needed.
+- `fix_chezmoi_to_repo` (`needs_apply`) — run `~/.local/bin/chezmoi-sync` to
+  capture local changes (re-add tracked files, add new files, refresh package
+  lists), commit them and push to the dotfiles repository. Local modifications
+  are preserved; this never applies changes from the repo.
 
-Root-required or manual actions (installing packages, the root sync helper,
+In the System page, the Chezmoi status row offers both **Sync to repo** and
+**Sync from repo** buttons, each confirmed with a dialog before running. Root-
+required or manual actions (installing packages, the root sync helper,
 restoring a missing age key, repairing permissions during system sync, etc.)
-only print or copy a command. Dotfiles integration in this first milestone is
-summary-only: the checks report the chezmoi source tree, `chezmoi status`
-differences and age-key permissions, but do not yet sync or fix dotfiles.
+only print or copy a command. Dotfiles checks report the chezmoi source tree,
+`chezmoi status` differences and age-key permissions.
 
 ## How applying works
 
@@ -574,6 +587,8 @@ peel doctor --json                    # JSON report for scripts
 peel doctor --category services       # limit the report to one category
 peel doctor --fix-safe                # apply allowlisted safe fixes, recheck
 peel doctor --fix-id fix_services     # run one allowlisted fix by id
+peel doctor --sync-chezmoi-from       # pull and apply dotfiles from chezmoi repo
+peel doctor --sync-chezmoi-to         # capture and push local dotfiles to repo
 ./gen_config.py                       # equivalent direct entry points
 peel-settings --sync-wallpaper
 python3 -m unittest discover -s tests -v  # run the health/doctor tests

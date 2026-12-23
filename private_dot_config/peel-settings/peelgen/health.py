@@ -97,7 +97,27 @@ FIXES: dict[str, dict[str, str]] = {
             "files from settings.json, then mark the system stage ready."
         ),
     },
+    "fix_chezmoi_from_repo": {
+        "label": "Sync from repo",
+        "risk": "needs_apply",
+        "description": (
+            "Pull the chezmoi source repository and apply its tracked state "
+            "to the home directory with chezmoi update. Local pending diffs "
+            "in managed files are overwritten; capture them first with "
+            "Sync to repo if needed."
+        ),
+    },
+    "fix_chezmoi_to_repo": {
+        "label": "Sync to repo",
+        "risk": "needs_apply",
+        "description": (
+            "Run ~/.local/bin/chezmoi-sync to capture local dotfile changes "
+            "(re-add tracked files, add new files, refresh package lists), "
+            "commit them and push to the chezmoi repository."
+        ),
+    },
 }
+DOTFILES_SYNC_FIXES = ("fix_chezmoi_to_repo", "fix_chezmoi_from_repo")
 
 _OUTPUT_LABELS = {
     "eww_tokens": "EWW tokens",
@@ -2213,6 +2233,7 @@ def _dotfiles_checks(ctx: _Context) -> list[CheckResult]:
                         f"{len(lines)} file(s) differ from chezmoi source",
                         "warn",
                         detail=detail,
+                        fix_id="fix_chezmoi_to_repo",
                     )
                 )
             else:
@@ -2222,6 +2243,7 @@ def _dotfiles_checks(ctx: _Context) -> list[CheckResult]:
                         "dotfiles",
                         "Chezmoi status",
                         "No pending chezmoi changes",
+                        fix_id="fix_chezmoi_from_repo",
                     )
                 )
     return results
@@ -2629,11 +2651,117 @@ def _fix_regenerate(ctx: _Context) -> FixResult:
     )
 
 
+def _chezmoi_source(ctx: _Context) -> tuple[Path, str | None]:
+    source = ctx.home / ".local/share/chezmoi"
+    if not source.is_dir():
+        return source, f"Chezmoi source tree was not found: {source}"
+    return source, None
+
+
+def _output_changes(result: subprocess.CompletedProcess) -> list[str]:
+    output_lines = [
+        line.strip()
+        for line in (result.stdout + "\n" + result.stderr).splitlines()
+        if line.strip()
+    ]
+    changed = output_lines[:20]
+    if len(output_lines) > len(changed):
+        changed.append(f"... and {len(output_lines) - len(changed)} more line(s)")
+    return changed
+
+
+def _fix_chezmoi_from_repo(ctx: _Context) -> FixResult:
+    fix_id = "fix_chezmoi_from_repo"
+    risk = FIXES[fix_id]["risk"]
+    chezmoi = shutil.which("chezmoi")
+    if not chezmoi:
+        return FixResult(fix_id, False, "chezmoi was not found on PATH", [], risk)
+    source, error = _chezmoi_source(ctx)
+    if error:
+        return FixResult(fix_id, False, error, [], risk)
+    result = _run_tool([chezmoi, "update", "--force"], timeout=180)
+    if result is None:
+        return FixResult(fix_id, False, "chezmoi update timed out", [], risk)
+    changed = _output_changes(result)
+    if result.returncode != 0:
+        detail = (
+            _last_line(result.stderr or result.stdout)
+            or f"exit {result.returncode}"
+        )
+        return FixResult(
+            fix_id,
+            False,
+            f"chezmoi update failed: {detail}",
+            changed,
+            risk,
+        )
+    message = (
+        "Synced dotfiles from the chezmoi repository"
+        if changed
+        else "Dotfiles are already up to date"
+    )
+    return FixResult(fix_id, True, message, changed, risk)
+
+
+def _fix_chezmoi_to_repo(ctx: _Context) -> FixResult:
+    fix_id = "fix_chezmoi_to_repo"
+    risk = FIXES[fix_id]["risk"]
+    source, error = _chezmoi_source(ctx)
+    if error:
+        return FixResult(fix_id, False, error, [], risk)
+    if not shutil.which("chezmoi"):
+        return FixResult(fix_id, False, "chezmoi was not found on PATH", [], risk)
+    script = ctx.home / ".local/bin/chezmoi-sync"
+    if not script.is_file():
+        found = shutil.which("chezmoi-sync")
+        if not found:
+            return FixResult(
+                fix_id,
+                False,
+                f"chezmoi-sync script was not found at {script}",
+                [],
+                risk,
+            )
+        script = Path(found)
+    if not os.access(script, os.X_OK):
+        return FixResult(
+            fix_id,
+            False,
+            f"chezmoi-sync script is not executable: {script}",
+            [],
+            risk,
+        )
+    result = _run_tool([str(script)], timeout=300)
+    if result is None:
+        return FixResult(fix_id, False, "chezmoi-sync timed out", [], risk)
+    changed = _output_changes(result)
+    if result.returncode != 0:
+        detail = (
+            _last_line(result.stderr or result.stdout)
+            or f"exit {result.returncode}"
+        )
+        return FixResult(
+            fix_id,
+            False,
+            f"chezmoi-sync failed: {detail}",
+            changed,
+            risk,
+        )
+    message = (
+        "Synced local dotfiles to the chezmoi repository"
+        if changed
+        else "Dotfiles repository is already up to date"
+    )
+    return FixResult(fix_id, True, message, changed, risk)
+
+
 _FIX_HANDLERS = {
     "fix_create_dirs": _fix_create_dirs,
     "fix_services": _fix_services,
     "fix_age_key_perms": _fix_age_key_perms,
     "fix_regenerate": _fix_regenerate,
+    "fix_chezmoi_from_repo": _fix_chezmoi_from_repo,
+    "fix_chezmoi_to_repo": _fix_chezmoi_to_repo,
 }
 
 
@@ -2667,6 +2795,7 @@ __all__ = [
     "CATEGORY_ORDER",
     "CATEGORY_TITLES",
     "DEFAULT_SETTINGS_PATH",
+    "DOTFILES_SYNC_FIXES",
     "FIXES",
     "FIX_HANDLERS",
     "STATUSES",
