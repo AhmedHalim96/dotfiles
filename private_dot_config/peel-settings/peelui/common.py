@@ -60,6 +60,7 @@ MANGO_COLOR_ROWS = [
 ]
 
 DIRTY_SECTIONS = (
+    "bar",
     "colors",
     "appearance",
     "modules",

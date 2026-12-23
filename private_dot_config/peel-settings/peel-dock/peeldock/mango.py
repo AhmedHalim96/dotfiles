@@ -9,6 +9,13 @@ import threading
 
 from gi.repository import Gdk, GLib
 
+from peelgen.dock_clients import (
+    compose_dock_items,
+    current_tag_clients,
+    parse_all_tags,
+    refresh_remembered_tags,
+    remember_minimized_guesses,
+)
 from peelgen.dock_entries import entry_match_keys, executable_basename
 
 from .config import log
@@ -53,6 +60,9 @@ class MangoMixin:
         monitors = self.mmsg_json("get", "all-monitors")
         if monitors:
             self.store_monitors(monitors, refresh=False)
+        tags = self.mmsg_json("get", "all-tags")
+        if tags:
+            self.store_tags(tags, refresh=False)
         clients = self.mmsg_json("get", "all-clients")
         if clients:
             self.store_clients(clients)
@@ -64,6 +74,7 @@ class MangoMixin:
         if not shutil.which("mmsg"):
             return
         for args, handler in (
+            (("watch", "all-tags"), self.store_tags),
             (("watch", "all-clients"), self.store_clients),
             (("watch", "focusing-client"), self.store_focus),
             (("watch", "all-monitors"), self.store_monitors),
@@ -139,14 +150,26 @@ class MangoMixin:
         if not isinstance(payload, dict) or not isinstance(payload.get("clients"), list):
             return
         clients: dict[int, dict] = {}
+        focused: int | None = None
         for client in payload["clients"]:
             if isinstance(client, dict) and isinstance(client.get("id"), int):
                 clients[client["id"]] = client
+                if client.get("is_focused"):
+                    focused = client["id"]
+        refresh_remembered_tags(clients, self.remembered_client_tags)
+        remember_minimized_guesses(
+            clients, self.active_tags, self.remembered_client_tags
+        )
         self.clients = clients
         self.mru = [client_id for client_id in self.mru if client_id in clients]
+        if focused is not None:
+            self.focused_client_id = focused
+        elif self.focused_client_id not in clients:
+            self.focused_client_id = None
         self.rebuild_matches()
+        self.close_context_menu_if_client_missing(clients)
         if refresh and self.ready:
-            self.queue_draw()
+            self.refresh_panels()
 
     def store_focus(self, payload, refresh: bool = True) -> None:
         if not isinstance(payload, dict):
@@ -154,6 +177,7 @@ class MangoMixin:
         client_id = payload.get("id")
         if isinstance(client_id, int):
             self.mru = [client_id] + [item for item in self.mru if item != client_id][:127]
+            self.focused_client_id = client_id
         monitor = payload.get("monitor")
         monitor = monitor if isinstance(monitor, str) and monitor else None
         if monitor != self.focused_monitor:
@@ -162,7 +186,7 @@ class MangoMixin:
                 self.schedule_monitor_check()
         self.rebuild_matches()
         if refresh and self.ready:
-            self.queue_draw()
+            self.refresh_panels()
 
     def store_monitors(self, payload, refresh: bool = True) -> None:
         if not isinstance(payload, dict) or not isinstance(payload.get("monitors"), list):
@@ -199,29 +223,56 @@ class MangoMixin:
         if changed and refresh:
             self.schedule_monitor_check()
 
+    def store_tags(self, payload, refresh: bool = True) -> None:
+        active, indices = parse_all_tags(payload)
+        if not active and not indices:
+            return
+        signature = (
+            tuple(sorted((name, tuple(sorted(tags))) for name, tags in active.items())),
+            tuple(sorted(indices.items())),
+        )
+        if signature == self.tag_signature:
+            return
+        self.active_tags = active
+        self.monitor_tag_indices = indices
+        self.tag_signature = signature
+        remember_minimized_guesses(
+            self.clients, self.active_tags, self.remembered_client_tags
+        )
+        if self.context_menu_open:
+            self.close_context_menu(schedule_hide=False)
+        if refresh and self.ready:
+            self.refresh_panels()
+
+    def client_matches_item(self, item: dict, client: dict) -> bool:
+        appid = str(client.get("appid") or "").casefold()
+        if not appid:
+            return False
+        kind = item.get("type")
+        if kind == "app":
+            entry = self.entries.get(item.get("id", ""))
+            keys = (
+                entry_match_keys(entry)
+                if entry is not None
+                else {str(item.get("id", "")).removesuffix(".desktop").casefold()}
+            )
+            return appid in keys
+        if kind == "command":
+            executable = executable_basename(str(item.get("command") or "")).casefold()
+            return bool(executable) and appid == executable
+        return False
+
     def rebuild_matches(self) -> None:
         mru_rank = {client_id: index for index, client_id in enumerate(self.mru)}
         matches: dict[int, list[dict]] = {}
         for index, item in enumerate(self.dock["items"]):
-            kind = item.get("type")
-            found: list[dict] = []
-            if kind == "app":
-                entry = self.entries.get(item.get("id", ""))
-                keys = (
-                    entry_match_keys(entry)
-                    if entry is not None
-                    else {str(item.get("id", "")).removesuffix(".desktop").casefold()}
-                )
-                for client in self.clients.values():
-                    appid = str(client.get("appid") or "").casefold()
-                    if appid and appid in keys:
-                        found.append(client)
-            elif kind == "command":
-                executable = executable_basename(str(item.get("command") or "")).casefold()
-                if executable:
-                    for client in self.clients.values():
-                        if str(client.get("appid") or "").casefold() == executable:
-                            found.append(client)
+            if item.get("type") not in ("app", "command"):
+                continue
+            found = [
+                client
+                for client in self.clients.values()
+                if self.client_matches_item(item, client)
+            ]
             if found:
                 found.sort(
                     key=lambda client: (
@@ -231,6 +282,63 @@ class MangoMixin:
                 )
                 matches[index] = found
         self.item_matches = matches
+
+    # ------------------------------------------------------------------
+    # Active client items (shown in the dock instead of the bar)
+    # ------------------------------------------------------------------
+
+    def clients_for_monitor(self, monitor_name: str) -> list[dict]:
+        if not monitor_name:
+            return []
+        return current_tag_clients(
+            self.clients,
+            monitor_name,
+            self.active_tags.get(monitor_name),
+            self.remembered_client_tags,
+        )
+
+    def client_icon_name(self, appid) -> str:
+        clean = str(appid or "").strip()
+        if not clean:
+            return "application-x-executable"
+        return self.client_icons.get(clean.casefold(), clean)
+
+    def client_item(self, client: dict, pin_source_index: int | None = None) -> dict:
+        client_id = client.get("id")
+        item = {
+            "type": "client",
+            "client_id": client_id,
+            "appid": str(client.get("appid") or ""),
+            "title": str(client.get("title") or ""),
+            "icon": self.client_icon_name(client.get("appid")),
+            "focused": (
+                client_id == self.focused_client_id
+                or bool(client.get("is_focused"))
+            ),
+            "minimized": bool(client.get("is_minimized")),
+        }
+        if pin_source_index is not None:
+            item["pin_source_index"] = pin_source_index
+        return item
+
+    def display_items_for_monitor(self, monitor_name: str) -> list[dict]:
+        pinned = self.dock.get("items") or []
+        clients = (
+            self.clients_for_monitor(monitor_name)
+            if self.dock.get("show_clients", True)
+            else []
+        )
+        return compose_dock_items(
+            pinned,
+            clients,
+            matches_pin=self.client_matches_item,
+            make_client_item=self.client_item,
+        )
+
+    def refresh_panels(self) -> None:
+        for panel in list(self.panels.values()):
+            panel.refresh_items()
+            panel.queue_draw()
 
     # ------------------------------------------------------------------
     # Monitor resolution

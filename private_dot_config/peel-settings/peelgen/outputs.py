@@ -11,6 +11,14 @@ from pathlib import Path
 
 from .assets import render_target_wallpapers
 from .common import BACKUP_DIR, CACHE_DIR, atomic_write
+from .generators.bar_gtk import (
+    CONFIG_FILE as BAR_GTK_CONFIG_FILE,
+    SERVICE_NAME as BAR_SERVICE_NAME,
+    STYLE_FILE as BAR_GTK_STYLE_FILE,
+    bar_config as bar_gtk_config,
+    bar_service as bar_gtk_service,
+    bar_style as bar_gtk_style,
+)
 from .generators.commands import COMMANDS_CONFIG_FILE, peel_commands_config
 from .generators.copyq import copyq_theme
 from .generators.dock import (
@@ -96,6 +104,11 @@ def generated_paths(dirs: TargetDirs) -> dict[str, Path]:
         "eww_tokens": dirs.eww / TOKENS_FILE,
         "eww_settings": dirs.eww / SETTINGS_FILE,
         "eww_windows": dirs.eww / WINDOWS_FILE,
+        # GTK bar outputs are always generated alongside eww so switching the
+        # runtime never depends on regenerating the other backend.
+        "bar_gtk_config": dirs.bar / BAR_GTK_CONFIG_FILE,
+        "bar_gtk_style": dirs.bar / BAR_GTK_STYLE_FILE,
+        "bar_service": dirs.systemd_user / BAR_SERVICE_NAME,
         "mango": dirs.mango / "conf.d/peel.conf",
         "kitty": dirs.kitty / "peel-theme.conf",
         "fuzzel": dirs.fuzzel / "peel-theme.ini",
@@ -158,6 +171,9 @@ def build_outputs(settings: dict, dirs: TargetDirs, revision: int) -> dict[str, 
         "eww_tokens": tokens_scss(settings),
         "eww_settings": settings_yuck(settings, revision),
         "eww_windows": windows_yuck(settings),
+        "bar_gtk_config": bar_gtk_config(settings),
+        "bar_gtk_style": bar_gtk_style(settings),
+        "bar_service": bar_gtk_service(),
         "mango": mango_conf(settings),
         "kitty": kitty_conf(settings),
         "fuzzel": fuzzel_conf(settings),

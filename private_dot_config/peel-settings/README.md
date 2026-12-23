@@ -105,8 +105,9 @@ existing commands and imports working. The implementation is split by concern:
   settings sanitizer.
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
   `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `floorp`, `copyq`,
-  `swaync`, `gtklock`, `gtk`, `sddm`, `limine`, `dock`, `commands`), plus
-  `floorp_ext` for packaging and registering the local page-theme extension.
+  `swaync`, `gtklock`, `gtk`, `sddm`, `limine`, `dock`, `commands`, `bar_gtk`),
+  plus `floorp_ext` for packaging and registering the local page-theme
+  extension.
 - `peelgen/dock_entries.py` — freedesktop `.desktop` entry parser shared by the
   dock daemon and for resolving installed applications and their icons.
 - `peel-dock/peel_dock.py` — executable entry point for the GTK3 +
@@ -126,6 +127,12 @@ existing commands and imports working. The implementation is split by concern:
 - `peelgen/common.py` — shared paths and colour/number helpers.
 - `peelgen/outputs.py` — generated paths, backups, hand-written hooks and the
   write pipeline.
+- `peelgen/bar_runtime.py` — stdlib-only service lifecycle helpers for the
+  experimental GTK bar and the eww/GTK runtime switch.
+- `peelbar/` — experimental native GTK4 layer-shell bar: per-monitor surface,
+  generated palette, clock, ready marker, status probes (`status.py`), shared
+  overlay popups (`popups.py`) and the ported quick-settings panel
+  (`control_center.py`).
 - `peelgen/health.py` — the GTK-free health-check model shared by `peel doctor`
   and the System page: runtime/config/service/system/environment/font/dotfile
   checks, allowlisted fixes and JSON-ready result models.
@@ -498,6 +505,43 @@ are written, and that in-place reload is what used to crash while rebuilding the
 systray, so Peel stops `eww-bar.service` first, writes the generated files, and
 then starts it again. If generation or the isolated compile check fails, the
 backup is restored and the old bar is started instead.
+
+## Bar runtime switch (experimental)
+
+The **Bar runtime** dropdown at the top of the Bar page switches between the
+stable eww bar (`"bar": {"runtime": "eww"}`, default) and the experimental
+native GTK4 bar (`"bar": {"runtime": "gtk"}`). This is additive: eww's
+configuration, generator and `eww-bar.service` remain in place, and all eww
+outputs are still generated on every Apply. The GTK bar owns only new paths:
+
+- `~/.config/peel-bar/config.json` and `style.css`
+- `~/.config/systemd/user/peel-bar.service` (`Conflicts=eww-bar.service`)
+- `~/.cache/peel-bar/ready` (removed before start; written after mapping)
+
+Applying a runtime change stops the old backend before writing generated
+files, starts the target backend, and verifies the GTK bar's ready marker or
+eww's revision/windows. Exactly one unit stays enabled: switching to GTK
+disables `eww-bar.service`, and switching back disables `peel-bar.service`.
+If the new backend fails to start, the previous settings/generated backup is
+restored and the old backend is brought back. `peel doctor` follows the active
+runtime for its expected bar unit and only requires `eww` on PATH in eww mode.
+
+```sh
+systemctl --user status peel-bar.service
+journalctl --user -u peel-bar.service
+```
+
+The GTK bar reads the same generated module order and palette as eww. Clock
+clicks open a `Gtk.Calendar` popup; layout clicks open the Mango layout chooser
+and dispatch `mmsg dispatch setlayout,<name>`; and the right-hand status pill
+opens the ported control center with Home, Wi-Fi, Bluetooth, Sound, Brightness,
+Battery, Notifications and Power pages plus the MPRIS now-playing card. Popups
+live on the compositor overlay layer with a full-screen outside-click closer
+and close on `Escape`. Status comes from stdlib probes in `peelbar/status.py`
+so the parsers stay testable without a display.
+
+The GTK bar is still experimental: the system tray (`StatusNotifier`) is not
+ported yet, so eww remains the recommended fallback while those pieces settle.
 
 ## Dock supervision
 

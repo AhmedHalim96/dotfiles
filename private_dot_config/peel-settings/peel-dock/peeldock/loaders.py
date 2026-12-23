@@ -6,7 +6,7 @@ import json
 
 from gi.repository import Gdk, GLib, Gtk
 
-from peelgen.dock_entries import desktop_entries
+from peelgen.dock_entries import desktop_entries, executable_basename
 
 from .config import (
     CONFIG_PATH,
@@ -74,5 +74,25 @@ class LoadersMixin:
         except Exception as exc:  # noqa: BLE001 - keep the dock alive on bad files
             log(f"desktop entry scan failed: {exc}")
             self.entries = {}
+        # Resolve client appids against the strongest desktop-entry signal
+        # first: exact desktop ID, then StartupWMClass, then executable name.
+        exact: dict[str, str] = {}
+        wm_class: dict[str, str] = {}
+        executable: dict[str, str] = {}
+        for entry in self.entries.values():
+            icon = entry.icon or "application-x-executable"
+            desktop_id = entry.id.casefold()
+            for key in (desktop_id, desktop_id.removesuffix(".desktop")):
+                if key:
+                    exact.setdefault(key, icon)
+            if entry.startup_wm_class:
+                wm_class.setdefault(entry.startup_wm_class.casefold(), icon)
+            name = executable_basename(entry.exec).casefold()
+            if name:
+                executable.setdefault(name, icon)
+        icons = dict(executable)
+        icons.update(wm_class)
+        icons.update(exact)
+        self.client_icons = icons
         self.icon_cache.clear()
         self.pixbuf_cache.clear()

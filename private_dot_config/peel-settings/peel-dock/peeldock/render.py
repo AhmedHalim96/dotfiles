@@ -13,6 +13,8 @@ gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 
+from peelgen.dock_clients import dock_item_identity
+
 def ease_out_cubic(value: float) -> float:
     return 1.0 - (1.0 - value) ** 3
 
@@ -56,7 +58,7 @@ class RenderMixin:
         panel_top = shadow_top + max_extra
         win_h = panel_top + panel_h + bottom_gap
 
-        items = self.dock["items"]
+        items = self.items()
         base_widths = [
             sep_width if item.get("type") == "separator" else icon for item in items
         ]
@@ -88,16 +90,32 @@ class RenderMixin:
             "max_extra": max_extra,
         }
         self.win_w = win_w
+        self.settled_win_w = win_w
         self.win_h = win_h
         self.monitor_width = monitor_width
         self.left_margin = max(0, (monitor_width - win_w) // 2)
         self.max_offset = float(panel_h + bottom_gap)
         self.icon_bottom_base = float(panel_top + top_pad + icon)
+        self._compute_base_positions()
 
+    def _compute_base_positions(self) -> None:
+        items = self.items()
+        metrics = self.metrics
+        if not metrics:
+            self.base_centers = {}
+            self.base_intervals = {}
+            return
+        icon = self.icon_size
+        gap = metrics["gap"]
+        sep_width = metrics["sep_width"]
+        base_widths = [
+            sep_width if item.get("type") == "separator" else icon
+            for item in items
+        ]
         base_row = sum(base_widths) + gap * max(0, len(items) - 1)
         centers: dict[int, float] = {}
         intervals: dict[int, tuple[float, float]] = {}
-        cursor = (win_w - base_row) / 2.0
+        cursor = (self.win_w - base_row) / 2.0
         for index, width in enumerate(base_widths):
             centers[index] = cursor + width / 2.0
             intervals[index] = (cursor, cursor + width)
@@ -105,16 +123,21 @@ class RenderMixin:
         self.base_centers = centers
         self.base_intervals = intervals
 
+    def set_window_width(self, width: float) -> None:
+        self.win_w = max(1, min(int(round(width)), max(1, self.monitor_width)))
+        self.left_margin = max(0, (self.monitor_width - self.win_w) // 2)
+        self._compute_base_positions()
+
     def icon_indices(self) -> list[int]:
         return [
             index
-            for index, item in enumerate(self.dock["items"])
+            for index, item in enumerate(self.items())
             if item.get("type") != "separator"
         ]
 
     def compute_layout(self, offset: float) -> dict:
         metrics = self.metrics
-        items = self.dock["items"]
+        items = self.items()
         gap = metrics["gap"]
         widths = []
         for index, item in enumerate(items):
@@ -124,6 +147,11 @@ class RenderMixin:
                 widths.append(self.icon_size * self.scales.get(index, 1.0))
         row_w = sum(widths) + gap * max(0, len(items) - 1)
         panel_w = min(row_w + 2 * metrics["hpad"], float(self.win_w))
+        if self.panel_width_extra:
+            panel_w = max(
+                1.0,
+                min(float(self.win_w), panel_w + float(self.panel_width_extra)),
+            )
         panel_x = (self.win_w - panel_w) / 2.0
         panel_top = metrics["panel_top"] + offset
         panel_bottom = panel_top + metrics["panel_h"]
@@ -133,14 +161,24 @@ class RenderMixin:
         for index, width in enumerate(widths):
             x0 = cursor
             x1 = cursor + width
+            center = (x0 + x1) / 2.0
+            shift = 0.0
+            if self.item_shifts and index < len(items):
+                shift = self.item_shifts.get(
+                    dock_item_identity(items[index]), 0.0
+                )
+            x0 += shift
+            x1 += shift
+            center += shift
             entries.append(
                 {
                     "index": index,
                     "x0": x0,
                     "x1": x1,
-                    "center": (x0 + x1) / 2.0,
+                    "center": center,
                     "width": width,
                     "scale": self.scales.get(index, 1.0),
+                    "shift": shift,
                 }
             )
             cursor += width + gap
@@ -155,7 +193,7 @@ class RenderMixin:
         }
 
     def item_top(self, index: int, layout: dict) -> float:
-        item = self.dock["items"][index]
+        item = self.items()[index]
         if item.get("type") == "separator":
             return layout["panel_top"]
         entry = layout["entries"][index]
@@ -228,13 +266,15 @@ class RenderMixin:
     def icon_for_item(self, index: int):
         if index in self.icon_cache:
             return self.icon_cache[index]
-        item = self.dock["items"][index]
+        item = self.items()[index]
         name = "application-x-executable"
         if item.get("type") == "app":
             entry = self.entries.get(item.get("id", ""))
             if entry is not None and entry.icon:
                 name = entry.icon
         elif item.get("type") == "command":
+            name = item.get("icon") or "application-x-executable"
+        elif item.get("type") == "client":
             name = item.get("icon") or "application-x-executable"
         pixbuf = self.load_pixbuf(name)
         self.icon_cache[index] = pixbuf
@@ -318,10 +358,17 @@ class RenderMixin:
         cr.stroke()
         cr.restore()
 
-        items = self.dock["items"]
+        items = self.items()
         icon = self.icon_size
         hovered = self.hover_index if self.pointer_inside else None
-        for entry in layout["entries"]:
+        entries = list(layout["entries"])
+        if any(abs(entry.get("shift", 0.0)) > 0.1 for entry in entries):
+            entries.sort(
+                key=lambda entry: 1
+                if abs(entry.get("shift", 0.0)) > 0.1
+                else 0
+            )
+        for entry in entries:
             index = entry["index"]
             if index >= len(items):
                 continue
@@ -343,9 +390,24 @@ class RenderMixin:
             ix = entry["center"] - draw_size / 2.0
             iy = layout["icon_bottom"] - draw_size
 
+            pad = max(4.0, icon * 0.11)
+            radius_icon = max(8.0, icon * 0.24) * scale
+            if item.get("type") == "client" and item.get("focused"):
+                rounded_rect(
+                    cr,
+                    ix - pad,
+                    iy - pad,
+                    draw_size + 2 * pad,
+                    draw_size + 2 * pad,
+                    radius_icon,
+                )
+                set_rgba(cr, self.colors["dock_indicator"], 0.12)
+                cr.fill_preserve()
+                set_rgba(cr, self.colors["dock_indicator"], 0.32)
+                cr.set_line_width(1.0)
+                cr.stroke()
+
             if hovered == index:
-                pad = max(4.0, icon * 0.11)
-                radius_icon = max(8.0, icon * 0.24) * scale
                 rounded_rect(
                     cr,
                     ix - pad,
@@ -361,6 +423,11 @@ class RenderMixin:
                 cr.stroke()
 
             pixbuf = self.icon_for_item(index)
+            icon_alpha = (
+                0.55
+                if item.get("type") == "client" and item.get("minimized")
+                else 1.0
+            )
             if pixbuf is not None:
                 pbw = pixbuf.get_width()
                 pbh = pixbuf.get_height()
@@ -374,14 +441,47 @@ class RenderMixin:
                     except Exception:
                         pass
                     cr.rectangle(0.0, 0.0, pbw, pbh)
-                    cr.fill()
+                    if icon_alpha < 1.0:
+                        cr.clip()
+                        cr.paint_with_alpha(icon_alpha)
+                    else:
+                        cr.fill()
                     cr.restore()
             else:
                 rounded_rect(cr, ix, iy, draw_size, draw_size, max(8.0, icon * 0.22))
-                set_rgba(cr, self.colors["dock_secondary"], 0.75)
+                set_rgba(cr, self.colors["dock_secondary"], 0.75 * icon_alpha)
                 cr.fill()
 
-            if self.dock["running_dots"] and self.item_matches.get(index):
+            if item.get("type") == "client":
+                if self.dock["running_dots"]:
+                    dot_y = layout["panel_bottom"] - metrics["bottom_pad"] * 0.56
+                    if item.get("focused"):
+                        bar_w = max(6.0, icon * 0.26)
+                        bar_h = max(2.4, icon * 0.055)
+                        rounded_rect(
+                            cr,
+                            entry["center"] - bar_w / 2.0,
+                            dot_y - bar_h / 2.0,
+                            bar_w,
+                            bar_h,
+                            bar_h / 2.0,
+                        )
+                        set_rgba(cr, self.colors["dock_indicator"])
+                        cr.fill()
+                    else:
+                        dot_radius = max(1.8, icon * 0.045)
+                        cr.arc(
+                            entry["center"],
+                            dot_y,
+                            dot_radius,
+                            0.0,
+                            2.0 * math.pi,
+                        )
+                        set_rgba(cr, self.colors["dock_indicator"], 0.55)
+                        cr.fill()
+            elif self.dock["running_dots"] and self.item_matches.get(
+                item.get("source_index", index)
+            ):
                 dot_radius = max(1.8, icon * 0.045)
                 dot_x = entry["center"]
                 dot_y = layout["panel_bottom"] - metrics["bottom_pad"] * 0.56
@@ -402,11 +502,12 @@ class RenderMixin:
         if layout is None:
             layout = self.compute_layout(self.offset)
         top = layout["panel_top"]
+        items = self.items()
         for entry in layout["entries"]:
             index = entry["index"]
-            if index >= len(self.dock["items"]):
+            if index >= len(items):
                 continue
-            if self.dock["items"][index].get("type") != "separator":
+            if items[index].get("type") != "separator":
                 top = min(top, layout["icon_bottom"] - self.icon_size * entry["scale"])
         x = int(math.floor(layout["panel_x"] - 2.0))
         y = max(0, int(math.floor(top - 4.0)))

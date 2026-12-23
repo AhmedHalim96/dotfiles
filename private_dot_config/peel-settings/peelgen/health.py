@@ -123,6 +123,9 @@ _OUTPUT_LABELS = {
     "eww_tokens": "EWW tokens",
     "eww_settings": "EWW settings",
     "eww_windows": "EWW windows",
+    "bar_gtk_config": "GTK bar config",
+    "bar_gtk_style": "GTK bar style",
+    "bar_service": "GTK bar service",
     "mango": "Mango config",
     "kitty": "kitty theme",
     "fuzzel": "fuzzel theme",
@@ -453,9 +456,19 @@ def _runtime_checks(ctx: _Context) -> list[CheckResult]:
             )
         )
 
-    core_tools = ("eww", "mmsg", "systemctl")
+    runtime = ((settings.get("bar") or {}).get("runtime") or "eww")
+    core_tools = ("mmsg", "systemctl")
+    if runtime == "eww":
+        core_tools = ("eww", *core_tools)
     missing = [name for name in core_tools if shutil.which(name) is None]
     if missing:
+        detail = (
+            "eww controls the bar, mmsg queries Mango and systemctl "
+            "manages the user services."
+            if runtime == "eww"
+            else "peel-bar (GTK) controls the bar, mmsg queries Mango and "
+            "systemctl manages the user services."
+        )
         results.append(
             _check(
                 "runtime.core_tools",
@@ -463,10 +476,7 @@ def _runtime_checks(ctx: _Context) -> list[CheckResult]:
                 "Core desktop tools",
                 "Missing: " + ", ".join(missing),
                 "error",
-                detail=(
-                    "eww controls the bar, mmsg queries Mango and systemctl "
-                    "manages the user services."
-                ),
+                detail=detail,
             )
         )
     else:
@@ -475,7 +485,11 @@ def _runtime_checks(ctx: _Context) -> list[CheckResult]:
                 "runtime.core_tools",
                 "runtime",
                 "Core desktop tools",
-                "eww, mmsg and systemctl are on PATH",
+                (
+                    "eww, mmsg and systemctl are on PATH"
+                    if runtime == "eww"
+                    else "peel-bar (GTK), mmsg and systemctl are available"
+                ),
             )
         )
 
@@ -1207,14 +1221,25 @@ def _config_checks(ctx: _Context) -> list[CheckResult]:
 
 
 def _expected_units(settings: dict, dirs: TargetDirs) -> list[_ExpectedUnit]:
-    units = [
-        _ExpectedUnit(
-            name="eww-bar.service",
-            unit_path=dirs.systemd_user / "eww-bar.service",
-            title="EWW bar service",
-            description="Hand-written unit that supervises eww and the bar",
-        )
-    ]
+    runtime = ((settings.get("bar") or {}).get("runtime") or "eww")
+    if runtime == "gtk":
+        units = [
+            _ExpectedUnit(
+                name="peel-bar.service",
+                unit_path=dirs.systemd_user / "peel-bar.service",
+                title="GTK bar service",
+                description="Generated unit that runs the experimental GTK bar",
+            )
+        ]
+    else:
+        units = [
+            _ExpectedUnit(
+                name="eww-bar.service",
+                unit_path=dirs.systemd_user / "eww-bar.service",
+                title="EWW bar service",
+                description="Hand-written unit that supervises eww and the bar",
+            )
+        ]
     if settings["dock"]["enabled"]:
         units.append(
             _ExpectedUnit(
@@ -1379,7 +1404,11 @@ def _service_unit_check(
 ) -> CheckResult:
     check_id = "services." + _unit_slug(unit.name)
     if not unit.unit_path.is_file():
-        generated = unit.name in ("peel-dock.service", "peel-lock.service")
+        generated = unit.name in (
+            "peel-dock.service",
+            "peel-lock.service",
+            "peel-bar.service",
+        )
         fix_id = "fix_regenerate" if generated else None
         if unit.name == "peel-wallpaper.path":
             detail = (
@@ -2418,7 +2447,19 @@ def _fix_services(ctx: _Context) -> FixResult:
         needs_start = state.get("ActiveState") != "active"
         if needs_enable or needs_start:
             pending.append((unit, state))
-    if not pending:
+    runtime = ((ctx.settings.get("bar") or {}).get("runtime") or "eww")
+    other_unit = "peel-bar.service" if runtime == "eww" else "eww-bar.service"
+    conflict_state: dict[str, str] | None = None
+    if (ctx.dirs.systemd_user / other_unit).is_file():
+        state, error = _unit_state(systemctl, other_unit)
+        if state is None:
+            errors.append(f"{other_unit}: {error}")
+        elif (
+            state.get("UnitFileState") == "enabled"
+            or state.get("ActiveState") == "active"
+        ):
+            conflict_state = state
+    if not pending and conflict_state is None:
         if errors:
             return FixResult(
                 fix_id,
@@ -2456,6 +2497,40 @@ def _fix_services(ctx: _Context) -> FixResult:
             FIXES[fix_id]["risk"],
         )
     changed.append("systemd user units reloaded")
+
+    if conflict_state is not None:
+        if conflict_state.get("ActiveState") == "active":
+            result = _run_tool(
+                [systemctl, "--user", "stop", other_unit], timeout=20
+            )
+            if result is None or result.returncode != 0:
+                detail = (
+                    "timed out"
+                    if result is None
+                    else (
+                        _last_line(result.stderr or result.stdout)
+                        or f"exit {result.returncode}"
+                    )
+                )
+                errors.append(f"stop {other_unit}: {detail}")
+            else:
+                changed.append(f"stopped {other_unit}")
+        if conflict_state.get("UnitFileState") == "enabled":
+            result = _run_tool(
+                [systemctl, "--user", "disable", other_unit], timeout=15
+            )
+            if result is None or result.returncode != 0:
+                detail = (
+                    "timed out"
+                    if result is None
+                    else (
+                        _last_line(result.stderr or result.stdout)
+                        or f"exit {result.returncode}"
+                    )
+                )
+                errors.append(f"disable {other_unit}: {detail}")
+            else:
+                changed.append(f"disabled {other_unit}")
 
     for unit, state in pending:
         if state.get("UnitFileState") != "enabled":
@@ -2507,10 +2582,11 @@ def _fix_services(ctx: _Context) -> FixResult:
             changed,
             FIXES[fix_id]["risk"],
         )
+    updated = len(pending) + (1 if conflict_state is not None else 0)
     return FixResult(
         fix_id,
         True,
-        f"Updated {len(pending)} user service(s)",
+        f"Updated {updated} user service(s)",
         changed,
         FIXES[fix_id]["risk"],
     )

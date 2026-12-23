@@ -61,16 +61,52 @@ class PointerMixin:
         return False
 
     def on_dock_button(self, _widget, event):
-        if event.type != Gdk.EventType.BUTTON_PRESS or event.button != 1:
+        if event.type != Gdk.EventType.BUTTON_PRESS:
             return False
         if self.state not in ("visible", "showing") or self.pointer_inside is False:
             return False
+        if event.button == 3:
+            layout = self.compute_layout(self.offset)
+            index = self.hit_test(float(event.x), float(event.y), layout)
+            if index is None:
+                return False
+            items = self.items()
+            if index >= len(items):
+                return False
+            item = items[index]
+            if item.get("type") != "client":
+                return False
+            client_id = item.get("client_id")
+            if not isinstance(client_id, int):
+                return False
+            geometry = self.monitor.get_geometry()
+            monitor_height = float(geometry.height or self.win_h)
+            cursor_x = float(self.left_margin) + float(event.x)
+            cursor_y = monitor_height - float(self.win_h) + float(event.y)
+            self.app.open_client_context_menu(
+                client_id, self, cursor_x, cursor_y
+            )
+            return True
         layout = self.compute_layout(self.offset)
         index = self.hit_test(float(event.x), float(event.y), layout)
-        if index is not None:
-            self.activate_item(index)
-            return True
-        return False
+        if index is None:
+            return False
+        items = self.items()
+        if index >= len(items):
+            return False
+        item = items[index]
+        if event.button == 2:
+            if item.get("type") != "client":
+                return False
+            client_id = item.get("client_id")
+            if isinstance(client_id, int):
+                self.app.close_client_middle(client_id)
+                return True
+            return False
+        if event.button != 1:
+            return False
+        self.activate_item(index)
+        return True
 
     def on_trigger_enter(self, _widget, _event):
         if self.destroying:

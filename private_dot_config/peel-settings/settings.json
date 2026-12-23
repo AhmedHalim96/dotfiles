@@ -16,8 +16,11 @@
     "blue": "#7d82ea",
     "bt_blue": "#6aaae7"
   },
+  "bar": {
+    "runtime": "eww"
+  },
   "appearance": {
-    "height": 28,
+    "height": 30,
     "margin": 5,
     "margin_bottom": 0,
     "padding": 2,
@@ -34,8 +37,7 @@
       "window": "bar_0",
       "layout": {
         "left": [
-          "workspaces",
-          "clients"
+          "workspaces"
         ],
         "center": [
           "keymode",
@@ -58,8 +60,7 @@
       "window": "bar_1",
       "layout": {
         "left": [
-          "workspaces",
-          "clients"
+          "workspaces"
         ],
         "center": [
           "keymode",
@@ -80,7 +81,6 @@
   ],
   "modules": {
     "workspaces": true,
-    "clients": true,
     "keymode": true,
     "caps": true,
     "clock": true,
@@ -106,31 +106,8 @@
     "magnify": true,
     "magnify_scale": 1.35,
     "running_dots": true,
-    "items": [
-      {
-        "type": "app",
-        "id": "floorp.desktop"
-      },
-      {
-        "type": "app",
-        "id": "kitty.desktop"
-      },
-      {
-        "type": "app",
-        "id": "io.github.lgse.Strata.desktop"
-      },
-      {
-        "type": "app",
-        "id": "smplayer.desktop"
-      },
-      {
-        "type": "separator"
-      },
-      {
-        "type": "app",
-        "id": "dev.ahmed.PeelSettings.desktop"
-      }
-    ]
+    "show_clients": true,
+    "items": []
   },
   "mango": {
     "border_width": 4,

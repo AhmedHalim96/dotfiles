@@ -220,6 +220,18 @@ class DockPageMixin:
             "notify::active", lambda *_: self.mark_dirty("dock")
         )
         group.add(self.dock_dots_switch)
+
+        self.dock_clients_switch = Adw.SwitchRow(
+            title="Show open windows",
+            subtitle=(
+                "Use one dock icon per active client window; clicking an icon "
+                "focuses or restores that exact window"
+            ),
+        )
+        self.dock_clients_switch.connect(
+            "notify::active", lambda *_: self.mark_dirty("dock")
+        )
+        group.add(self.dock_clients_switch)
         return group
 
     def build_dock_items_group(self):
@@ -469,6 +481,9 @@ class DockPageMixin:
         self.dock_autohide_switch.set_active(bool(dock.get("autohide", True)))
         self.dock_magnify_switch.set_active(bool(dock.get("magnify", True)))
         self.dock_dots_switch.set_active(bool(dock.get("running_dots", True)))
+        self.dock_clients_switch.set_active(
+            bool(dock.get("show_clients", True))
+        )
         for key, row in self.dock_number_rows.items():
             row.set_value(dock.get(key, 0))
         self.dock_items = [dict(item) for item in dock.get("items", [])]
@@ -501,5 +516,6 @@ class DockPageMixin:
             "magnify": self.dock_magnify_switch.get_active(),
             "magnify_scale": self.dock_number_rows["magnify_scale"].get_value(),
             "running_dots": self.dock_dots_switch.get_active(),
+            "show_clients": self.dock_clients_switch.get_active(),
             "items": [dict(item) for item in self.dock_items],
         }

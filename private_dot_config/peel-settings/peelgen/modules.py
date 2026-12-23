@@ -32,15 +32,6 @@ MODULE_SPECS: dict[str, ModuleSpec] = {
         args=("mon_name",),
         default_slot="left",
     ),
-    "clients": ModuleSpec(
-        key="clients",
-        title="Active clients",
-        subtitle="Current window titles",
-        widget="active_clients",
-        args=("mon_name",),
-        default_slot="left",
-        expand=True,
-    ),
     "keymode": ModuleSpec(
         key="keymode",
         title="Key mode",
@@ -145,7 +136,9 @@ def default_layout(monitor_name: str) -> dict[str, list[str]]:
     elif monitor_name == "HDMI-A-1":
         right.remove("weather")
     return {
-        "left": ["workspaces", "clients"],
+        # Active clients used to live beside the tags in the bar; they are
+        # now shown by the dock (which already tracks Mango clients).
+        "left": ["workspaces"],
         "center": ["keymode", "caps", "clock"],
         "right": right,
     }

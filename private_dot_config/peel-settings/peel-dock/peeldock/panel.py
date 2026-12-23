@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import time
+
 from gi.repository import GLib
+
+from peelgen.dock_clients import dock_item_identity, has_dock_content
 
 from .animation import AnimationMixin
 from .pointer import PointerMixin
@@ -25,6 +29,10 @@ class DockPanel(
         self.monitor_name = key[0] if isinstance(key, tuple) and key else str(key)
 
         self.icon_cache: dict[int, object] = {}
+        self.items_cache: list[dict] = []
+        self.items_signature: tuple = ()
+        self.structure_signature: tuple = ()
+        self.empty = True
         self.dock_win = None
         self.dock_area = None
         self.trigger_win = None
@@ -57,6 +65,13 @@ class DockPanel(
         self.last_tick = 0.0
         self.last_input_rect = None
         self.destroying = False
+        self.item_shifts: dict[tuple, float] = {}
+        self.shift_from: dict[tuple, float] = {}
+        self.panel_width_extra = 0.0
+        self.panel_extra_from = 0.0
+        self.transition_start = 0.0
+        self.transition_duration = 0.30
+        self.settled_win_w = 1
 
     # Shared application state read through the owning PeelDock instance so a
     # config/theme/client refresh is picked up by every panel.
@@ -88,8 +103,181 @@ class DockPanel(
     def running(self):
         return self.app.running
 
+    def items(self) -> list[dict]:
+        return self.items_cache
+
+    @staticmethod
+    def _structure_signature(items: list[dict]) -> tuple:
+        return tuple(
+            (
+                item.get("type"),
+                item.get("source_index"),
+                item.get("pin_source_index"),
+                item.get("id"),
+                item.get("client_id"),
+                item.get("icon"),
+            )
+            for item in items
+        )
+
+    @staticmethod
+    def _items_signature(items: list[dict]) -> tuple:
+        return tuple(
+            (
+                item.get("type"),
+                item.get("source_index"),
+                item.get("pin_source_index"),
+                item.get("id"),
+                item.get("client_id"),
+                item.get("icon"),
+                item.get("title"),
+                bool(item.get("focused")),
+                bool(item.get("minimized")),
+            )
+            for item in items
+        )
+
+    def refresh_items(self, force: bool = False) -> bool:
+        items = self.app.display_items_for_monitor(self.monitor_name)
+        signature = self._items_signature(items)
+        structure = self._structure_signature(items)
+        if not force and signature == self.items_signature:
+            return False
+        structure_changed = force or structure != self.structure_signature
+        was_empty = self.empty
+        old_win_w, old_win_h, old_left_margin = (
+            self.win_w,
+            self.win_h,
+            self.left_margin,
+        )
+        old_centers: dict[tuple, float] = {}
+        old_panel_w = 0.0
+        can_animate = (
+            structure_changed
+            and bool(self.metrics)
+            and self.state not in ("hidden", "hiding")
+            and not self.empty
+        )
+        if can_animate:
+            old_layout = self.compute_layout(self.offset)
+            old_panel_w = float(old_layout["panel_w"])
+            for entry in old_layout["entries"]:
+                index = entry["index"]
+                if index < len(self.items_cache):
+                    key = dock_item_identity(self.items_cache[index])
+                    old_centers[key] = float(old_left_margin) + float(entry["center"])
+
+        self.items_cache = items
+        self.items_signature = signature
+        self.structure_signature = structure
+        self.empty = not has_dock_content(items)
+        if not self.metrics:
+            self._sync_empty_state(was_empty, initial=True)
+            return True
+        if structure_changed:
+            self.icon_cache.clear()
+            self.shift_from.clear()
+            self.item_shifts.clear()
+            self.panel_width_extra = 0.0
+            self.panel_extra_from = 0.0
+            self.compute_metrics(max(1, self.monitor_width))
+            target_win_w = self.win_w
+            self.scales = {index: 1.0 for index in self.icon_indices()}
+            if can_animate and not self.empty and old_centers:
+                target_layout = self.compute_layout(self.offset)
+                target_left = self.left_margin
+                shifts: dict[tuple, float] = {}
+                for entry in target_layout["entries"]:
+                    index = entry["index"]
+                    if index >= len(items):
+                        continue
+                    key = dock_item_identity(items[index])
+                    if key not in old_centers:
+                        continue
+                    start = old_centers[key] - (
+                        float(target_left) + float(entry["center"])
+                    )
+                    if abs(start) > 0.1:
+                        shifts[key] = start
+                extra = old_panel_w - float(target_layout["panel_w"])
+                if shifts or abs(extra) > 0.1:
+                    union_w = max(old_win_w, target_win_w)
+                    self.set_window_width(union_w)
+                    self.panel_extra_from = extra
+                    self.panel_width_extra = extra
+                    self.item_shifts = dict(shifts)
+                    self.shift_from = dict(shifts)
+                    self.transition_start = time.monotonic()
+                    self.ensure_animation()
+            if (
+                (self.win_w, self.win_h, self.left_margin)
+                != (old_win_w, old_win_h, old_left_margin)
+                and not self.empty
+            ):
+                self.resize_dock_window()
+            self.last_input_rect = None
+            self.update_hover()
+        self._sync_empty_state(was_empty)
+        return True
+
+    def _sync_empty_state(self, was_empty: bool, initial: bool = False) -> None:
+        if self.empty:
+            self.cancel_hide_timer()
+            self.cancel_reveal_timer()
+            self.stop_animation()
+            self.item_shifts.clear()
+            self.shift_from.clear()
+            self.panel_width_extra = 0.0
+            self.panel_extra_from = 0.0
+            self.pointer_inside = False
+            self.pointer_x = None
+            self.pointer_y = None
+            self.trigger_hovered = False
+            self.hover_index = None
+            self.offset = float(self.max_offset)
+            self.state = "hidden"
+            if self.dock_win is not None:
+                try:
+                    self.dock_win.hide()
+                except Exception:
+                    pass
+            if self.trigger_win is not None:
+                try:
+                    self.trigger_win.hide()
+                except Exception:
+                    pass
+            return
+        if initial:
+            return
+        if was_empty:
+            if self.dock["autohide"]:
+                self.state = "hidden"
+                self.offset = float(self.max_offset)
+                if self.trigger_win is not None:
+                    self.trigger_win.show_all()
+            else:
+                self.state = "visible"
+                self.offset = 0.0
+                if self.dock_win is not None:
+                    self.dock_win.show_all()
+                self.update_input_region()
+                GLib.idle_add(self.finish_initial_show)
+            return
+        if self.dock["autohide"]:
+            if self.trigger_win is not None and not self.trigger_win.get_visible():
+                self.trigger_win.show_all()
+
     def activate_item(self, index: int) -> None:
-        self.app.activate_item(index)
+        items = self.items()
+        if 0 <= index < len(items):
+            item = items[index]
+            source = item.get("source_index")
+            matches = (
+                self.app.item_matches.get(source, [])
+                if isinstance(source, int)
+                else []
+            )
+            self.app.activate_spec(item, matches)
 
     def rebuild_matches(self) -> None:
         self.app.rebuild_matches()
@@ -97,6 +285,10 @@ class DockPanel(
     def build(self) -> bool:
         self.destroying = False
         geometry = self.monitor.get_geometry()
+        self.items_cache = self.app.display_items_for_monitor(self.monitor_name)
+        self.empty = not has_dock_content(self.items_cache)
+        self.items_signature = self._items_signature(self.items_cache)
+        self.structure_signature = self._structure_signature(self.items_cache)
         self.compute_metrics(max(1, geometry.width))
         self.scales = {index: 1.0 for index in self.icon_indices()}
         self.icon_cache.clear()
@@ -114,6 +306,11 @@ class DockPanel(
             self.create_trigger(self.monitor)
             self.offset = float(self.max_offset)
             self.state = "hidden"
+            self._sync_empty_state(True, initial=True)
+        elif self.empty:
+            self.offset = float(self.max_offset)
+            self.state = "hidden"
+            self._sync_empty_state(True, initial=True)
         else:
             self.offset = 0.0
             self.state = "visible"
@@ -123,7 +320,12 @@ class DockPanel(
         return True
 
     def finish_initial_show(self) -> bool:
-        if self.running and not self.dock["autohide"] and self.dock_win is not None:
+        if (
+            self.running
+            and not self.empty
+            and not self.dock["autohide"]
+            and self.dock_win is not None
+        ):
             self.update_input_region()
             self.queue_draw()
         return False
@@ -135,3 +337,5 @@ class DockPanel(
         self.destroy_windows()
         self.icon_cache.clear()
         self.scales = {}
+        self.item_shifts.clear()
+        self.shift_from.clear()

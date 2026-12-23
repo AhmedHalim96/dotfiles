@@ -188,6 +188,7 @@ DEFAULT_DOCK = {
     "magnify": True,
     "magnify_scale": 1.35,
     "running_dots": True,
+    "show_clients": True,
     "items": DEFAULT_DOCK_ITEMS,
 }
 DEFAULTS = {
@@ -207,6 +208,9 @@ DEFAULTS = {
         "orange": "#fab387",
         "blue": "#89b4fa",
         "bt_blue": "#017cf0",
+    },
+    "bar": {
+        "runtime": "eww",
     },
     "appearance": {
         "height": 28,
@@ -335,6 +339,7 @@ class TargetDirs:
     nvim: Path = field(default_factory=lambda: Path.home() / ".config/nvim")
     copyq: Path = field(default_factory=lambda: Path.home() / ".config/copyq")
     swaync: Path = field(default_factory=lambda: Path.home() / ".config/swaync")
+    bar: Path = field(default_factory=lambda: Path.home() / ".config/peel-bar")
     dock: Path = field(default_factory=lambda: Path.home() / ".config/peel-dock")
     peel: Path = field(default_factory=lambda: Path.home() / ".config/peel")
     kvantum: Path = field(default_factory=lambda: Path.home() / ".config/Kvantum")
@@ -559,6 +564,7 @@ def _sanitize_dock(raw: dict) -> dict:
             clamp_float(raw.get("magnify_scale"), 1.0, 1.8, 1.35), 2
         ),
         "running_dots": bool(raw.get("running_dots", True)),
+        "show_clients": bool(raw.get("show_clients", True)),
         "items": cleaned,
     }
 
@@ -716,6 +722,16 @@ def sanitize(settings: dict) -> dict:
     colors = settings.get("colors") or {}
     clean["colors"] = {
         key: color(colors.get(key), DEFAULTS["colors"][key]) for key in DEFAULTS["colors"]
+    }
+
+    raw_bar = settings.get("bar") or {}
+    clean["bar"] = {
+        "runtime": (
+            raw_bar.get("runtime")
+            if isinstance(raw_bar, dict)
+            and raw_bar.get("runtime") in ("eww", "gtk")
+            else "eww"
+        )
     }
 
     raw = settings.get("appearance") or {}

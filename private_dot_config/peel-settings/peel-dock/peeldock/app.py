@@ -10,6 +10,7 @@ from gi.repository import GdkPixbuf, Gtk
 from peelgen.dock_entries import DesktopEntry
 
 from .actions import ActionsMixin
+from .context_menu import ContextMenuMixin
 from .config import normalize_config
 from .lifecycle import LifecycleMixin
 from .loaders import LoadersMixin
@@ -21,6 +22,7 @@ class PeelDock(
     LoadersMixin,
     MangoMixin,
     ActionsMixin,
+    ContextMenuMixin,
     LifecycleMixin,
 ):
     def __init__(self):
@@ -37,7 +39,17 @@ class PeelDock(
 
         self.clients: dict[int, dict] = {}
         self.mru: list[int] = []
+        self.focused_client_id: int | None = None
         self.item_matches: dict[int, list[dict]] = {}
+        self.client_icons: dict[str, str] = {}
+        self.active_tags: dict[str, frozenset[int]] = {}
+        self.monitor_tag_indices: dict[str, tuple[int, ...]] = {}
+        self.tag_signature = None
+        self.remembered_client_tags: dict[int, tuple[int, ...]] = {}
+        self.menu_win = None
+        self.menu_closer = None
+        self.menu_client_id: int | None = None
+        self.menu_data: dict | None = None
         self.monitors: dict[str, dict] = {}
         self.monitor_signature = None
         self.active_monitor: str | None = None

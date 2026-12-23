@@ -27,6 +27,7 @@ class BarPageMixin:
     def build_bar_page(self):
         return self.make_page(
             [
+                self.build_bar_runtime_group(),
                 self.build_presets_group(),
                 self.build_colors_group(),
                 self.build_extra_colors_group(),
@@ -34,6 +35,44 @@ class BarPageMixin:
                 self.build_bar_layout_group(),
             ]
         )
+
+    def build_bar_runtime_group(self):
+        group = Adw.PreferencesGroup(
+            title="Bar runtime",
+            description=(
+                "Temporary switch for trying the native GTK bar. The eww "
+                "configuration stays generated and untouched, and switching "
+                "back restores eww without losing settings."
+            ),
+        )
+        row = Adw.ActionRow(
+            title="Runtime",
+            subtitle="eww is the stable default; GTK bar is experimental",
+        )
+        self.bar_runtime_dropdown = Gtk.DropDown.new_from_strings(
+            ["eww (stable)", "GTK bar (experimental)"]
+        )
+        self.bar_runtime_dropdown.set_valign(Gtk.Align.CENTER)
+        self.bar_runtime_dropdown.connect(
+            "notify::selected", self.on_bar_runtime_changed
+        )
+        row.add_suffix(self.bar_runtime_dropdown)
+        self.bar_runtime_row = row
+        group.add(row)
+        return group
+
+    def on_bar_runtime_changed(self, dropdown, _param):
+        if getattr(self, "_bar_runtime_guard", False):
+            return
+        self.mark_dirty("bar")
+        runtime = "gtk" if dropdown.get_selected() == 1 else "eww"
+        row = getattr(self, "bar_runtime_row", None)
+        if row is not None:
+            row.set_subtitle(
+                "GTK bar (experimental) — Apply switches the running service"
+                if runtime == "gtk"
+                else "eww (stable) — the existing bar remains the default"
+            )
 
     def build_presets_group(self):
         group = Adw.PreferencesGroup(
@@ -606,6 +645,14 @@ class BarPageMixin:
     # ---- Bar state ----------------------------------------------------
 
     def populate_bar(self, settings: dict):
+        runtime = (settings.get("bar") or {}).get("runtime", "eww")
+        dropdown = getattr(self, "bar_runtime_dropdown", None)
+        if dropdown is not None:
+            self._bar_runtime_guard = True
+            try:
+                dropdown.set_selected(1 if runtime == "gtk" else 0)
+            finally:
+                self._bar_runtime_guard = False
         for key, row in self.color_rows.items():
             row.set_hex(settings["colors"].get(key, "#000000"))
         for key, row in self.number_rows.items():
@@ -613,6 +660,11 @@ class BarPageMixin:
         self._load_layout_state(settings)
 
     def collect_bar(self, data: dict):
+        dropdown = getattr(self, "bar_runtime_dropdown", None)
+        if dropdown is not None:
+            data["bar"] = {
+                "runtime": "gtk" if dropdown.get_selected() == 1 else "eww"
+            }
         data["colors"] = {key: row.get_hex() for key, row in self.color_rows.items()}
         data["appearance"] = {
             key: row.get_value() for key, row in self.number_rows.items()

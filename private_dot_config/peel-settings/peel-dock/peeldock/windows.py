@@ -5,29 +5,38 @@ from __future__ import annotations
 from gi.repository import Gdk, Gtk, GtkLayerShell
 
 
+def create_layer_window(
+    monitor,
+    namespace: str,
+    title: str,
+    layer=GtkLayerShell.Layer.TOP,
+):
+    win = Gtk.Window(title=title)
+    win.set_decorated(False)
+    win.set_app_paintable(True)
+    screen = win.get_screen()
+    if screen is not None:
+        visual = screen.get_rgba_visual()
+        if visual is not None:
+            win.set_visual(visual)
+    win.set_skip_taskbar_hint(True)
+    win.set_skip_pager_hint(True)
+    win.set_accept_focus(False)
+    win.set_focus_on_map(False)
+    win.set_resizable(False)
+    win.connect("delete-event", lambda *_: True)
+    GtkLayerShell.init_for_window(win)
+    GtkLayerShell.set_namespace(win, namespace)
+    GtkLayerShell.set_layer(win, layer)
+    GtkLayerShell.set_monitor(win, monitor)
+    GtkLayerShell.set_exclusive_zone(win, 0)
+    GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
+    return win
+
+
 class WindowsMixin:
     def make_layer_window(self, monitor, namespace: str, title: str):
-        win = Gtk.Window(title=title)
-        win.set_decorated(False)
-        win.set_app_paintable(True)
-        screen = win.get_screen()
-        if screen is not None:
-            visual = screen.get_rgba_visual()
-            if visual is not None:
-                win.set_visual(visual)
-        win.set_skip_taskbar_hint(True)
-        win.set_skip_pager_hint(True)
-        win.set_accept_focus(False)
-        win.set_focus_on_map(False)
-        win.set_resizable(False)
-        win.connect("delete-event", lambda *_: True)
-        GtkLayerShell.init_for_window(win)
-        GtkLayerShell.set_namespace(win, namespace)
-        GtkLayerShell.set_layer(win, GtkLayerShell.Layer.TOP)
-        GtkLayerShell.set_monitor(win, monitor)
-        GtkLayerShell.set_exclusive_zone(win, 0)
-        GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
-        return win
+        return create_layer_window(monitor, namespace, title)
 
     def create_trigger(self, monitor) -> None:
         reveal_zone = self.dock["reveal_zone"]
@@ -85,6 +94,16 @@ class WindowsMixin:
         win.resize(self.win_w, self.win_h)
         self.dock_win = win
         self.dock_area = area
+
+    def resize_dock_window(self) -> None:
+        if self.dock_win is None:
+            return
+        GtkLayerShell.set_margin(
+            self.dock_win, GtkLayerShell.Edge.LEFT, self.left_margin
+        )
+        if self.dock_area is not None:
+            self.dock_area.set_size_request(self.win_w, self.win_h)
+        self.dock_win.resize(self.win_w, self.win_h)
 
     def destroy_windows(self) -> None:
         self.destroying = True

@@ -29,7 +29,8 @@ class AnimationMixin:
 
     def schedule_reveal(self) -> None:
         if (
-            not self.dock["autohide"]
+            self.empty
+            or not self.dock["autohide"]
             or self.state not in ("hidden", "hiding")
             or self.reveal_timer_id is not None
         ):
@@ -42,7 +43,7 @@ class AnimationMixin:
 
     def reveal_timeout(self) -> bool:
         self.reveal_timer_id = None
-        if not self.running or not self.dock["autohide"]:
+        if not self.running or self.empty or not self.dock["autohide"]:
             return False
         if not (self.trigger_hovered or self.pointer_inside):
             return False
@@ -51,7 +52,11 @@ class AnimationMixin:
         return False
 
     def schedule_hide(self) -> None:
-        if not self.dock["autohide"] or self.state in ("hidden", "hiding"):
+        if (
+            not self.dock["autohide"]
+            or self.state in ("hidden", "hiding")
+            or self.app.context_menu_open
+        ):
             return
         self.cancel_hide_timer()
         delay_ms = max(50, int(round(self.dock["hide_delay"] * 1000)))
@@ -59,7 +64,7 @@ class AnimationMixin:
 
     def hide_timeout(self) -> bool:
         self.hide_timer_id = None
-        if not self.dock["autohide"]:
+        if not self.dock["autohide"] or self.app.context_menu_open:
             return False
         if self.pointer_inside or self.trigger_hovered:
             return False
@@ -76,13 +81,24 @@ class AnimationMixin:
                 pass
             self.anim_id = None
 
+    def finish_item_transition(self, resize: bool = True) -> None:
+        self.item_shifts.clear()
+        self.shift_from.clear()
+        self.panel_width_extra = 0.0
+        self.panel_extra_from = 0.0
+        if resize and self.win_w != self.settled_win_w:
+            self.set_window_width(self.settled_win_w)
+            self.resize_dock_window()
+            self.last_input_rect = None
+            self.update_hover()
+
     def ensure_animation(self) -> None:
         if self.anim_id is None and self.running:
             self.last_tick = time.monotonic()
             self.anim_id = GLib.timeout_add(16, self.animation_tick)
 
     def start_show(self) -> None:
-        if not self.dock["autohide"] or self.dock_win is None:
+        if self.empty or not self.dock["autohide"] or self.dock_win is None:
             return
         self.cancel_hide_timer()
         self.cancel_reveal_timer()
@@ -161,12 +177,33 @@ class AnimationMixin:
                         self.trigger_hovered = False
                     self.hover_index = None
                     self.scales = {index: 1.0 for index in self.icon_indices()}
+                    self.finish_item_transition()
                     active = False
 
         if self.state in ("hidden",):
             # Nothing else to animate while fully unmapped.
+            if self.shift_from or self.win_w != self.settled_win_w:
+                self.finish_item_transition()
             self.queue_draw()
             return False
+
+        if self.shift_from:
+            progress = 1.0
+            if self.transition_duration > 0:
+                progress = min(
+                    1.0, (now - self.transition_start) / self.transition_duration
+                )
+            eased = ease_out_cubic(progress)
+            remaining = 1.0 - eased
+            self.item_shifts = {
+                key: start * remaining
+                for key, start in self.shift_from.items()
+            }
+            self.panel_width_extra = self.panel_extra_from * remaining
+            if progress >= 1.0:
+                self.finish_item_transition()
+            else:
+                active = True
 
         icon_indices = self.icon_indices()
         max_scale = self.metrics.get("max_scale", 1.0)

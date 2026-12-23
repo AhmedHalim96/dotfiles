@@ -32,6 +32,8 @@ README.md
 .config/gtk-4.0/peel-gtk.css
 .local/share/themes/**
 .config/systemd/user/peel-lock.service
+.config/systemd/user/peel-bar.service
+.config/peel-bar/**
 .config/systemd/user/peel-wallpaper.path
 .config/systemd/user/peel-wallpaper.service
 .floorp/*/chrome/peel-theme.css

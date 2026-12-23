@@ -18,6 +18,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 import gen_config as gen
 import wallpaper as wp
+from peelgen import bar_runtime
 
 from .common import (
     DIRTY_SECTIONS,
@@ -377,32 +378,45 @@ class PeelSettingsWindow(
     def _apply_locked(
         self, data: dict, previous_text: str, dirty: dict
     ) -> tuple[bool, str]:
-        eww = eww_binary()
-        if shutil.which(eww) is None:
-            return False, "eww was not found on PATH"
-
         dirs = gen.TargetDirs()
         settings_text = json.dumps(data, indent=2) + "\n"
+        previous_runtime = bar_runtime.runtime_of(self.settings)
+        target_runtime = bar_runtime.runtime_of(data)
+        eww = eww_binary()
+        eww_available = shutil.which(eww) is not None
+        if target_runtime == "eww" and not eww_available:
+            return False, "eww was not found on PATH"
 
-        # eww watches its config directory and hot-reloads on write. The
-        # generator always rewrites the revision-bearing eww fragment, so stop
-        # the bar before any generated file changes and bring it back after
-        # validation. This is the only way to avoid the dbusmenu/systray crash
-        # that the unreliable hot reload can trigger.
-        bar_stopped = stop_bar(eww)
-        if not bar_stopped:
-            return False, "Could not stop the eww bar; nothing was changed"
+        # Both backends must be stopped before any generated file changes:
+        # eww hot-reloads on write, and the GTK bar is restarted explicitly
+        # after validation so a partially written config is never rendered.
+        if previous_runtime == "gtk":
+            stopped, detail = bar_runtime.stop_gtk_bar(dirs)
+        elif eww_available:
+            stopped = stop_bar(eww)
+            detail = "" if stopped else "eww did not stop"
+        else:
+            stopped, detail = True, ""
+        if not stopped:
+            return False, (
+                f"Could not stop the {previous_runtime} bar; nothing was changed"
+                + (f": {detail}" if detail else "")
+            )
 
         def recover_old_bar() -> None:
-            if not bar_stopped:
-                return
-            restored_revision = file_revision(dirs.eww)
-            if restored_revision is not None:
-                restart_bar(
-                    eww, dirs, self.settings, restored_revision, preflight=False
-                )
+            if previous_runtime == "gtk":
+                bar_runtime.start_gtk_bar(dirs)
+            elif eww_available:
+                restored_revision = file_revision(dirs.eww)
+                if restored_revision is not None:
+                    restart_bar(
+                        eww, dirs, self.settings, restored_revision, preflight=False
+                    )
 
         def fail_apply(message: str) -> tuple[bool, str]:
+            if target_runtime == "gtk" and previous_runtime != "gtk":
+                # A failed first GTK start may have left the unit enabled.
+                bar_runtime.leave_gtk(dirs)
             try:
                 self._restore(dirs, previous_text)
             except Exception as exc:  # noqa: BLE001 - always try to revive the bar
@@ -441,10 +455,34 @@ class PeelSettingsWindow(
 
         summary: list[str] = []
 
-        applied, detail = restart_bar(eww, dirs, data, revision)
-        if not applied:
-            return fail_apply("eww did not start with the new config: " + detail)
-        summary.append("Bar")
+        if target_runtime == "gtk":
+            applied, detail = bar_runtime.start_gtk_bar(dirs)
+            if not applied:
+                return fail_apply("GTK bar did not start: " + detail)
+            if previous_runtime == "eww":
+                disabled, detail = bar_runtime.disable_unit(
+                    dirs, bar_runtime.EWW_UNIT
+                )
+                if not disabled:
+                    return fail_apply(
+                        "Could not disable eww-bar.service: " + detail
+                    )
+            summary.append("Bar (GTK)")
+        else:
+            if previous_runtime == "gtk":
+                # Stop/disable the GTK backend before eww takes back the bar.
+                left, detail = bar_runtime.leave_gtk(dirs)
+                if not left:
+                    return fail_apply("Could not disable peel-bar.service: " + detail)
+                enabled, detail = bar_runtime.enable_unit(
+                    dirs, bar_runtime.EWW_UNIT
+                )
+                if not enabled:
+                    return fail_apply("Could not enable eww-bar.service: " + detail)
+            applied, detail = restart_bar(eww, dirs, data, revision)
+            if not applied:
+                return fail_apply("eww did not start with the new config: " + detail)
+            summary.append("Bar")
 
         dock_theme_changed = any(dirty[key] for key in ("colors", "wallpaper"))
         if dirty["dock"]:

@@ -33,6 +33,7 @@ DEFAULT_DOCK = {
     "magnify": True,
     "magnify_scale": 1.35,
     "running_dots": True,
+    "show_clients": True,
     "items": DEFAULT_ITEMS,
 }
 
@@ -138,6 +139,7 @@ def normalize_config(raw) -> dict:
         "magnify": bool(raw.get("magnify", True)),
         "magnify_scale": round(clamp_float(raw.get("magnify_scale"), 1.0, 1.8, 1.35), 2),
         "running_dots": bool(raw.get("running_dots", True)),
+        "show_clients": bool(raw.get("show_clients", True)),
         "items": items,
     }
 
