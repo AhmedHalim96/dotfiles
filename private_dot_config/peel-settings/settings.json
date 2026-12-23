@@ -99,7 +99,7 @@
     "monitor": "auto",
     "icon_size": 48,
     "autohide": true,
-    "reveal_delay": 0.4,
+    "reveal_delay": 0.3,
     "hide_delay": 1.5,
     "reveal_zone": 1,
     "opacity": 0.88,
@@ -221,6 +221,52 @@
     },
     "limine": {
       "enabled": true
+    }
+  },
+  "commands": {
+    "screenshot": {
+      "save_dir": "~/Pictures/Screenshots",
+      "edit": true,
+      "notify": true,
+      "clipboard": true,
+      "delay": 0,
+      "format": "png",
+      "grim_cmd": "grim",
+      "region_cmd": "slurp -d",
+      "freeze_cmd": "wayfreeze",
+      "window_info_cmd": "mmsg get focusing-client",
+      "editor_cmd": "satty --filename {input} --output-filename {output} --actions-on-enter save-to-file --early-exit",
+      "editor_writes_output": true,
+      "clipboard_copy_cmd": "wl-copy --type {mime}",
+      "clipboard_paste_once_flag": "--paste-once",
+      "notify_cmd": "notify-send --app-name {app} --urgency normal --icon {icon}",
+      "imagemagick_cmd": "convert {input} {output}"
+    },
+    "notify": {
+      "dedupe_window": 1.0,
+      "default_urgency": "normal",
+      "default_app_name": "",
+      "default_icon": ""
+    },
+    "record": {
+      "save_dir": "",
+      "container": "mkv",
+      "codec": "libx264rgb",
+      "preset": "fast",
+      "crf": 18,
+      "audio": true,
+      "audio_source": ""
+    },
+    "bin": {
+      "scripts_dir": "~/.local/bin",
+      "editor": "",
+      "shebang": "#!/usr/bin/env bash"
+    },
+    "desktop": {
+      "applications_dir": "~/.local/share/applications",
+      "editor": "",
+      "categories": "Utility;",
+      "terminal": false
     }
   },
   "wallpaper": {
