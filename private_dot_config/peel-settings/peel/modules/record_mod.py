@@ -10,9 +10,23 @@ from peel.config import load_config
 
 DEFAULT_SAVE_DIR = ""
 DEFAULT_CONTAINER = "mkv"
-DEFAULT_CODEC = "libx264rgb"
+DEFAULT_CODEC = "libx264"
 DEFAULT_PRESET = "fast"
-DEFAULT_CRF = 18
+DEFAULT_CRF = 22
+DEFAULT_FPS = 0
+DEFAULT_PIXEL_FORMAT = "auto"
+VP9_CPU_USED = {
+    "ultrafast": 8,
+    "superfast": 7,
+    "veryfast": 5,
+    "faster": 4,
+    "fast": 3,
+    "medium": 2,
+    "slow": 1,
+    "slower": 0,
+    "veryslow": 0,
+    "placebo": 0,
+}
 
 
 def _record_config() -> dict:
@@ -57,7 +71,8 @@ def list_monitor_names() -> list[str]:
     return _parse_monitor_names(result.stdout)
 
 
-def _focused_output_from_compositor() -> str | None:
+def focused_monitor() -> str | None:
+    """Return the currently focused output name, if a compositor reports it."""
     probes = []
     if shutil.which("niri"):
         probes.append(("niri", ["niri", "msg", "--json", "focused-output"]))
@@ -92,17 +107,8 @@ def _focused_output_from_compositor() -> str | None:
     return None
 
 
-def detect_active_monitor(candidates: list[str] | None = None) -> str | None:
-    """Return the focused output, falling back to the first connected one."""
-    focused = _focused_output_from_compositor()
-    if focused:
-        return focused
-    names = candidates if candidates is not None else list_monitor_names()
-    return names[0] if names else None
-
-
 def list_monitors() -> str | None:
-    """List monitors with `wf-recorder -L` and choose one to record."""
+    """List monitors with `wf-recorder -L` and prompt for one to record."""
     try:
         result = subprocess.run(
             ["wf-recorder", "-L"], capture_output=True, text=True, check=True
@@ -123,18 +129,17 @@ def list_monitors() -> str | None:
     if len(monitors) == 1:
         return monitors[0]
     if not sys.stdin.isatty():
-        selected = detect_active_monitor(monitors)
-        if selected:
-            print(f"[+] Selected monitor: {selected}")
-        return selected
+        print(
+            "[-] Multiple monitors found. Pass one with --monitor <name> "
+            "when not running interactively (see `wf-recorder -L`)."
+        )
+        return None
     while True:
         try:
             choice = input(f"Select monitor [1-{len(monitors)}]: ").strip()
         except (EOFError, KeyboardInterrupt):
-            selected = detect_active_monitor(monitors)
-            if selected:
-                print(f"\n[+] Selected monitor: {selected}")
-            return selected
+            print("\n[-] Monitor selection cancelled.")
+            return None
         if choice.isdigit() and 1 <= int(choice) <= len(monitors):
             return monitors[int(choice) - 1]
         print("[-] Invalid selection. Please try again.")
@@ -161,13 +166,38 @@ def build_wf_command(
 ) -> list[str]:
     if cfg is None:
         cfg = _record_config()
-    cmd = [
-        "wf-recorder",
-        "-c", str(cfg.get("codec") or DEFAULT_CODEC),
-        "-p", f"crf={cfg.get('crf', DEFAULT_CRF)}",
-        "-p", f"preset={cfg.get('preset') or DEFAULT_PRESET}",
-        "-f", filename,
-    ]
+    codec = str(cfg.get("codec") or DEFAULT_CODEC)
+    preset = str(cfg.get("preset") or DEFAULT_PRESET)
+    crf = cfg.get("crf", DEFAULT_CRF)
+    pixel_format = str(cfg.get("pixel_format") or DEFAULT_PIXEL_FORMAT)
+    try:
+        fps = int(cfg.get("fps") or DEFAULT_FPS)
+    except (TypeError, ValueError):
+        fps = DEFAULT_FPS
+    cmd = ["wf-recorder", "-c", codec]
+    if codec in ("libx264", "libx264rgb", "libx265"):
+        cmd.extend(["-p", f"preset={preset}", "-p", f"crf={crf}"])
+    elif codec == "libvpx-vp9":
+        cpu_used = VP9_CPU_USED.get(preset, 2)
+        cmd.extend(
+            [
+                "-p",
+                f"crf={crf}",
+                "-p",
+                f"cpu-used={cpu_used}",
+                "-p",
+                "b:v=0",
+            ]
+        )
+    elif codec.endswith("_vaapi"):
+        cmd.extend(["-p", f"qp={crf}"])
+    else:
+        cmd.extend(["-p", f"crf={crf}", "-p", f"preset={preset}"])
+    if pixel_format != "auto" and codec in ("libx264", "libx265", "libvpx-vp9"):
+        cmd.extend(["-x", pixel_format])
+    if fps > 0:
+        cmd.extend(["-r", str(fps)])
+    cmd.extend(["-f", filename])
 
     if cfg.get("audio", True):
         audio_source = str(cfg.get("audio_source") or "").strip()
@@ -206,11 +236,11 @@ def start_recording(quick: bool = False, monitor: str | None = None):
     cfg = _record_config()
     default_filename = _default_filename(cfg)
 
-    # -m: Whole monitor mode (explicit name or auto-detected current monitor)
+    # -m: Whole monitor mode (explicit name or picker prompt)
     if monitor is not None:
         target_output = monitor if monitor != "__AUTO__" else list_monitors()
         if not target_output:
-            print("[-] Could not auto-detect active monitor. Pass its name with -m <name> (see `wf-recorder -L`).")
+            print("[-] No monitor selected. Pass one with -m <name> (see `wf-recorder -L`).")
             sys.exit(1)
 
         filename = default_filename if quick else (

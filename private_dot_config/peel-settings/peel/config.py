@@ -57,9 +57,11 @@ DEFAULTS: dict = {
     "record": {
         "save_dir": "",
         "container": "mkv",
-        "codec": "libx264rgb",
+        "codec": "libx264",
         "preset": "fast",
-        "crf": 18,
+        "crf": 22,
+        "fps": 0,
+        "pixel_format": "auto",
         "audio": True,
         "audio_source": "",
     },

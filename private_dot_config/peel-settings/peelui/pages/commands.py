@@ -19,7 +19,7 @@ from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from peel.modules.bin_mod import save_bin_script, script_template  # noqa: E402
 from peel.modules.desk_mod import desktop_content, save_desktop_entry  # noqa: E402
-from peel.modules.record_mod import detect_active_monitor  # noqa: E402
+from peel.modules.record_mod import focused_monitor, list_monitor_names  # noqa: E402
 
 from peelgen.common import CACHE_DIR, atomic_write  # noqa: E402
 from peelgen.generators.commands import peel_commands_config  # noqa: E402
@@ -27,6 +27,7 @@ from peelgen.schema import (  # noqa: E402
     NOTIFY_URGENCIES,
     RECORD_CODECS,
     RECORD_CONTAINERS,
+    RECORD_PIXEL_FORMATS,
     RECORD_PRESETS,
     SCREENSHOT_FORMATS,
 )
@@ -276,7 +277,7 @@ class CommandsPageMixin:
             title="Screen recording",
             description=(
                 "Used by peel record with wf-recorder. Region selects an area "
-                "with slurp, Monitor records the focused output."
+                "with slurp; Monitor asks which output to record."
             ),
         )
         group.add(
@@ -304,8 +305,17 @@ class CommandsPageMixin:
                 "record",
                 "codec",
                 "Video codec",
-                "Passed to wf-recorder with -c",
+                "libx264 is small and compatible; libx264rgb is sharper but much larger",
                 RECORD_CODECS,
+            )
+        )
+        group.add(
+            self._command_dropdown_row(
+                "record",
+                "pixel_format",
+                "Pixel format",
+                "auto lets the encoder choose; yuv444p keeps text sharper at a larger size",
+                RECORD_PIXEL_FORMATS,
             )
         )
         group.add(
@@ -322,12 +332,26 @@ class CommandsPageMixin:
                 "record",
                 "crf",
                 "Quality (CRF)",
-                "Lower values look better and create larger files",
+                "Lower values look better and create larger files; 22-28 is usually plenty",
                 record["crf"],
                 0,
                 51,
                 1,
                 0,
+            )
+        )
+        group.add(
+            self._command_number_row(
+                "record",
+                "fps",
+                "Frame rate (FPS)",
+                "0 records only when the screen updates; set e.g. 60 for constant rate",
+                record.get("fps", 0),
+                0,
+                240,
+                1,
+                0,
+                "fps",
             )
         )
         audio_switch = self._command_switch_row(
@@ -760,12 +784,77 @@ class CommandsPageMixin:
                 return pid
         return None
 
-    def _start_gui_recording(self, monitor: bool):
+    def _open_monitor_dialog(self):
+        monitors = list_monitor_names()
+        if not monitors:
+            self.toast("No monitors detected (is wf-recorder installed?)")
+            return
+        focused = focused_monitor()
+        dialog = Adw.Dialog()
+        dialog.set_title("Choose monitor")
+        dialog.set_content_width(420)
+        dialog.set_content_height(420)
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda *_: dialog.close())
+        header.pack_start(cancel)
+        record = Gtk.Button(label="Record")
+        record.add_css_class("suggested-action")
+        record.set_sensitive(False)
+        header.pack_end(record)
+        toolbar.add_top_bar(header)
+        page = Adw.PreferencesPage()
+        group = Adw.PreferencesGroup(
+            title="Connected monitors",
+            description="Choose which output to record.",
+        )
+        listbox = Gtk.ListBox()
+        listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        listbox.add_css_class("boxed-list")
+        rows: dict[Adw.ActionRow, str] = {}
+        for name in monitors:
+            row = Adw.ActionRow(
+                title=name,
+                subtitle="Focused monitor" if name == focused else "",
+            )
+            row.set_activatable(True)
+            listbox.append(row)
+            rows[row] = name
+        group.add(listbox)
+        page.add(group)
+        toolbar.set_content(page)
+        dialog.set_child(toolbar)
+
+        def start_selected(name):
+            if not name:
+                return
+            dialog.close()
+            self._start_gui_recording(True, name)
+
+        def on_row_selected(_widget, row):
+            record.set_sensitive(row in rows)
+
+        def on_row_activated(_widget, row):
+            start_selected(rows.get(row))
+
+        listbox.connect("row-selected", on_row_selected)
+        listbox.connect("row-activated", on_row_activated)
+        record.connect(
+            "clicked",
+            lambda *_: start_selected(rows.get(listbox.get_selected_row())),
+        )
+        dialog.present(self)
+
+    def _start_gui_recording(self, monitor: bool, target: str | None = None):
         if (
             self._record_proc is not None
             and self._record_proc.poll() is None
         ):
             self.toast("A recording is already active")
+            return
+        if monitor and not target:
+            self._open_monitor_dialog()
             return
         try:
             env = self._preview_command_env()
@@ -773,10 +862,6 @@ class CommandsPageMixin:
             self.toast(f"Could not prepare recording settings: {exc}")
             return
         if monitor:
-            target = detect_active_monitor()
-            if not target:
-                self.toast("Could not detect a monitor for recording")
-                return
             args = ["record", "--quick", "--monitor", target]
         else:
             target = "region"
@@ -1205,7 +1290,7 @@ class CommandsPageMixin:
         for path, row in self.commands_number_rows.items():
             section, key = path.split(".", 1)
             value = row.get_value()
-            if key in ("delay", "crf"):
+            if key in ("delay", "crf", "fps"):
                 value = round(value)
             else:
                 value = round(value, 2)

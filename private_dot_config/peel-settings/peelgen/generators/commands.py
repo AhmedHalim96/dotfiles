@@ -37,6 +37,8 @@ SECTION_KEYS = {
         "codec",
         "preset",
         "crf",
+        "fps",
+        "pixel_format",
         "audio",
         "audio_source",
     ),

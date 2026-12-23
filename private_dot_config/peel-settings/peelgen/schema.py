@@ -96,13 +96,14 @@ SCREENSHOT_FORMATS = ["png", "jpg", "webp"]
 NOTIFY_URGENCIES = ["low", "normal", "critical"]
 RECORD_CONTAINERS = ["mkv", "mp4", "webm"]
 RECORD_CODECS = [
-    "libx264rgb",
     "libx264",
+    "libx264rgb",
     "libx265",
     "libvpx-vp9",
     "h264_vaapi",
     "hevc_vaapi",
 ]
+RECORD_PIXEL_FORMATS = ["auto", "yuv420p", "yuv444p", "yuv420p10le"]
 RECORD_PRESETS = [
     "ultrafast",
     "superfast",
@@ -148,9 +149,11 @@ DEFAULT_COMMANDS = {
     "record": {
         "save_dir": "",
         "container": "mkv",
-        "codec": "libx264rgb",
+        "codec": "libx264",
         "preset": "fast",
-        "crf": 18,
+        "crf": 22,
+        "fps": 0,
+        "pixel_format": "auto",
         "audio": True,
         "audio_source": "",
     },
@@ -584,6 +587,7 @@ def _sanitize_commands(raw: dict) -> dict:
     container = record.get("container")
     codec = record.get("codec")
     preset = record.get("preset")
+    pixel_format = record.get("pixel_format")
 
     return {
         "screenshot": {
@@ -671,6 +675,12 @@ def _sanitize_commands(raw: dict) -> dict:
                 preset if preset in RECORD_PRESETS else record_defaults["preset"]
             ),
             "crf": clamp_int(record.get("crf"), 0, 51, record_defaults["crf"]),
+            "fps": clamp_int(record.get("fps"), 0, 240, record_defaults["fps"]),
+            "pixel_format": (
+                pixel_format
+                if pixel_format in RECORD_PIXEL_FORMATS
+                else record_defaults["pixel_format"]
+            ),
             "audio": bool(record.get("audio", record_defaults["audio"])),
             "audio_source": line(record.get("audio_source"), "", 200),
         },

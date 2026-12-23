@@ -166,9 +166,14 @@ buttons stay in the page header.
   `~/.config/peel/config.toml`: screenshot capture behaviour, save folder,
   format and external command templates; notification dedupe window,
   urgency, app name and icon defaults; recording save folder, container,
-  codec, preset, CRF, audio and audio source; script install folder, editor
-  and shebang; desktop entry applications folder, editor, categories and
-  terminal preference. Each group also has GUI actions that run with the
+  codec, pixel format, preset, CRF, FPS, audio and audio source; script
+  install folder, editor and shebang; desktop entry applications folder,
+  editor, categories and terminal preference. Recording defaults to
+  `libx264` at CRF 22 for much smaller, widely compatible files;
+  `libx264rgb` remains available when maximum color fidelity matters more
+  than file size, and `yuv444p` keeps text sharper than `yuv420p` at a
+  moderate size cost. FPS `0` keeps wf-recorder's update-driven recording;
+  a positive value records at a constant frame rate. Each group also has GUI actions that run with the
   values currently shown in the page and report results in a toast: **Capture**
   opens the screenshot modes, **Notify** sends a test notification, **New
   script** opens a script form (name and contents, installed executable), and
@@ -176,8 +181,9 @@ buttons stay in the page header.
   categories, keywords and terminal preference). The CLI still uses the
   configured editor for `peel bin` and `peel desktop`. **Region** and
   **Monitor** start `wf-recorder` directly without opening a terminal;
-  **Monitor** records the focused output (detected from Niri, Hyprland or Sway,
-  otherwise the first connected output). The
+  **Monitor** opens a monitor picker so you choose which output to record
+  (the focused output is marked, and the CLI prompts when multiple outputs are
+  connected). The
   **Recording status** row shows selection/starting, elapsed recording time,
   the output path, paused/stopping state and the last saved or failed result.
   **Pause** / **Resume** suspends and resumes `wf-recorder` with
