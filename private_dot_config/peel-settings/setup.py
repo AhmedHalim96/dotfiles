@@ -7,7 +7,11 @@ setup(
         include=["peel", "peel.*", "peelgen", "peelgen.*", "peelui", "peelui.*"]
     ),
     py_modules=["gen_config", "wallpaper", "peel_settings"],
-    package_data={"peelgen": ["floorp-page-theme/*"]},
+    package_data={
+        "peelgen": ["floorp-page-theme/*"],
+        "peel.bootstrap": ["data/*.json"],
+        "peelui": ["assets/hicolor/*/apps/*.png"],
+    },
     entry_points={
         "console_scripts": [
             "peel=peel.cli:main",

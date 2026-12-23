@@ -25,4 +25,17 @@ if [[ -f "$REPO_DIR/completions/_peel" ]]; then
     ln -sf "$REPO_DIR/completions/_peel" "$COMP_DIR/_peel"
 fi
 
+echo "==> Installing application icon..."
+ICON_SRC="$REPO_DIR/peelui/assets/hicolor"
+ICON_DEST="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
+if [[ -d "$ICON_SRC" ]]; then
+    while IFS= read -r -d '' icon; do
+        rel="${icon#"$ICON_SRC"/}"
+        install -Dm644 "$icon" "$ICON_DEST/$rel"
+    done < <(find "$ICON_SRC" -type f -name '*.png' -print0)
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t "$ICON_DEST" >/dev/null 2>&1 || true
+    fi
+fi
+
 echo "==> Done. Open Peel Settings with: peel settings"

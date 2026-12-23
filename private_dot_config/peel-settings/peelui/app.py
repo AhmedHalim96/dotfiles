@@ -19,7 +19,7 @@ from gi.repository import Adw, Gio  # noqa: E402
 import gen_config as gen
 import wallpaper as wp
 
-from .common import APP_ID, DEFAULT_SETTINGS
+from .common import APP_ID, DEFAULT_SETTINGS, register_app_icon
 from .eww import (
     acquire_apply_lock,
     eww_binary,
@@ -47,6 +47,7 @@ class PeelSettingsApp(Adw.Application):
         self.window = None
 
     def do_activate(self):
+        register_app_icon()
         if self.window is None:
             self.window = PeelSettingsWindow(self, self.settings_path)
         self.window.present()

@@ -21,6 +21,7 @@ import wallpaper as wp
 from peelgen import bar_runtime
 
 from .common import (
+    APP_ICON_NAME,
     DIRTY_SECTIONS,
     GEN_SCRIPT,
     LAUNCHER,
@@ -73,6 +74,7 @@ class PeelSettingsWindow(
 ):
     def __init__(self, app: Gtk.Application, settings_path: Path):
         super().__init__(application=app, title="Peel Settings")
+        self.set_icon_name(APP_ICON_NAME)
         self.set_default_size(1040, 840)
         self.settings_path = settings_path
         self.presets = self.load_presets()

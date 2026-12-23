@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from peel import __version__
+from peel.bootstrap import BootstrapOptions, SUPPORTED_FAMILIES, run_bootstrap
 from peel.modules.bin_mod import create_bin_script
 from peel.modules.desk_mod import create_desktop_entry
 from peel.modules.doctor_mod import run_doctor
@@ -205,6 +206,107 @@ def build_parser() -> argparse.ArgumentParser:
         help="Capture local dotfiles and push them to the chezmoi repository",
     )
 
+    # `peel bootstrap`
+    bootstrap_parser = subparsers.add_parser(
+        "bootstrap",
+        help=(
+            "Restore packages, dotfiles, Peel and services on a fresh "
+            "Arch, Fedora or Debian system"
+        ),
+    )
+    bootstrap_parser.add_argument(
+        "--distro",
+        default="auto",
+        choices=["auto", *SUPPORTED_FAMILIES],
+        help="Target distro family (default: detect from /etc/os-release)",
+    )
+    bootstrap_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print the commands and plan without changing anything",
+    )
+    bootstrap_parser.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        help="Apply the plan without asking for confirmation",
+    )
+    bootstrap_parser.add_argument(
+        "--dotfiles-url",
+        default=None,
+        help="Git URL of the chezmoi dotfiles repository",
+    )
+    bootstrap_parser.add_argument(
+        "--dotfiles-dir",
+        default=None,
+        help="Chezmoi source/checkout directory (default: ~/.local/share/chezmoi)",
+    )
+    bootstrap_parser.add_argument(
+        "--age-key",
+        default=None,
+        help="chezmoi age identity path (default: ~/.config/chezmoi/key.txt)",
+    )
+    bootstrap_parser.add_argument(
+        "--settings",
+        default=None,
+        help="Path to settings.json (defaults to the Peel Settings checkout)",
+    )
+    bootstrap_parser.add_argument(
+        "--repo-dir",
+        default=None,
+        help="Explicit Peel Settings checkout to install and generate from",
+    )
+    bootstrap_parser.add_argument(
+        "--skip-packages",
+        action="store_true",
+        help="Do not install distro packages",
+    )
+    bootstrap_parser.add_argument(
+        "--skip-foreign",
+        action="store_true",
+        help="Do not install AUR/foreign packages on Arch",
+    )
+    bootstrap_parser.add_argument(
+        "--core-only",
+        action="store_true",
+        help="Install only Peel's built-in core packages, not the dotfiles manifests",
+    )
+    bootstrap_parser.add_argument(
+        "--skip-dotfiles",
+        action="store_true",
+        help="Do not clone or apply the chezmoi dotfiles",
+    )
+    bootstrap_parser.add_argument(
+        "--skip-post-scripts",
+        action="store_true",
+        help="Skip the portable dotfiles post-apply scripts",
+    )
+    bootstrap_parser.add_argument(
+        "--skip-peel",
+        action="store_true",
+        help="Do not install or update the Peel CLI",
+    )
+    bootstrap_parser.add_argument(
+        "--skip-generate",
+        action="store_true",
+        help="Do not regenerate Peel outputs",
+    )
+    bootstrap_parser.add_argument(
+        "--skip-root-helper",
+        action="store_true",
+        help="Do not install the fixed-scope SDDM/Limine root helper",
+    )
+    bootstrap_parser.add_argument(
+        "--skip-services",
+        action="store_true",
+        help="Do not enable systemd user units",
+    )
+    bootstrap_parser.add_argument(
+        "--skip-shell",
+        action="store_true",
+        help="Do not change the login shell to zsh",
+    )
+
     # `peel bin`
     bin_parser = subparsers.add_parser(
         "bin", help="Create and install a new script in the configured folder"
@@ -314,6 +416,33 @@ def main(argv: list[str] | None = None) -> int:
             fix_id=args.fix_id,
             sync_chezmoi_from=args.sync_chezmoi_from,
             sync_chezmoi_to=args.sync_chezmoi_to,
+        )
+    if args.command == "bootstrap":
+        return run_bootstrap(
+            BootstrapOptions(
+                distro=args.distro,
+                dotfiles_url=args.dotfiles_url,
+                dotfiles_dir=(
+                    Path(args.dotfiles_dir) if args.dotfiles_dir else None
+                ),
+                age_key=Path(args.age_key) if args.age_key else None,
+                settings_path=(
+                    Path(args.settings) if args.settings else None
+                ),
+                repo_dir=Path(args.repo_dir) if args.repo_dir else None,
+                dry_run=args.dry_run,
+                assume_yes=args.yes,
+                skip_packages=args.skip_packages,
+                skip_foreign=args.skip_foreign,
+                core_only=args.core_only,
+                skip_dotfiles=args.skip_dotfiles,
+                skip_post_scripts=args.skip_post_scripts,
+                skip_peel=args.skip_peel,
+                skip_generate=args.skip_generate,
+                skip_root_helper=args.skip_root_helper,
+                skip_services=args.skip_services,
+                skip_shell=args.skip_shell,
+            )
         )
     if args.command == "bin":
         create_bin_script(name=args.name)

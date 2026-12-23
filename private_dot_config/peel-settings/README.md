@@ -57,6 +57,8 @@ peel doctor            # read-only health checks; exits non-zero on errors
 peel doctor --json     # machine-readable report
 peel doctor --category services
 peel doctor --fix-safe # apply allowlisted safe fixes, then recheck
+peel bootstrap --dry-run # preview restoring a fresh Arch/Fedora/Debian machine
+peel bootstrap         # install packages, dotfiles, Peel, services and shell setup
 ```
 
 It also appears in the application menu as **Peel Settings**.
@@ -77,7 +79,7 @@ Install or refresh the CLI from this checkout:
 
 ```sh
 pipx install --editable ~/.config/peel-settings --force
-# or run the installer, which also links the completion:
+# or run the installer, which also links the completion and app icon:
 ~/.config/peel-settings/install.sh
 ```
 
@@ -87,27 +89,123 @@ and `peel wallpaper` route to the project's entry points so both stay wired
 to the same checkout. `peel doctor` runs its read-only checks from the pipx
 environment too and delegates GTK-dependent validation to the system Python.
 
+## Restore a new system (`peel bootstrap`)
+
+`peel bootstrap` rebuilds a machine from the same sources this project already
+uses: the chezmoi dotfiles repository, its package manifests, `settings.json`
+and Peel's generator. It supports the **Arch**, **Fedora** and **Debian**
+families (detected from `/etc/os-release`, or overridden with `--distro`).
+
+On a fresh machine without Peel installed yet, clone the dotfiles and run the
+stdlib-only bootstrap module directly from the checkout inside them:
+
+```sh
+git clone https://github.com/AhmedHalim96/dotfiles.git ~/.local/share/chezmoi
+PYTHONPATH=~/.local/share/chezmoi/private_dot_config/peel-settings \
+  python3 -m peel bootstrap --dry-run
+# Re-run without --dry-run (and add --yes for an unattended run) when ready:
+PYTHONPATH=~/.local/share/chezmoi/private_dot_config/peel-settings \
+  python3 -m peel bootstrap
+```
+
+Once Peel is installed, use `peel bootstrap --dry-run` / `peel bootstrap`.
+Always run it as your normal user; `sudo` is used only for package and system
+steps. It is safe to re-run.
+
+Before the encrypted dotfiles can be applied, restore the chezmoi age identity
+to `~/.config/chezmoi/key.txt` (mode `600`) from the Bitwarden secure note
+`chezmoi age key`. Bootstrap checks the key and fixes its permissions; it stops
+with instructions before applying if encrypted files exist without the key.
+
+Stages performed:
+
+1. **Base tools** — installs missing `git`, `age` and `chezmoi` with the
+   distro's package manager.
+2. **Dotfiles checkout** — reuses `~/.local/share/chezmoi` when it already
+   looks like the dotfiles repository, otherwise clones `--dotfiles-url`.
+3. **Packages** — installs Peel's built-in core set plus the dotfiles package
+   lists. On Arch it uses `.repo/packages/native.txt` with `pacman`, builds
+   `yay-bin` from the AUR if needed, and installs `foreign.txt` with `yay`
+   (including `eww` and `sddm-astronaut-theme`). On Fedora/Debian it maps the
+   Arch manifests through `peel/bootstrap/data/arch.json`,
+   `fedora.json` and `debian.json` to `dnf`/`apt` names, preferring
+   `.repo/packages/fedora.txt` or `debian.txt` if the
+   dotfiles later add them. Unavailable apt packages are skipped, and Arch
+   packages with no mapping are written to
+   `~/.local/state/peel-bootstrap/unmapped-<family>.txt`; packages that need a
+   manual/source build (`eww`, `mangowm`, `matugen`, `gtklock`, `limine`,
+   `sddm-astronaut-theme`) are listed separately.
+4. **Apply dotfiles** — writes `~/.config/chezmoi/chezmoi.json` only when no
+   chezmoi config exists (deriving the age recipient from the identity), then
+   runs `chezmoi apply --keep-going --exclude=scripts`. Arch-only dotfiles
+   scripts are deliberately not executed on other distros.
+5. **Portable post-apply steps** — runs the distro-agnostic dotfiles scripts
+   (Python tools, `~/.local/bin` symlinks, MIME defaults) and refreshes
+   `fc-cache`; if the Peel install is skipped, the Python-tools script is
+   skipped with a note because it also installs non-Peel tools.
+6. **Peel CLI** — `pipx install --editable` from the applied checkout and links
+   the Zsh completion.
+7. **Generate outputs** — runs `gen_config.py --skip-hooks --no-system-commit`
+   from the live checkout with the system Python.
+8. **Root helper** — runs `system/install-root-helper.sh` with `sudo` for the
+   fixed-scope SDDM/Limine/systemd integration (warns if `sddm-astronaut-theme`
+   is missing).
+9. **User services** — reloads systemd user units and enables the units that
+   exist. The bar unit follows `settings.json`: `eww-bar.service` for the
+   default eww runtime, `peel-bar.service` when `bar.runtime` is `gtk`; the GTK
+   bar remains optional and switching stays reversible.
+10. **Login shell** — changes the login shell to `zsh` with `chsh` when needed.
+
+Useful flags: `--distro auto|arch|fedora|debian`, `--dry-run`, `-y`/`--yes`,
+`--dotfiles-url`, `--dotfiles-dir`, `--age-key`, `--settings`,
+`--repo-dir`, `--skip-packages`, `--skip-foreign`, `--core-only`,
+`--skip-dotfiles`, `--skip-post-scripts`, `--skip-peel`, `--skip-generate`,
+`--skip-root-helper`, `--skip-services` and `--skip-shell`. `--dry-run` prints
+every command without changing the machine. Bootstrap never commits, never
+rewrites an existing chezmoi config, and does not delete unrelated files.
+
+`peel doctor` package install hints also follow the detected distro family
+(`pacman`, `dnf` or `apt`) wherever it suggests installing missing tools.
+
 ## Code layout
 
 `gen_config.py` and `peel_settings.py` are thin entry points that keep the
 existing commands and imports working. The implementation is split by concern:
 
 - `peel/cli.py` and `peel/modules/` — the unified `peel` CLI (`settings`, `ui`,
-  `generate`, `doctor`, `wallpaper`, `screenshot`, `notify`, `record`, `bin`,
-  `desktop`) and its command modules. `peel/config.py` loads
-  `~/.config/peel/config.toml` with defaults and a legacy `screenshot.toml`
-  fallback.
+  `generate`, `doctor`, `bootstrap`, `wallpaper`, `screenshot`, `notify`,
+  `record`, `bin`, `desktop`) and its command modules.
+  `peel/config.py` loads `~/.config/peel/config.toml` with defaults and a
+  legacy `screenshot.toml` fallback.
+- `peel/bootstrap/` — the stdlib-only cross-distro bootstrap:
+  - `distro.py` — `/etc/os-release` parsing and family detection.
+  - `runner.py` — visible or dry-run subprocess wrapper.
+  - `package_plan.py` — manifest reading, package-plan resolution, install
+    hints and `PACKAGE_DATA` loading; `package_install.py` — pacman/dnf/apt
+    and AUR installers.
+  - `data/meta.json` plus one editable file per family (`arch.json`,
+    `fedora.json`, `debian.json`) for core sets and Arch→Fedora/Debian
+    mappings.
+  - `models.py` — `BootstrapOptions`, `BootstrapReport`, `BootstrapAbort`.
+  - `context.py` — shared run state, output helpers and preparation/preview.
+  - `stages/` — one module per area: `packages.py` (base tools, package
+    install), `dotfiles.py` (clone, age key, chezmoi apply, post-apply
+    scripts), `peel.py` (pipx install, generation) and `system.py` (root
+    helper, user units, login shell).
+  - `engine.py` — stage ordering and summary; `core.py` — thin compatibility
+    facade re-exporting the public bootstrap API.
 - `completions/_peel` — Zsh completion for every `peel` subcommand and option.
 - `setup.py` and `install.sh` — editable pipx packaging and installer.
 - `peelgen/modules.py` — the shared bar-module catalog, default per-monitor
   layouts and layout validation helpers.
-- `peelgen/schema.py` — defaults, target directories, Floorp resolution and the
-  settings sanitizer.
+- `peelgen/schema/` — defaults (`defaults.py`), target directories and Floorp
+  resolution (`targets.py`) and the settings sanitizer (`sanitize.py`).
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
   `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `floorp`, `copyq`,
   `swaync`, `gtklock`, `gtk`, `sddm`, `limine`, `dock`, `commands`, `bar_gtk`),
   plus `floorp_ext` for packaging and registering the local page-theme
-  extension.
+  extension. `bar_gtk/` is a package split into `config.py`, `style.py`,
+  `popup/` sections and `service.py`.
 - `peelgen/dock_entries.py` — freedesktop `.desktop` entry parser shared by the
   dock daemon and for resolving installed applications and their icons.
 - `peel-dock/peel_dock.py` — executable entry point for the GTK3 +
@@ -130,12 +228,15 @@ existing commands and imports working. The implementation is split by concern:
 - `peelgen/bar_runtime.py` — stdlib-only service lifecycle helpers for the
   experimental GTK bar and the eww/GTK runtime switch.
 - `peelbar/` — experimental native GTK4 layer-shell bar: per-monitor surface,
-  generated palette, clock, ready marker, status probes (`status.py`), shared
-  overlay popups (`popups.py`) and the ported quick-settings panel
-  (`control_center.py`).
-- `peelgen/health.py` — the GTK-free health-check model shared by `peel doctor`
+  generated palette, clock, ready marker, status probes (`status/`, split by
+  Wi-Fi, Bluetooth, audio, battery, MPRIS, layouts and the background monitor),
+  shared overlay popups (`popups.py`) and the ported quick-settings panel
+  (`control_center/`, assembled from bar/widgets/panel/actions mixins plus
+  `pages/`).
+- `peelgen/health/` — the GTK-free health-check model shared by `peel doctor`
   and the System page: runtime/config/service/system/environment/font/dotfile
-  checks, allowlisted fixes and JSON-ready result models.
+  checks (`checks/`), allowlisted fixes (`fixes/`), result models and a
+  patch-compatible package facade.
 - `peelgen/cli.py` — the generator command line.
 - `peelui/eww.py` — bar process control, revisions, windows and apply lock.
 - `peelui/integrations/` — bindings split by domain: Mango/Strata/SwayNC
@@ -151,6 +252,9 @@ existing commands and imports working. The implementation is split by concern:
 - `peelui/pages/` — one mixin per page (`bar`, `mango`, `apps`, `commands`,
   `dock`, `wallpaper`, `system`) with its `build_*`, `populate_*` and
   `collect_*` methods.
+- `peelui/assets/hicolor/` — the Peel Settings application icon in standard
+  freedesktop sizes; `peelui/common.py` exposes it to GTK and `install.sh` /
+  `peel bootstrap` install it into the user icon theme.
 - `peelui/window.py` — window shell, populate/collect orchestration and the
   apply pipeline.
 - `peelui/app.py` — application object, wallpaper sync worker and CLI.
@@ -236,7 +340,7 @@ and reports exactly which targets were updated.
 
 ## Health checks (System page and `peel doctor`)
 
-`peelgen/health.py` is the shared, GTK-free implementation behind both the
+`peelgen/health/` is the shared, GTK-free implementation behind both the
 System page and `peel doctor`. Checks are read-only by default, tolerate missing
 tools and report `ok`, `warn`, `error` or `unknown`. Categories are `runtime`,
 `config`, `services`, `system`, `environment`, `fonts` and `dotfiles`.
@@ -537,7 +641,7 @@ and dispatch `mmsg dispatch setlayout,<name>`; and the right-hand status pill
 opens the ported control center with Home, Wi-Fi, Bluetooth, Sound, Brightness,
 Battery, Notifications and Power pages plus the MPRIS now-playing card. Popups
 live on the compositor overlay layer with a full-screen outside-click closer
-and close on `Escape`. Status comes from stdlib probes in `peelbar/status.py`
+and close on `Escape`. Status comes from stdlib probes in `peelbar/status/`
 so the parsers stay testable without a display.
 
 The GTK bar is still experimental: the system tray (`StatusNotifier`) is not

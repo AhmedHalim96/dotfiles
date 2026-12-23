@@ -17,6 +17,7 @@ _peel() {
                 'ui:Open the Peel Settings GTK app (alias of settings)'
                 'generate:Regenerate Peel Settings generated files'
                 'doctor:Diagnose Peel and system health, with optional safe fixes'
+                'bootstrap:Restore packages, dotfiles and Peel on a fresh system'
                 'wallpaper:Sync the palette from the current Variety wallpaper'
                 'bin:Create and install a new script in the configured folder'
                 'desktop:Generate a .desktop file interactively'
@@ -56,6 +57,28 @@ _peel() {
                         '--fix-id[Apply one allowlisted fix id]:fix id:(fix_create_dirs fix_services fix_age_key_perms fix_regenerate fix_chezmoi_from_repo fix_chezmoi_to_repo)' \
                         '--sync-chezmoi-from[Pull and apply dotfiles from the chezmoi repo]' \
                         '--sync-chezmoi-to[Capture local dotfiles and push to the chezmoi repo]'
+                    ;;
+                bootstrap)
+                    _arguments \
+                        '--distro[Target distro family]:family:(auto arch fedora debian)' \
+                        '--dry-run[Print the plan and commands without changing anything]' \
+                        '-y[Apply without asking for confirmation]' \
+                        '--yes[Apply without asking for confirmation]' \
+                        '--dotfiles-url[Git URL of the chezmoi dotfiles repository]:url:' \
+                        '--dotfiles-dir[Chezmoi source directory]:dir:_files -/' \
+                        '--age-key[chezmoi age identity file]:file:_files' \
+                        '--settings[Path to settings.json]:file:_files' \
+                        '--repo-dir[Peel Settings checkout]:dir:_files -/' \
+                        '--skip-packages[Do not install distro packages]' \
+                        '--skip-foreign[Do not install AUR/foreign packages on Arch]' \
+                        '--core-only[Install only the built-in core packages]' \
+                        '--skip-dotfiles[Do not clone or apply dotfiles]' \
+                        '--skip-post-scripts[Skip portable post-apply scripts]' \
+                        '--skip-peel[Do not install or update the Peel CLI]' \
+                        '--skip-generate[Do not regenerate Peel outputs]' \
+                        '--skip-root-helper[Do not install the root helper]' \
+                        '--skip-services[Do not enable user units]' \
+                        '--skip-shell[Do not change the login shell]'
                     ;;
                 bin)
                     if [[ -d "scripts" ]]; then
