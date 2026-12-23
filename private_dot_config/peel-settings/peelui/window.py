@@ -54,6 +54,7 @@ from .pages import (
     CommandsPageMixin,
     DockPageMixin,
     MangoPageMixin,
+    SystemPageMixin,
     WallpaperPageMixin,
 )
 from .widgets import ColorRow, NumberRow, TextRow
@@ -66,6 +67,7 @@ class PeelSettingsWindow(
     CommandsPageMixin,
     DockPageMixin,
     WallpaperPageMixin,
+    SystemPageMixin,
     Adw.ApplicationWindow,
 ):
     def __init__(self, app: Gtk.Application, settings_path: Path):
@@ -168,6 +170,12 @@ class PeelSettingsWindow(
                 "preferences-desktop-wallpaper-symbolic",
                 self.build_wallpaper_page,
             ),
+            (
+                "system",
+                "System",
+                "view-list-symbolic",
+                self.build_system_page,
+            ),
         )
         self._page_titles = {name: title for name, title, _, _ in pages}
         for name, title, icon_name, builder in pages:
@@ -196,9 +204,9 @@ class PeelSettingsWindow(
         self.apply_button.connect("clicked", self.on_apply)
         content_header.pack_end(self.apply_button)
 
-        reset_button = Gtk.Button(label="Reset")
-        reset_button.connect("clicked", self.on_reset)
-        content_header.pack_start(reset_button)
+        self.reset_button = Gtk.Button(label="Reset")
+        self.reset_button.connect("clicked", self.on_reset)
+        content_header.pack_start(self.reset_button)
 
         content_toolbar = Adw.ToolbarView()
         content_toolbar.add_top_bar(content_header)
@@ -242,6 +250,9 @@ class PeelSettingsWindow(
         title = self._page_titles.get(name, "Peel Settings")
         self.page_title.set_title(title)
         self.content_page.set_title(title)
+        settings_page = name != "system"
+        self.apply_button.set_visible(settings_page)
+        self.reset_button.set_visible(settings_page)
 
     def make_page(self, groups) -> Gtk.ScrolledWindow:
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
@@ -584,6 +595,8 @@ class PeelSettingsWindow(
             self.settings = gen.load_settings(self.settings_path)
             self.saved_text = json.dumps(self.settings, indent=2) + "\n"
             self.populate(self.settings)
+            if hasattr(self, "refresh_system_checks"):
+                self.refresh_system_checks()
         else:
             self.apply_button.add_css_class("suggested-action")
         self.toast(message)

@@ -16,6 +16,7 @@ _peel() {
                 'settings:Open the Peel Settings GTK app'
                 'ui:Open the Peel Settings GTK app (alias of settings)'
                 'generate:Regenerate Peel Settings generated files'
+                'doctor:Diagnose Peel and system health, with optional safe fixes'
                 'wallpaper:Sync the palette from the current Variety wallpaper'
                 'bin:Create and install a new script in the configured folder'
                 'desktop:Generate a .desktop file interactively'
@@ -45,6 +46,14 @@ _peel() {
                         '--print-settings[Print sanitized settings as JSON]' \
                         '--skip-hooks[Write files without touching hand-written includes]' \
                         '--no-system-commit[Stage SDDM/Limine files without signalling the root helper]'
+                    ;;
+                doctor)
+                    _arguments \
+                        '--settings[Path to settings.json]:file:_files' \
+                        '--json[Print the health report as JSON]' \
+                        '--category[Only show checks in one category]:category:(runtime config services system environment fonts dotfiles)' \
+                        '--fix-safe[Apply all safe fixes, re-check, and print the result]' \
+                        '--fix-id[Apply one allowlisted fix id]:fix id:(fix_create_dirs fix_services fix_age_key_perms fix_regenerate)'
                     ;;
                 bin)
                     if [[ -d "scripts" ]]; then

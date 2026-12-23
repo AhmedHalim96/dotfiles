@@ -12,9 +12,11 @@ from pathlib import Path
 from peel import __version__
 from peel.modules.bin_mod import create_bin_script
 from peel.modules.desk_mod import create_desktop_entry
+from peel.modules.doctor_mod import run_doctor
 from peel.modules.notify_mod import send_notification
 from peel.modules.record_mod import start_recording
 from peel.modules.screenshot_mod import MODES, handle_screenshot
+from peelgen import health
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SETTINGS_SCRIPT = PROJECT_ROOT / "peel_settings.py"
@@ -159,6 +161,40 @@ def build_parser() -> argparse.ArgumentParser:
         help="Stage SDDM/Limine files without signalling the root sync helper",
     )
 
+    # `peel doctor`
+    doctor_parser = subparsers.add_parser(
+        "doctor",
+        help="Diagnose Peel and system health, with optional safe fixes",
+    )
+    doctor_parser.add_argument(
+        "--settings",
+        default=None,
+        help="Path to settings.json (defaults to Peel Settings' own file)",
+    )
+    doctor_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Print the health report as JSON",
+    )
+    doctor_parser.add_argument(
+        "--category",
+        default=None,
+        choices=health.CATEGORY_ORDER,
+        help="Only show checks in one category",
+    )
+    doctor_parser.add_argument(
+        "--fix-safe",
+        action="store_true",
+        help="Apply all safe fixes, re-run checks, and print the result",
+    )
+    doctor_parser.add_argument(
+        "--fix-id",
+        default=None,
+        metavar="ID",
+        help="Apply one allowlisted fix by id",
+    )
+
     # `peel bin`
     bin_parser = subparsers.add_parser(
         "bin", help="Create and install a new script in the configured folder"
@@ -259,6 +295,14 @@ def main(argv: list[str] | None = None) -> int:
         return _run_settings(args.settings, True)
     if args.command == "generate":
         return _generate(args)
+    if args.command == "doctor":
+        return run_doctor(
+            args.settings,
+            as_json=args.as_json,
+            category=args.category,
+            fix_safe=args.fix_safe,
+            fix_id=args.fix_id,
+        )
     if args.command == "bin":
         create_bin_script(name=args.name)
     elif args.command == "desktop":

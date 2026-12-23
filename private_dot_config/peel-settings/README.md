@@ -53,6 +53,10 @@ peel settings          # open the GTK app (alias: peel ui)
 peel-settings          # same app via the launcher/desktop entry point
 peel generate          # regenerate all fragments from settings.json
 peel wallpaper         # recolour from the current Variety wallpaper
+peel doctor            # read-only health checks; exits non-zero on errors
+peel doctor --json     # machine-readable report
+peel doctor --category services
+peel doctor --fix-safe # apply allowlisted safe fixes, then recheck
 ```
 
 It also appears in the application menu as **Peel Settings**.
@@ -80,7 +84,8 @@ pipx install --editable ~/.config/peel-settings --force
 The GTK app runs with the system Python (which provides GTK 4/libadwaita),
 while `peel` runs from its pipx environment. `peel settings`, `peel generate`
 and `peel wallpaper` route to the project's entry points so both stay wired
-to the same checkout.
+to the same checkout. `peel doctor` runs its read-only checks from the pipx
+environment too and delegates GTK-dependent validation to the system Python.
 
 ## Code layout
 
@@ -88,9 +93,10 @@ to the same checkout.
 existing commands and imports working. The implementation is split by concern:
 
 - `peel/cli.py` and `peel/modules/` — the unified `peel` CLI (`settings`, `ui`,
-  `generate`, `wallpaper`, `screenshot`, `notify`, `record`, `bin`, `desktop`)
-  and its command modules. `peel/config.py` loads `~/.config/peel/config.toml`
-  with defaults and a legacy `screenshot.toml` fallback.
+  `generate`, `doctor`, `wallpaper`, `screenshot`, `notify`, `record`, `bin`,
+  `desktop`) and its command modules. `peel/config.py` loads
+  `~/.config/peel/config.toml` with defaults and a legacy `screenshot.toml`
+  fallback.
 - `completions/_peel` — Zsh completion for every `peel` subcommand and option.
 - `setup.py` and `install.sh` — editable pipx packaging and installer.
 - `peelgen/modules.py` — the shared bar-module catalog, default per-monitor
@@ -120,6 +126,9 @@ existing commands and imports working. The implementation is split by concern:
 - `peelgen/common.py` — shared paths and colour/number helpers.
 - `peelgen/outputs.py` — generated paths, backups, hand-written hooks and the
   write pipeline.
+- `peelgen/health.py` — the GTK-free health-check model shared by `peel doctor`
+  and the System page: runtime/config/service/system/environment/font/dotfile
+  checks, allowlisted fixes and JSON-ready result models.
 - `peelgen/cli.py` — the generator command line.
 - `peelui/eww.py` — bar process control, revisions, windows and apply lock.
 - `peelui/integrations/` — bindings split by domain: Mango/Strata/SwayNC
@@ -133,10 +142,13 @@ existing commands and imports working. The implementation is split by concern:
   and the `peel-system-sync` systemd units.
 - `peelui/widgets.py` — reusable colour/number/text/dropdown rows.
 - `peelui/pages/` — one mixin per page (`bar`, `mango`, `apps`, `commands`,
-  `dock`, `wallpaper`) with its `build_*`, `populate_*` and `collect_*` methods.
+  `dock`, `wallpaper`, `system`) with its `build_*`, `populate_*` and
+  `collect_*` methods.
 - `peelui/window.py` — window shell, populate/collect orchestration and the
   apply pipeline.
 - `peelui/app.py` — application object, wallpaper sync worker and CLI.
+- `tests/` — stdlib `unittest` coverage for the health model, fixes, CLI
+  options/JSON/exit codes and the validation subprocess bridge.
 
 ## Pages
 
@@ -203,9 +215,45 @@ buttons stay in the page header.
 - **Wallpaper** — the current Variety wallpaper with a preview, a one-click
   *Use wallpaper colors* action, matugen scheme/mode/source-color pickers and
   the automatic-sync switch.
+- **System** — a read-only health dashboard with a status banner, **Recheck**
+  button and expandable rows grouped by category (Runtime, Config/outputs,
+  User services, System integration, Environment, Fonts and Dotfiles).
+  Checks run on a background thread and render on the GTK main loop. Allowlisted
+  safe fixes run from their row (with confirmation for regenerate fixes) and
+  re-run checks; root/manual actions expose a **Copy command** button instead of
+  executing. The page does not edit settings, so Apply and Reset are hidden
+  while it is visible.
 
 One **Apply** button at the top of the window applies every dirty page at once
 and reports exactly which targets were updated.
+
+## Health checks (System page and `peel doctor`)
+
+`peelgen/health.py` is the shared, GTK-free implementation behind both the
+System page and `peel doctor`. Checks are read-only by default, tolerate missing
+tools and report `ok`, `warn`, `error` or `unknown`. Categories are `runtime`,
+`config`, `services`, `system`, `environment`, `fonts` and `dotfiles`.
+
+`peel doctor` supports `--json`, `--category`, `--fix-safe` and `--fix-id` and
+exits non-zero when errors remain or a fix fails. `--fix-safe` only runs fixes
+marked `safe` in the selected category (or all categories), then re-runs the
+checks. The current fix registry is:
+
+- `fix_create_dirs` (`safe`) — create missing Peel config/runtime directories.
+- `fix_services` (`safe`) — reload user units, enable and start expected
+  services such as `eww-bar.service`, `peel-dock.service`, `peel-lock.service`
+  and `peel-wallpaper.path`.
+- `fix_age_key_perms` (`safe`) — restrict `~/.config/chezmoi/key.txt` to mode
+  `600`.
+- `fix_regenerate` (`needs_apply`) — run the generator to refresh mismatched or
+  missing outputs and stage the system manifest; in the GUI this asks for
+  confirmation.
+
+Root-required or manual actions (installing packages, the root sync helper,
+restoring a missing age key, repairing permissions during system sync, etc.)
+only print or copy a command. Dotfiles integration in this first milestone is
+summary-only: the checks report the chezmoi source tree, `chezmoi status`
+differences and age-key permissions, but do not yet sync or fix dotfiles.
 
 ## How applying works
 
@@ -521,8 +569,14 @@ peel generate --print-settings        # show the sanitized settings
 peel generate --restore-backup        # restore the last generated backup
 peel generate --skip-hooks            # write files without touching includes
 peel wallpaper                        # recolour from the current wallpaper
+peel doctor                           # group health report
+peel doctor --json                    # JSON report for scripts
+peel doctor --category services       # limit the report to one category
+peel doctor --fix-safe                # apply allowlisted safe fixes, recheck
+peel doctor --fix-id fix_services     # run one allowlisted fix by id
 ./gen_config.py                       # equivalent direct entry points
 peel-settings --sync-wallpaper
+python3 -m unittest discover -s tests -v  # run the health/doctor tests
 ```
 
 ## Presets

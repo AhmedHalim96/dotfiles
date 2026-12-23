@@ -4,6 +4,7 @@ from .bar import BarPageMixin
 from .commands import CommandsPageMixin
 from .dock import DockPageMixin
 from .mango import MangoPageMixin
+from .system import SystemPageMixin
 from .wallpaper import WallpaperPageMixin
 
 __all__ = [
@@ -12,5 +13,6 @@ __all__ = [
     "CommandsPageMixin",
     "DockPageMixin",
     "MangoPageMixin",
+    "SystemPageMixin",
     "WallpaperPageMixin",
 ]
