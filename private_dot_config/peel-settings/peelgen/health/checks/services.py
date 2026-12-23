@@ -1,0 +1,314 @@
+"""Systemd user service and timer health checks."""
+
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+
+from ..common import run_tool
+from ..context import _last_line
+from ..models import CheckResult, _Context, _ExpectedUnit, _check
+from ...schema import TargetDirs
+
+
+def _expected_units(settings: dict, dirs: TargetDirs) -> list[_ExpectedUnit]:
+    runtime = ((settings.get("bar") or {}).get("runtime") or "eww")
+    if runtime == "gtk":
+        units = [
+            _ExpectedUnit(
+                name="peel-bar.service",
+                unit_path=dirs.systemd_user / "peel-bar.service",
+                title="GTK bar service",
+                description="Generated unit that runs the experimental GTK bar",
+            )
+        ]
+    else:
+        units = [
+            _ExpectedUnit(
+                name="eww-bar.service",
+                unit_path=dirs.systemd_user / "eww-bar.service",
+                title="EWW bar service",
+                description="Hand-written unit that supervises eww and the bar",
+            )
+        ]
+    if settings["dock"]["enabled"]:
+        units.append(
+            _ExpectedUnit(
+                name="peel-dock.service",
+                unit_path=dirs.systemd_user / "peel-dock.service",
+                title="Peel dock service",
+                description="Runs the multi-monitor Peel dock",
+            )
+        )
+    if settings["apps"]["gtklock"]["enabled"]:
+        units.append(
+            _ExpectedUnit(
+                name="peel-lock.service",
+                unit_path=dirs.systemd_user / "peel-lock.service",
+                title="Lock bridge service",
+                description="Bridges logind Lock to gtklock",
+            )
+        )
+    if settings["wallpaper"]["auto_sync"]:
+        units.append(
+            _ExpectedUnit(
+                name="peel-wallpaper.path",
+                unit_path=dirs.systemd_user / "peel-wallpaper.path",
+                title="Wallpaper sync watcher",
+                description="Watches Variety wallpaper changes",
+                companion=dirs.systemd_user / "peel-wallpaper.service",
+            )
+        )
+    return units
+
+def _unit_state(
+    systemctl: str, unit: str
+) -> tuple[dict[str, str] | None, str]:
+    result = run_tool(
+        [
+            systemctl,
+            "--user",
+            "show",
+            "-p",
+            "LoadState",
+            "-p",
+            "ActiveState",
+            "-p",
+            "SubState",
+            "-p",
+            "UnitFileState",
+            unit,
+        ],
+        timeout=8,
+    )
+    if result is None:
+        return None, "systemctl did not respond"
+    if result.returncode != 0:
+        return None, _last_line(result.stderr or result.stdout) or "systemctl show failed"
+    state: dict[str, str] = {}
+    for line in result.stdout.splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            state[key.strip()] = value.strip()
+    if not state:
+        return None, "systemctl returned no state"
+    return state, ""
+
+def _unit_slug(name: str) -> str:
+    if name.endswith(".service"):
+        return name[: -len(".service")]
+    if name.endswith(".path"):
+        return name[: -len(".path")]
+    return name
+
+def _service_checks(ctx: _Context) -> list[CheckResult]:
+    systemctl = shutil.which("systemctl")
+    results: list[CheckResult] = []
+    if not systemctl:
+        results.append(
+            _check(
+                "services.systemd",
+                "services",
+                "systemd user manager",
+                "systemctl was not found on PATH",
+                "unknown",
+                detail="User services cannot be inspected without systemctl.",
+            )
+        )
+    else:
+        result = run_tool([systemctl, "--user", "is-system-running"], timeout=6)
+        if result is None:
+            results.append(
+                _check(
+                    "services.systemd",
+                    "services",
+                    "systemd user manager",
+                    "systemd user manager did not respond",
+                    "unknown",
+                    detail="systemctl --user is-system-running timed out",
+                )
+            )
+        else:
+            state = (result.stdout or "").strip()
+            if result.returncode == 0 and state == "running":
+                results.append(
+                    _check(
+                        "services.systemd",
+                        "services",
+                        "systemd user manager",
+                        "systemd user manager is running",
+                    )
+                )
+            elif state == "degraded":
+                failed = _failed_user_units(systemctl)
+                detail = "systemctl --user is-system-running reported degraded"
+                if failed:
+                    detail += "\nFailed: " + ", ".join(failed)
+                results.append(
+                    _check(
+                        "services.systemd",
+                        "services",
+                        "systemd user manager",
+                        "systemd user manager is degraded",
+                        "warn",
+                        detail=detail,
+                    )
+                )
+            else:
+                detail = _last_line(result.stderr or result.stdout) or state
+                results.append(
+                    _check(
+                        "services.systemd",
+                        "services",
+                        "systemd user manager",
+                        "systemd user manager is unavailable",
+                        "unknown",
+                        detail=detail or "User bus is not reachable",
+                    )
+                )
+
+    for unit in _expected_units(ctx.settings, ctx.dirs):
+        results.append(_service_unit_check(systemctl, unit))
+
+    return results
+
+def _failed_user_units(systemctl: str) -> list[str]:
+    result = run_tool(
+        [systemctl, "--user", "--failed", "--no-legend", "--plain"], timeout=6
+    )
+    if result is None or result.returncode != 0:
+        return []
+    names: list[str] = []
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if parts:
+            names.append(parts[0])
+    return names[:8]
+
+def _service_unit_check(
+    systemctl: str | None, unit: _ExpectedUnit
+) -> CheckResult:
+    check_id = "services." + _unit_slug(unit.name)
+    if not unit.unit_path.is_file():
+        generated = unit.name in (
+            "peel-dock.service",
+            "peel-lock.service",
+            "peel-bar.service",
+        )
+        fix_id = "fix_regenerate" if generated else None
+        if unit.name == "peel-wallpaper.path":
+            detail = (
+                "Enable automatic wallpaper sync on the Wallpaper page and "
+                "press Apply."
+            )
+            fix_id = None
+        elif unit.name == "eww-bar.service":
+            detail = f"Expected unit file at {unit.unit_path}"
+            fix_id = None
+        else:
+            detail = f"Expected unit file at {unit.unit_path}"
+        return _check(
+            check_id,
+            "services",
+            unit.title,
+            "Unit file is missing",
+            "warn",
+            detail=detail,
+            fix_id=fix_id,
+        )
+
+    if not systemctl:
+        return _check(
+            check_id,
+            "services",
+            unit.title,
+            "Cannot inspect service without systemctl",
+            "unknown",
+            detail=str(unit.unit_path),
+        )
+
+    state, error = _unit_state(systemctl, unit.name)
+    if state is None:
+        return _check(
+            check_id,
+            "services",
+            unit.title,
+            "Could not query user service",
+            "unknown",
+            detail=error,
+        )
+
+    active = state.get("ActiveState", "unknown")
+    sub = state.get("SubState", "")
+    unit_file_state = state.get("UnitFileState", "unknown")
+    load_state = state.get("LoadState", "unknown")
+    enabled = unit_file_state == "enabled"
+    running = active == "active"
+
+    detail_lines = [
+        f"Unit file: {unit.unit_path}",
+        (
+            f"LoadState={load_state}, ActiveState={active}"
+            + (f" ({sub})" if sub else "")
+            + f", UnitFileState={unit_file_state}"
+        ),
+    ]
+    companion_missing = False
+    if unit.companion is not None and not unit.companion.is_file():
+        companion_missing = True
+        detail_lines.append(f"Companion unit is missing: {unit.companion}")
+
+    if companion_missing:
+        return _check(
+            check_id,
+            "services",
+            unit.title,
+            "Path unit exists but its companion unit is missing",
+            "warn",
+            detail="\n".join(detail_lines),
+            fix_id="fix_regenerate",
+        )
+
+    if load_state != "loaded":
+        return _check(
+            check_id,
+            "services",
+            unit.title,
+            f"Unit is not loaded ({load_state})",
+            "error",
+            detail="\n".join(detail_lines),
+            fix_id="fix_services",
+        )
+
+    if enabled and running:
+        return _check(
+            check_id,
+            "services",
+            unit.title,
+            "enabled, active",
+            detail="\n".join(detail_lines),
+        )
+
+    fix_id = "fix_services"
+    if active == "failed":
+        status = "error"
+        summary = "failed"
+    elif running and not enabled:
+        status = "warn"
+        summary = "active but not enabled"
+    elif enabled and not running:
+        status = "warn"
+        summary = f"enabled but {active}"
+    else:
+        status = "warn"
+        summary = f"{active}, not enabled"
+    return _check(
+        check_id,
+        "services",
+        unit.title,
+        summary,
+        status,
+        detail="\n".join(detail_lines),
+        fix_id=fix_id,
+    )

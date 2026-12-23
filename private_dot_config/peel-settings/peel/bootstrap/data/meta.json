@@ -1,0 +1,11 @@
+{
+  "dotfiles": {
+    "url": "https://github.com/AhmedHalim96/dotfiles.git",
+    "default_dir": "~/.local/share/chezmoi"
+  },
+  "families": [
+    "arch",
+    "fedora",
+    "debian"
+  ]
+}
