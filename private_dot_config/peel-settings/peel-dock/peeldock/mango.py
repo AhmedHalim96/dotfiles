@@ -245,77 +245,134 @@ class MangoMixin:
         self.monitor_check_id = None
         if not self.running or not self.ready:
             return False
-        monitor, key = self.resolve_monitor()
-        if monitor is None:
-            return False
-        if key != self.monitor_key:
-            self.build_windows()
+        self.sync_panels()
         return False
 
-    def resolve_monitor(self):
+    def monitor_entries(self) -> list[tuple[object, str | None, int]]:
+        """Pair each GDK monitor with its Mango IPC output name (if known)."""
         if self.display is None:
             self.display = Gdk.Display.get_default()
         if self.display is None:
-            return None, None
+            return []
         count = self.display.get_n_monitors()
         gdk_monitors = [self.display.get_monitor(index) for index in range(count)]
-        if not gdk_monitors:
-            return None, None
-
-        target = None
-        if self.dock["monitor"] != "auto":
-            target = self.dock["monitor"]
-        elif self.focused_monitor and self.focused_monitor in self.monitors:
-            target = self.focused_monitor
-        elif self.active_monitor and self.active_monitor in self.monitors:
-            target = self.active_monitor
-        else:
-            active = [
-                name for name, monitor in self.monitors.items() if monitor.get("active")
-            ]
-            if active:
-                target = active[0]
-
-        if target and target in self.monitors:
-            source = self.monitors[target]
-            try:
-                want = (
-                    int(source.get("x", 0)),
-                    int(source.get("y", 0)),
-                    int(source.get("width", 0)),
-                    int(source.get("height", 0)),
-                )
-            except (TypeError, ValueError):
-                want = None
-            if want is not None:
-                for monitor in gdk_monitors:
-                    geometry = monitor.get_geometry()
-                    if (
-                        geometry.x,
-                        geometry.y,
-                        geometry.width,
-                        geometry.height,
-                    ) == want:
-                        return monitor, (target, want)
-                for monitor in gdk_monitors:
-                    geometry = monitor.get_geometry()
-                    if (geometry.width, geometry.height) == (want[2], want[3]):
-                        return monitor, (
-                            target,
-                            geometry.x,
-                            geometry.y,
-                            geometry.width,
-                            geometry.height,
+        entries: list[tuple[object, str | None, int]] = []
+        used: set[str] = set()
+        for index, monitor in enumerate(gdk_monitors):
+            geometry = monitor.get_geometry()
+            match = None
+            for name, source in self.monitors.items():
+                if name in used or not isinstance(source, dict):
+                    continue
+                try:
+                    want = (
+                        int(source.get("x", 0)),
+                        int(source.get("y", 0)),
+                        int(source.get("width", 0)),
+                        int(source.get("height", 0)),
+                    )
+                except (TypeError, ValueError):
+                    continue
+                if (
+                    geometry.x,
+                    geometry.y,
+                    geometry.width,
+                    geometry.height,
+                ) == want:
+                    match = name
+                    break
+            if match is None:
+                for name, source in self.monitors.items():
+                    if name in used or not isinstance(source, dict):
+                        continue
+                    try:
+                        want = (
+                            int(source.get("width", 0)),
+                            int(source.get("height", 0)),
                         )
+                    except (TypeError, ValueError):
+                        continue
+                    if (geometry.width, geometry.height) == want:
+                        match = name
+                        break
+            if match is not None:
+                used.add(match)
+            entries.append((monitor, match, index))
+        return entries
 
-        primary = self.display.get_primary_monitor()
-        monitor = primary or gdk_monitors[0]
-        geometry = monitor.get_geometry()
-        return monitor, (
-            "fallback",
-            self.dock["monitor"],
-            geometry.x,
-            geometry.y,
-            geometry.width,
-            geometry.height,
-        )
+    def resolve_monitors(self) -> list[tuple[object, tuple]]:
+        """Return (Gdk.Monitor, panel key) pairs for the current dock mode."""
+        entries = self.monitor_entries()
+        if not entries:
+            return []
+        mode = str(self.dock.get("monitor") or "auto")
+        if mode == "all":
+            selected = entries
+        else:
+            target = None
+            if mode != "auto":
+                target = mode
+            elif self.focused_monitor and self.focused_monitor in self.monitors:
+                target = self.focused_monitor
+            elif self.active_monitor and self.active_monitor in self.monitors:
+                target = self.active_monitor
+            else:
+                for name, source in self.monitors.items():
+                    if isinstance(source, dict) and source.get("active"):
+                        target = name
+                        break
+
+            chosen = None
+            if target:
+                chosen = next((item for item in entries if item[1] == target), None)
+                source = self.monitors.get(target)
+                if chosen is None and isinstance(source, dict):
+                    try:
+                        want = (
+                            int(source.get("x", 0)),
+                            int(source.get("y", 0)),
+                            int(source.get("width", 0)),
+                            int(source.get("height", 0)),
+                        )
+                    except (TypeError, ValueError):
+                        want = None
+                    if want is not None:
+                        for item in entries:
+                            geometry = item[0].get_geometry()
+                            if (
+                                geometry.x,
+                                geometry.y,
+                                geometry.width,
+                                geometry.height,
+                            ) == want:
+                                chosen = item
+                                break
+                        if chosen is None:
+                            for item in entries:
+                                geometry = item[0].get_geometry()
+                                if (geometry.width, geometry.height) == (
+                                    want[2],
+                                    want[3],
+                                ):
+                                    chosen = item
+                                    break
+            if chosen is None:
+                primary = self.display.get_primary_monitor() if self.display else None
+                chosen = next(
+                    (item for item in entries if item[0] is primary), entries[0]
+                )
+            selected = [chosen]
+
+        resolved: list[tuple[object, tuple]] = []
+        for monitor, name, _index in selected:
+            geometry = monitor.get_geometry()
+            label = name or "gdk"
+            key = (
+                label,
+                geometry.x,
+                geometry.y,
+                geometry.width,
+                geometry.height,
+            )
+            resolved.append((monitor, key))
+        return resolved

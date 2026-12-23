@@ -10,23 +10,16 @@ from gi.repository import GdkPixbuf, Gtk
 from peelgen.dock_entries import DesktopEntry
 
 from .actions import ActionsMixin
-from .animation import AnimationMixin
 from .config import normalize_config
 from .lifecycle import LifecycleMixin
 from .loaders import LoadersMixin
 from .mango import MangoMixin
-from .pointer import PointerMixin
-from .render import RenderMixin
-from .windows import WindowsMixin
+from .panel import DockPanel
 
 
 class PeelDock(
     LoadersMixin,
     MangoMixin,
-    RenderMixin,
-    WindowsMixin,
-    AnimationMixin,
-    PointerMixin,
     ActionsMixin,
     LifecycleMixin,
 ):
@@ -51,46 +44,57 @@ class PeelDock(
         self.focused_monitor: str | None = None
 
         self.display = None
-        self.monitor = None
-        self.monitor_key = None
         self.monitor_check_id = None
-        self.trigger_win = None
-        self.trigger_area = None
-        self.dock_win = None
-        self.dock_area = None
-
-        self.metrics: dict = {}
-        self.icon_size = 48
-        self.win_w = 1
-        self.win_h = 1
-        self.monitor_width = 1920
-        self.left_margin = 0
-        self.base_centers: dict[int, float] = {}
-        self.base_intervals: dict[int, tuple[float, float]] = {}
-        self.scales: dict[int, float] = {}
-        self.pointer_x: float | None = None
-        self.pointer_y: float | None = None
-        self.pointer_inside = False
-        self.trigger_hovered = False
-        self.hover_index: int | None = None
-        self.offset = 0.0
-        self.state = "hidden"
-        self.state_start = 0.0
-        self.state_from = 0.0
-        self.state_to = 0.0
-        self.state_duration = 0.2
-        self.hide_timer_id = None
-        self.reveal_timer_id = None
-        self.anim_id = None
-        self.last_tick = 0.0
-        self.last_input_rect = None
-        self.destroying = False
+        self.panels: dict[tuple, DockPanel] = {}
 
         self.stop_event = threading.Event()
         self.watcher_lock = threading.Lock()
         self.watcher_procs: list[subprocess.Popen] = []
         self.watcher_threads: list[threading.Thread] = []
         self.logged_missing_mmsg = False
+
+    def queue_draw(self) -> None:
+        for panel in list(self.panels.values()):
+            panel.queue_draw()
+
+    def rebuild_panels(self) -> bool:
+        """Recreate every panel after dock config or desktop entries change."""
+        if not self.running:
+            return False
+        for panel in list(self.panels.values()):
+            panel.destroy()
+        self.panels.clear()
+        return self.sync_panels()
+
+    def sync_panels(self) -> bool:
+        """Match the live set of layer-shell panels to the configured targets."""
+        if not self.running:
+            return False
+        targets = self.resolve_monitors()
+        wanted: dict[tuple, object] = {}
+        for monitor, key in targets:
+            wanted[key] = monitor
+
+        for key in list(self.panels):
+            if key not in wanted:
+                self.panels.pop(key).destroy()
+
+        built = 0
+        for key, monitor in wanted.items():
+            panel = self.panels.get(key)
+            if panel is not None and panel.monitor is not monitor:
+                panel.destroy()
+                panel = None
+            if panel is None:
+                panel = DockPanel(self, monitor, key)
+                self.panels[key] = panel
+                panel.build()
+            built += 1
+        if built == 0:
+            from .config import log
+
+            log("no monitor is available yet")
+        return built > 0
 
 
 def main(argv: list[str] | None = None) -> int:

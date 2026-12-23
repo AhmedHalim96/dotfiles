@@ -106,7 +106,8 @@ existing commands and imports working. The implementation is split by concern:
 - `peel-dock/peel_dock.py` — executable entry point for the GTK3 +
   gtk-layer-shell dock daemon. The implementation lives in the
   `peel-dock/peeldock/` package (`config`, `loaders`, `mango`, `render`,
-  `windows`, `animation`, `pointer`, `actions`, `lifecycle` and `app`). It reads
+  `windows`, `panel`, `animation`, `pointer`, `actions`, `lifecycle` and
+  `app`). It reads
   `~/.config/peel-dock/config.json` and `theme.css`, tracks Mango clients and
   monitors with `mmsg`, renders hover magnification, and reloads live on
   `SIGHUP`.
@@ -191,10 +192,11 @@ buttons stay in the page header.
   closing the window while recording also stops and saves it. The `peel`
   modules read the generated file on their next run; no running service needs
   reloading.
-- **Dock** — enable/start or disable/stop the Peel dock service, choose the
-  monitor (`Auto` follows the focused monitor), auto-hide, hover reveal delay,
-  hide delay, bottom reveal-strip height, icon size, panel opacity, hover
-  magnification and
+- **Dock** — enable/start or disable/stop the Peel dock service, choose
+  placement (`Auto` follows the focused monitor, `All monitors` shows a dock
+  on every connected screen, or pin it to one output), auto-hide, hover reveal
+  delay, hide delay, bottom reveal-strip height, icon size, panel opacity,
+  hover magnification and
   maximum scale, running indicators, and the ordered dock item list. Items can
   be added from installed desktop applications, separators, or custom shell
   commands with a name and icon; items can be reordered or removed.
@@ -442,10 +444,13 @@ backup is restored and the old bar is started instead.
 generated with the dock config and palette theme and restarts on failure;
 Apply enables and starts it, or sends `SIGHUP` to reload configuration and
 theme without restarting the process. Disabling the dock stops and disables the
-service. `peel-dock/peel_dock.py` loads the `peel-dock/peeldock/` package and maps a
-bottom layer-shell trigger plus (while shown) the floating dock panel.
+service. `peel-dock/peel_dock.py` loads the `peel-dock/peeldock/` package and
+gives each target monitor its own bottom layer-shell trigger plus floating
+dock panel (in `All monitors` mode, every connected output gets one; otherwise
+only the focused or pinned output does).
 Running indicators come from `mmsg watch all-clients`, with focused-client and
-monitor watchers keeping focus order and `Auto` placement current. Custom
+monitor watchers keeping focus order and `Auto` / `All monitors` placement
+current. Custom
 commands run as single-line `/bin/sh -c` commands. The dock reads its generated
 `config.json` and `theme.css` from `~/.config/peel-dock/` and writes no files of
 its own.

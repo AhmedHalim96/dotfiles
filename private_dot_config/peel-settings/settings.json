@@ -96,7 +96,7 @@
   },
   "dock": {
     "enabled": true,
-    "monitor": "auto",
+    "monitor": "all",
     "icon_size": 48,
     "autohide": true,
     "reveal_delay": 0.3,
@@ -254,7 +254,7 @@
       "codec": "libx264",
       "preset": "fast",
       "crf": 22,
-      "fps": 0,
+      "fps": 60,
       "pixel_format": "auto",
       "audio": true,
       "audio_source": ""

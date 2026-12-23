@@ -35,7 +35,7 @@ class DockPageMixin:
         group = Adw.PreferencesGroup(
             title="Dock",
             description=(
-                "A floating macOS-style dock for the bottom edge of the screen. "
+                "A floating macOS-style dock for the bottom edge of each screen. "
                 "Hover the bottom edge to reveal it; clicks pass through everywhere else."
             ),
         )
@@ -47,14 +47,14 @@ class DockPageMixin:
         self.dock_switch.connect("notify::active", lambda *_: self.mark_dirty("dock"))
         group.add(self.dock_switch)
 
-        self.dock_monitor_names = ["Auto"]
+        self.dock_monitor_names = ["Auto", "All monitors"]
         monitor_names = [
             str(monitor.get("name"))
             for monitor in self.settings.get("monitors") or []
             if isinstance(monitor, dict) and monitor.get("name")
         ]
         configured = str(dock.get("monitor") or "auto")
-        if configured != "auto" and configured not in monitor_names:
+        if configured not in ("auto", "all") and configured not in monitor_names:
             monitor_names.append(configured)
         for name in monitor_names:
             if name not in self.dock_monitor_names:
@@ -62,11 +62,14 @@ class DockPageMixin:
 
         monitor_row = Adw.ActionRow(
             title="Monitor",
-            subtitle="Auto follows the focused monitor",
+            subtitle=(
+                "Auto follows the focused monitor; All monitors shows a dock "
+                "on every connected screen"
+            ),
         )
         self.dock_monitor_dropdown = make_dropdown(
             self.dock_monitor_names,
-            configured if configured in self.dock_monitor_names else "Auto",
+            self._dock_monitor_label(configured),
         )
         self.dock_monitor_dropdown.connect(
             "notify::selected", lambda *_: self.mark_dirty("dock")
@@ -442,15 +445,24 @@ class DockPageMixin:
 
     # ---- Populate / collect ------------------------------------------
 
+    @staticmethod
+    def _dock_monitor_label(monitor: str) -> str:
+        if monitor == "all":
+            return "All monitors"
+        if monitor == "auto":
+            return "Auto"
+        return monitor
+
     def populate_dock(self, settings: dict):
         dock = settings["dock"]
         self.dock_switch.set_active(bool(dock.get("enabled", True)))
         monitor = str(dock.get("monitor") or "auto")
-        if monitor != "auto" and monitor not in self.dock_monitor_names:
+        if monitor not in ("auto", "all") and monitor not in self.dock_monitor_names:
             self.dock_monitor_names.append(monitor)
+        label = self._dock_monitor_label(monitor)
         selected = (
-            self.dock_monitor_names.index(monitor)
-            if monitor in self.dock_monitor_names
+            self.dock_monitor_names.index(label)
+            if label in self.dock_monitor_names
             else 0
         )
         self.dock_monitor_dropdown.set_selected(selected)
@@ -475,6 +487,8 @@ class DockPageMixin:
         )
         if monitor == "Auto":
             monitor = "auto"
+        elif monitor == "All monitors":
+            monitor = "all"
         data["dock"] = {
             "enabled": self.dock_switch.get_active(),
             "monitor": monitor,

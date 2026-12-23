@@ -27,10 +27,7 @@ class LifecycleMixin:
             self.load_entries()
             self.icon_cache.clear()
             self.pixbuf_cache.clear()
-            if not self.dock_win or self.monitor is None:
-                self.build_windows()
-            else:
-                self.build_windows()
+            self.rebuild_panels()
         else:
             self.queue_draw()
 
@@ -38,9 +35,6 @@ class LifecycleMixin:
         if not self.running:
             return
         self.running = False
-        self.cancel_hide_timer()
-        self.cancel_reveal_timer()
-        self.stop_animation()
         self.stop_event.set()
         with self.watcher_lock:
             procs = list(self.watcher_procs)
@@ -50,7 +44,9 @@ class LifecycleMixin:
                     proc.terminate()
                 except Exception:
                     pass
-        self.destroy_windows()
+        for panel in list(self.panels.values()):
+            panel.destroy()
+        self.panels.clear()
         try:
             Gtk.main_quit()
         except Exception:
@@ -87,7 +83,7 @@ class LifecycleMixin:
         self.load_entries()
         self.initial_state()
         self.ready = False
-        if not self.build_windows():
+        if not self.sync_panels():
             return False
         self.ready = True
         try:

@@ -1,10 +1,8 @@
-"""Layer-shell window creation and initial layout mixin."""
+"""Layer-shell window creation and destruction mixin."""
 
 from __future__ import annotations
 
-from gi.repository import Gdk, GLib, Gtk, GtkLayerShell
-
-from .config import log
+from gi.repository import Gdk, Gtk, GtkLayerShell
 
 
 class WindowsMixin:
@@ -102,45 +100,3 @@ class WindowsMixin:
         self.dock_area = None
         self.trigger_area = None
         self.destroying = False
-
-    def build_windows(self) -> bool:
-        self.cancel_hide_timer()
-        self.cancel_reveal_timer()
-        self.stop_animation()
-        self.destroy_windows()
-        monitor, key = self.resolve_monitor()
-        if monitor is None:
-            log("no monitor is available yet")
-            return False
-        self.monitor = monitor
-        self.monitor_key = key
-        geometry = monitor.get_geometry()
-        self.compute_metrics(max(1, geometry.width))
-        self.scales = {index: 1.0 for index in self.icon_indices()}
-        self.icon_cache.clear()
-        self.pointer_x = None
-        self.pointer_y = None
-        self.pointer_inside = False
-        self.trigger_hovered = False
-        self.hover_index = None
-        self.last_input_rect = None
-        self.rebuild_matches()
-
-        self.create_dock_window(monitor)
-        if self.dock["autohide"]:
-            self.create_trigger(monitor)
-            self.offset = float(self.max_offset)
-            self.state = "hidden"
-        else:
-            self.offset = 0.0
-            self.state = "visible"
-            if self.dock_win is not None:
-                self.dock_win.show_all()
-            GLib.idle_add(self.finish_initial_show)
-        return True
-
-    def finish_initial_show(self) -> bool:
-        if self.running and not self.dock["autohide"] and self.dock_win is not None:
-            self.update_input_region()
-            self.queue_draw()
-        return False
