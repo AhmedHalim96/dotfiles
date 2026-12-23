@@ -96,7 +96,21 @@ uses: the chezmoi dotfiles repository, its package manifests, `settings.json`
 and Peel's generator. It supports the **Arch**, **Fedora** and **Debian**
 families (detected from `/etc/os-release`, or overridden with `--distro`).
 
-On a fresh machine without Peel installed yet, clone the dotfiles and run the
+On a fresh **Arch** machine, clone the dotfiles and run the guided installer
+script from the checkout. It checks the machine, asks for `sudo` once, offers
+a hidden prompt for the chezmoi age key, shows a dry-run/install menu, and then
+runs `peel bootstrap --distro arch` for you:
+
+```sh
+git clone https://github.com/AhmedHalim96/dotfiles.git ~/.local/share/chezmoi
+~/.local/share/chezmoi/private_dot_config/peel-settings/executable_bootstrap-arch.sh
+```
+
+The script also accepts `--dry-run`, `--yes` and any `peel bootstrap` flag
+(for example `--skip-packages` or `--skip-foreign`). After the dotfiles are
+applied it is available at `~/.config/peel-settings/bootstrap-arch.sh`.
+
+Without the script, on any supported distro, clone the dotfiles and run the
 stdlib-only bootstrap module directly from the checkout inside them:
 
 ```sh
@@ -195,7 +209,8 @@ existing commands and imports working. The implementation is split by concern:
   - `engine.py` — stage ordering and summary; `core.py` — thin compatibility
     facade re-exporting the public bootstrap API.
 - `completions/_peel` — Zsh completion for every `peel` subcommand and option.
-- `setup.py` and `install.sh` — editable pipx packaging and installer.
+- `setup.py`, `install.sh` and `bootstrap-arch.sh` — editable pipx
+  packaging, local CLI/icon installer and guided fresh-Arch setup wrapper.
 - `peelgen/modules.py` — the shared bar-module catalog, default per-monitor
   layouts and layout validation helpers.
 - `peelgen/schema/` — defaults (`defaults.py`), target directories and Floorp
