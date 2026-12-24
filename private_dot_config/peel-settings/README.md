@@ -226,8 +226,8 @@ existing commands and imports working. The implementation is split by concern:
 - `peel-dock/peel_dock.py` — executable entry point for the GTK3 +
   gtk-layer-shell dock daemon. The implementation lives in the
   `peel-dock/peeldock/` package (`config`, `loaders`, `mango`, `render`,
-  `windows`, `panel`, `animation`, `pointer`, `actions`, `lifecycle` and
-  `app`). It reads
+  `windows`, `panel`, `animation`, `pointer`, `previews`, `context_menu`,
+  `actions`, `lifecycle` and `app`). It reads
   `~/.config/peel-dock/config.json` and `theme.css`, tracks Mango clients and
   monitors with `mmsg`, renders hover magnification, and reloads live on
   `SIGHUP`.
@@ -335,9 +335,12 @@ buttons stay in the page header.
   on every connected screen, or pin it to one output), auto-hide, hover reveal
   delay, hide delay, bottom reveal-strip height, icon size, panel opacity,
   hover magnification and
-  maximum scale, running indicators, and the ordered dock item list. Items can
-  be added from installed desktop applications, separators, or custom shell
-  commands with a name and icon; items can be reordered or removed.
+  maximum scale, running indicators, grouped unpinned windows, macOS-style
+  hover window previews, and the ordered dock item list. Items can be added
+  from installed desktop applications, separators, or custom shell commands
+  with a name and icon; items can be reordered or removed. Pinned items stay
+  in their configured positions and list all of their windows in the hover
+  preview strip.
 - **Wallpaper** — the current Variety wallpaper with a preview, a one-click
   *Use wallpaper colors* action, matugen scheme/mode/source-color pickers and
   the automatic-sync switch.
@@ -674,7 +677,13 @@ dock panel (in `All monitors` mode, every connected output gets one; otherwise
 only the focused or pinned output does).
 Running indicators come from `mmsg watch all-clients`, with focused-client and
 monitor watchers keeping focus order and `Auto` / `All monitors` placement
-current. Custom
+current. Pinned items remain fixed in their configured order; unpinned running
+windows are grouped into one icon per application, macOS style. Hovering an
+app icon opens a preview strip with one continuously refreshed, screen-aspect
+thumbnail card per window (captured with `grim -T <foreign-toplevel-id>`),
+hovering a card immediately focuses or restores that window, and clicking a
+card focuses it as well. Hover magnification grows icons in place without reflowing
+the row, so pinned items do not drift under the pointer. Custom
 commands run as single-line `/bin/sh -c` commands. The dock reads its generated
 `config.json` and `theme.css` from `~/.config/peel-dock/` and writes no files of
 its own.

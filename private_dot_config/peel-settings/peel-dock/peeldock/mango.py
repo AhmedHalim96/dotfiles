@@ -168,6 +168,9 @@ class MangoMixin:
             self.focused_client_id = None
         self.rebuild_matches()
         self.close_context_menu_if_client_missing(clients)
+        for stale_id in list(self.thumbnail_cache):
+            if stale_id not in clients:
+                self.thumbnail_cache.pop(stale_id, None)
         if refresh and self.ready:
             self.refresh_panels()
 
@@ -311,6 +314,9 @@ class MangoMixin:
             "appid": str(client.get("appid") or ""),
             "title": str(client.get("title") or ""),
             "icon": self.client_icon_name(client.get("appid")),
+            "foreign_toplevel_id": str(
+                client.get("foreign_toplevel_id") or ""
+            ),
             "focused": (
                 client_id == self.focused_client_id
                 or bool(client.get("is_focused"))
@@ -323,17 +329,56 @@ class MangoMixin:
 
     def display_items_for_monitor(self, monitor_name: str) -> list[dict]:
         pinned = self.dock.get("items") or []
-        clients = (
-            self.clients_for_monitor(monitor_name)
-            if self.dock.get("show_clients", True)
-            else []
-        )
-        return compose_dock_items(
+        # All visible windows are used to attach previews/running state to
+        # pinned items, even when unpinned active clients are hidden.
+        clients = self.clients_for_monitor(monitor_name)
+        items = compose_dock_items(
             pinned,
             clients,
             matches_pin=self.client_matches_item,
             make_client_item=self.client_item,
+            include_unpinned=bool(self.dock.get("show_clients", True)),
         )
+        rank = {client_id: index for index, client_id in enumerate(self.mru)}
+        for item in items:
+            windows = item.get("windows")
+            if not isinstance(windows, list) or not windows:
+                continue
+            windows.sort(
+                key=lambda window: (
+                    rank.get(window.get("client_id"), 10**9),
+                    -int(window.get("client_id") or 0),
+                )
+            )
+        return items
+
+    def windows_for_item(self, item: dict) -> list[dict]:
+        """Return the window items represented by a dock entry."""
+        if not isinstance(item, dict):
+            return []
+        windows = item.get("windows")
+        if isinstance(windows, list):
+            result: list[dict] = []
+            seen: set[int] = set()
+            for window in windows:
+                if not isinstance(window, dict):
+                    continue
+                client_id = window.get("client_id")
+                if not isinstance(client_id, int) or isinstance(client_id, bool):
+                    continue
+                if client_id in seen:
+                    continue
+                seen.add(client_id)
+                result.append(window)
+            if result:
+                return result
+        source = item.get("source_index")
+        if isinstance(source, int) and not isinstance(source, bool):
+            matches = self.item_matches.get(source) or []
+            return [self.client_item(client) for client in matches]
+        if item.get("type") == "client" and isinstance(item.get("client_id"), int):
+            return [item]
+        return []
 
     def refresh_panels(self) -> None:
         for panel in list(self.panels.values()):

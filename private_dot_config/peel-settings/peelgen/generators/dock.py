@@ -32,6 +32,7 @@ def dock_config(settings: dict) -> str:
         "magnify_scale": dock["magnify_scale"],
         "running_dots": dock["running_dots"],
         "show_clients": dock.get("show_clients", True),
+        "show_previews": dock.get("show_previews", True),
         "items": dock["items"],
     }
     return json.dumps(data, indent=2) + "\n"

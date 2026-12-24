@@ -359,10 +359,14 @@ class ContextMenuMixin:
         panel,
         cursor_x: float,
         cursor_y: float,
+        *,
+        preserve_preview: bool = False,
     ) -> None:
         if not isinstance(client_id, int):
             return
-        self.close_context_menu(schedule_hide=False)
+        self.close_context_menu(schedule_hide=False, keep_preview=True)
+        if not preserve_preview:
+            self.close_preview(schedule_panel_hide=False)
         data = self.context_menu_data_for_client(client_id)
         if data is None:
             return
@@ -424,16 +428,26 @@ class ContextMenuMixin:
         self.menu_data = data
         self.menu_closer = closer
         self.menu_win = menu_win
+        self.menu_from_preview = bool(
+            preserve_preview and getattr(self, "preview_win", None) is not None
+        )
         closer.show_all()
         menu_win.show_all()
 
-    def close_context_menu(self, schedule_hide: bool = True) -> None:
+    def close_context_menu(
+        self,
+        schedule_hide: bool = True,
+        *,
+        keep_preview: bool = False,
+    ) -> None:
         menu_win = getattr(self, "menu_win", None)
         closer = getattr(self, "menu_closer", None)
+        from_preview = bool(getattr(self, "menu_from_preview", False))
         self.menu_win = None
         self.menu_closer = None
         self.menu_client_id = None
         self.menu_data = None
+        self.menu_from_preview = False
         for win in (menu_win, closer):
             if win is not None:
                 try:
@@ -441,6 +455,15 @@ class ContextMenuMixin:
                     win.destroy()
                 except Exception:
                     pass
+        if (
+            from_preview
+            and not keep_preview
+            and getattr(self, "preview_win", None) is not None
+        ):
+            if getattr(self, "preview_pointer_inside", False):
+                self.cancel_preview_close()
+            else:
+                self.schedule_close_preview(200)
         if schedule_hide:
             for panel in list(getattr(self, "panels", {}).values()):
                 if (

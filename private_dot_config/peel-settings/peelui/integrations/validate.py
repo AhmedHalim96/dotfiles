@@ -231,6 +231,8 @@ def validate_generated(
                     "magnify",
                     "magnify_scale",
                     "running_dots",
+                    "show_clients",
+                    "show_previews",
                     "items",
                 ):
                     if key in dock_settings and dock_data.get(key) != dock_settings[key]:

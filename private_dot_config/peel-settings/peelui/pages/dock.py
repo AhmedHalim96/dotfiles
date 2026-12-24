@@ -224,14 +224,26 @@ class DockPageMixin:
         self.dock_clients_switch = Adw.SwitchRow(
             title="Show open windows",
             subtitle=(
-                "Use one dock icon per active client window; clicking an icon "
-                "focuses or restores that exact window"
+                "Show unpinned running apps as one grouped icon per "
+                "application, like macOS"
             ),
         )
         self.dock_clients_switch.connect(
             "notify::active", lambda *_: self.mark_dirty("dock")
         )
         group.add(self.dock_clients_switch)
+
+        self.dock_previews_switch = Adw.SwitchRow(
+            title="Window previews",
+            subtitle=(
+                "Hover an app icon to see a macOS-style strip of its open "
+                "window thumbnails"
+            ),
+        )
+        self.dock_previews_switch.connect(
+            "notify::active", lambda *_: self.mark_dirty("dock")
+        )
+        group.add(self.dock_previews_switch)
         return group
 
     def build_dock_items_group(self):
@@ -484,6 +496,9 @@ class DockPageMixin:
         self.dock_clients_switch.set_active(
             bool(dock.get("show_clients", True))
         )
+        self.dock_previews_switch.set_active(
+            bool(dock.get("show_previews", True))
+        )
         for key, row in self.dock_number_rows.items():
             row.set_value(dock.get(key, 0))
         self.dock_items = [dict(item) for item in dock.get("items", [])]
@@ -517,5 +532,6 @@ class DockPageMixin:
             "magnify_scale": self.dock_number_rows["magnify_scale"].get_value(),
             "running_dots": self.dock_dots_switch.get_active(),
             "show_clients": self.dock_clients_switch.get_active(),
+            "show_previews": self.dock_previews_switch.get_active(),
             "items": [dict(item) for item in self.dock_items],
         }

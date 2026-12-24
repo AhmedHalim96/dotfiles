@@ -21,6 +21,7 @@ class LifecycleMixin:
             return
         if self.context_menu_open:
             self.close_context_menu(schedule_hide=False)
+        self.close_preview(schedule_panel_hide=False)
         old_config = self.config
         self.load_config()
         self.load_theme()
@@ -39,6 +40,7 @@ class LifecycleMixin:
         self.running = False
         if self.context_menu_open:
             self.close_context_menu(schedule_hide=False)
+        self.close_preview(schedule_panel_hide=False)
         self.stop_event.set()
         with self.watcher_lock:
             procs = list(self.watcher_procs)

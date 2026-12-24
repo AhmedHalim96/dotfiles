@@ -16,6 +16,7 @@ from .lifecycle import LifecycleMixin
 from .loaders import LoadersMixin
 from .mango import MangoMixin
 from .panel import DockPanel
+from .previews import PreviewMixin
 
 
 class PeelDock(
@@ -23,6 +24,7 @@ class PeelDock(
     MangoMixin,
     ActionsMixin,
     ContextMenuMixin,
+    PreviewMixin,
     LifecycleMixin,
 ):
     def __init__(self):
@@ -50,6 +52,30 @@ class PeelDock(
         self.menu_closer = None
         self.menu_client_id: int | None = None
         self.menu_data: dict | None = None
+        self.menu_from_preview = False
+        self.preview_pointer_inside = False
+        self.preview_win = None
+        self.preview_area = None
+        self.preview_panel = None
+        self.preview_identity = None
+        self.preview_clients: list[dict] = []
+        self.preview_pixbufs: dict = {}
+        self.preview_unavailable: set[int] = set()
+        self.preview_layout = None
+        self.preview_hover = None
+        self.preview_close_timer_id = None
+        self.preview_refresh_timer_id = None
+        self.preview_focus_timer_id = None
+        self.preview_focus_client_id = None
+        self.preview_generation = 0
+        self.preview_left = 0
+        self.preview_bottom = 0
+        self.preview_width = 0
+        self.preview_height = 0
+        self.preview_monitor_w = 1920
+        self.preview_monitor_h = 1080
+        self.thumbnail_cache: dict[int, tuple] = {}
+        self.thumbnail_loading: set[int] = set()
         self.monitors: dict[str, dict] = {}
         self.monitor_signature = None
         self.active_monitor: str | None = None

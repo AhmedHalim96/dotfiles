@@ -61,6 +61,7 @@ class DockPanel(
         self.state_duration = 0.2
         self.hide_timer_id = None
         self.reveal_timer_id = None
+        self.preview_timer_id = None
         self.anim_id = None
         self.last_tick = 0.0
         self.last_input_rect = None
@@ -107,6 +108,17 @@ class DockPanel(
         return self.items_cache
 
     @staticmethod
+    def _window_ids(item: dict) -> tuple:
+        windows = item.get("windows")
+        if not isinstance(windows, list):
+            return ()
+        result = []
+        for window in windows:
+            if isinstance(window, dict):
+                result.append(window.get("client_id"))
+        return tuple(result)
+
+    @staticmethod
     def _structure_signature(items: list[dict]) -> tuple:
         return tuple(
             (
@@ -116,6 +128,7 @@ class DockPanel(
                 item.get("id"),
                 item.get("client_id"),
                 item.get("icon"),
+                DockPanel._window_ids(item),
             )
             for item in items
         )
@@ -133,6 +146,17 @@ class DockPanel(
                 item.get("title"),
                 bool(item.get("focused")),
                 bool(item.get("minimized")),
+                DockPanel._window_ids(item),
+                tuple(
+                    (
+                        window.get("client_id"),
+                        window.get("title"),
+                        bool(window.get("focused")),
+                        bool(window.get("minimized")),
+                    )
+                    for window in (item.get("windows") or [])
+                    if isinstance(window, dict)
+                ),
             )
             for item in items
         )
@@ -218,12 +242,15 @@ class DockPanel(
             self.last_input_rect = None
             self.update_hover()
         self._sync_empty_state(was_empty)
+        self.app.refresh_preview_for_panel(self)
         return True
 
     def _sync_empty_state(self, was_empty: bool, initial: bool = False) -> None:
         if self.empty:
             self.cancel_hide_timer()
             self.cancel_reveal_timer()
+            self.cancel_preview_timer()
+            self.app.close_preview_for_panel(self)
             self.stop_animation()
             self.item_shifts.clear()
             self.shift_from.clear()
@@ -279,6 +306,67 @@ class DockPanel(
             )
             self.app.activate_spec(item, matches)
 
+    def item_windows(self, index: int) -> list[dict]:
+        items = self.items()
+        if index < 0 or index >= len(items):
+            return []
+        return self.app.windows_for_item(items[index])
+
+    def cancel_preview_timer(self) -> None:
+        if self.preview_timer_id is not None:
+            try:
+                GLib.source_remove(self.preview_timer_id)
+            except Exception:
+                pass
+            self.preview_timer_id = None
+
+    def schedule_hover_preview(self) -> None:
+        self.cancel_preview_timer()
+        if not self.dock.get("show_previews", True):
+            self.app.close_preview_for_panel(self)
+            return
+        index = self.hover_index
+        if index is None:
+            return
+        items = self.items()
+        if index < 0 or index >= len(items):
+            return
+        item = items[index]
+        windows = self.item_windows(index)
+        if not windows:
+            self.app.close_preview_for_panel(self)
+            return
+        self.app.cancel_preview_close()
+        if self.app.preview_is_open_for(self, item, windows):
+            return
+        self.preview_timer_id = GLib.timeout_add(260, self.preview_timeout)
+
+    def preview_timeout(self) -> bool:
+        self.preview_timer_id = None
+        if (
+            not self.running
+            or self.destroying
+            or not self.pointer_inside
+            or self.hover_index is None
+        ):
+            return False
+        if self.state not in ("visible", "showing"):
+            return False
+        index = self.hover_index
+        items = self.items()
+        if index < 0 or index >= len(items):
+            return False
+        windows = self.item_windows(index)
+        if not windows:
+            return False
+        layout = self.compute_layout(self.offset)
+        entries = layout["entries"]
+        if index >= len(entries):
+            return False
+        anchor_x = float(self.left_margin) + float(entries[index]["center"])
+        self.app.open_preview(self, index, anchor_x)
+        return False
+
     def rebuild_matches(self) -> None:
         self.app.rebuild_matches()
 
@@ -333,6 +421,8 @@ class DockPanel(
     def destroy(self) -> None:
         self.cancel_hide_timer()
         self.cancel_reveal_timer()
+        self.cancel_preview_timer()
+        self.app.close_preview_for_panel(self)
         self.stop_animation()
         self.destroy_windows()
         self.icon_cache.clear()

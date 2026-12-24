@@ -107,7 +107,13 @@
     "magnify_scale": 1.35,
     "running_dots": true,
     "show_clients": true,
-    "items": []
+    "show_previews": true,
+    "items": [
+      {
+        "type": "app",
+        "id": "dev.ahmed.PeelSettings.desktop"
+      }
+    ]
   },
   "mango": {
     "border_width": 4,

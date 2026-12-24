@@ -33,6 +33,16 @@ class ActionsMixin:
         matches = list(matches or [])
         kind = item.get("type")
         if kind == "client":
+            windows = [
+                window
+                for window in (item.get("windows") or [])
+                if isinstance(window, dict)
+            ]
+            if len(windows) > 1:
+                client_id = windows[0].get("client_id")
+                if isinstance(client_id, int):
+                    self.focus_client_by_id(client_id)
+                return
             client_id = item.get("client_id")
             if isinstance(client_id, int):
                 self.toggle_minimize_client(client_id)
@@ -57,9 +67,32 @@ class ActionsMixin:
                 return
             self.launch_entry(entry)
         elif kind == "command":
+            if matches:
+                client_id = matches[0].get("id")
+                if isinstance(client_id, int):
+                    self.focus_client_by_id(client_id)
+                    return
             command = item.get("command") or ""
             if command:
                 self.launch_command(command)
+
+    def focus_client_by_id(self, client_id: int) -> None:
+        """Focus/restore a window off the UI thread."""
+        if not isinstance(client_id, int) or isinstance(client_id, bool):
+            return
+        threading.Thread(
+            target=self.focus_client_by_id_worker,
+            args=(client_id,),
+            daemon=True,
+        ).start()
+
+    def focus_client_by_id_worker(self, client_id: int) -> None:
+        client = self.clients.get(client_id)
+        if not isinstance(client, dict) or not client.get("id"):
+            client = self.mmsg_json("get", "client", str(client_id))
+        if not isinstance(client, dict) or not client.get("id"):
+            return
+        self.restore_or_focus_client(client)
 
     def restore_or_focus_client(self, client: dict) -> None:
         """Focus a client, restoring minimized windows without flattening tile state."""

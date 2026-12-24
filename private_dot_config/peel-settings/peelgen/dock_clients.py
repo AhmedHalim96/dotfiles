@@ -266,21 +266,49 @@ def has_dock_content(items: Iterable[dict]) -> bool:
     )
 
 
+def client_window_id(client: Any) -> int | None:
+    """Return a client's integer window id from a full client or dock item."""
+    if not isinstance(client, dict):
+        return None
+    value = client.get("client_id", client.get("id"))
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number
+
+
+def client_group_key(client: Any) -> tuple:
+    """Group a window into a macOS-like dock app icon."""
+    if not isinstance(client, dict):
+        return ("invalid", id(client))
+    appid = str(client.get("appid") or "").strip().casefold()
+    if appid:
+        return ("app", appid)
+    return ("client", client_window_id(client))
+
+
 def compose_dock_items(
     pinned: Iterable[dict],
     clients: Iterable[dict],
     *,
     matches_pin,
     make_client_item,
+    include_unpinned: bool = True,
+    group_key=None,
 ) -> list[dict]:
-    """Build the two-zone dock: active clients | separator | pinned items.
+    """Build the dock with pinned items fixed in place.
 
-    Pinned items matching an active client move into the active zone (keeping
-    their source index as the stable identity for the slide animation); once
-    the client goes away the pin reappears in the pinned zone.
+    Pinned entries keep their configured order and zone no matter which apps
+    are running. Matching windows are attached to each pinned app/command as
+    ``windows`` so the dock can show running indicators and hover previews.
+    Unpinned windows are grouped into one active icon per application (macOS
+    style) and placed to the left of the pinned zone.
     """
-    remaining = list(clients)
-    active: list[dict] = []
+    client_list = [client for client in clients if isinstance(client, dict)]
+    remaining = list(client_list)
     pinned_out: list[dict] = []
     for source_index, raw in enumerate(pinned):
         if not isinstance(raw, dict):
@@ -288,21 +316,44 @@ def compose_dock_items(
         entry = dict(raw)
         entry["source_index"] = source_index
         if entry.get("type") in ("app", "command"):
-            matches = [client for client in remaining if matches_pin(entry, client)]
-            if matches:
-                for match_index, client in enumerate(matches):
-                    remaining.remove(client)
-                    active.append(
-                        make_client_item(
-                            client,
-                            source_index if match_index == 0 else None,
-                        )
-                    )
-                continue
+            matched_here = [
+                client
+                for client in client_list
+                if client in remaining and matches_pin(entry, client)
+            ]
+            for client in matched_here:
+                remaining.remove(client)
+            windows = [
+                make_client_item(client, None) for client in matched_here
+            ]
+            if windows:
+                entry["windows"] = windows
+                entry["window_count"] = len(windows)
         pinned_out.append(entry)
-    for client in remaining:
-        active.append(make_client_item(client, None))
-    pinned_out = _normalize_pinned_entries(pinned_out)
+
+    active: list[dict] = []
+    if include_unpinned:
+        key_for = group_key or client_group_key
+        groups: list[list[dict]] = []
+        lookup: dict[tuple, list[dict]] = {}
+        for client in remaining:
+            key = key_for(client)
+            group = lookup.get(key)
+            if group is None:
+                group = []
+                lookup[key] = group
+                groups.append(group)
+            group.append(client)
+        for group in groups:
+            item = make_client_item(group[0], None)
+            windows = [make_client_item(client, None) for client in group]
+            item["windows"] = windows
+            item["window_count"] = len(windows)
+            item["focused"] = any(bool(window.get("focused")) for window in windows)
+            if all(bool(window.get("minimized")) for window in windows):
+                item["minimized"] = True
+            active.append(item)
+
     result = list(active)
     if active and pinned_out:
         result.append({"type": "separator"})
@@ -329,4 +380,145 @@ def dock_item_identity(item: Any) -> tuple:
     if isinstance(source, int) and not isinstance(source, bool):
         return ("pin", source)
     return ("item", kind, item.get("id"))
+
+
+def dock_row_positions(
+    window_width: float,
+    widths: Iterable[float],
+    gap: float,
+    shifts: dict[int, float] | None = None,
+) -> tuple[float, list[dict]]:
+    """Place dock entries in a fixed row centred inside the dock window.
+
+    Positions depend only on base widths and optional transition shifts; hover
+    magnification changes icon size in place and never reflows the row, so
+    pinned items do not drift while the pointer moves across the dock.
+    """
+    width_list = [max(0.0, float(width)) for width in widths]
+    row_w = sum(width_list) + gap * max(0, len(width_list) - 1)
+    cursor = (float(window_width) - row_w) / 2.0
+    entries: list[dict] = []
+    shift_map = shifts or {}
+    for index, width in enumerate(width_list):
+        x0 = cursor
+        x1 = cursor + width
+        center = (x0 + x1) / 2.0
+        shift = float(shift_map.get(index, 0.0))
+        if shift:
+            x0 += shift
+            x1 += shift
+            center += shift
+        entries.append(
+            {
+                "index": index,
+                "x0": x0,
+                "x1": x1,
+                "center": center,
+                "width": width,
+                "shift": shift,
+            }
+        )
+        cursor += width + gap
+    return row_w, entries
+
+
+PREVIEW_CARD_WIDTH = 216
+PREVIEW_CARD_HEIGHT = 172
+PREVIEW_CARD_GAP = 12
+PREVIEW_CARD_PAD = 12
+PREVIEW_CARD_MARGIN = 16
+PREVIEW_MAX_COLUMNS = 4
+PREVIEW_THUMB_PAD = 8
+PREVIEW_THUMB_GAP = 7
+PREVIEW_FOOTER_HEIGHT = 29
+PREVIEW_THUMB_MAX_WIDTH = 200
+PREVIEW_THUMB_MAX_HEIGHT = 184
+
+
+def preview_card_size(monitor_width: int, monitor_height: int) -> dict:
+    """Fit the preview thumbnail(s) to the monitor's aspect ratio.
+
+    Every window card on a monitor gets the same thumbnail box, so windows
+    with different native shapes still occupy the same preview space.
+    """
+    try:
+        width = float(monitor_width)
+        height = float(monitor_height)
+    except (TypeError, ValueError):
+        width, height = 0.0, 0.0
+    if width <= 0 or height <= 0:
+        aspect = 16.0 / 10.0
+    else:
+        aspect = max(0.25, min(6.0, width / height))
+    max_w = float(PREVIEW_THUMB_MAX_WIDTH)
+    max_h = float(PREVIEW_THUMB_MAX_HEIGHT)
+    if aspect >= max_w / max_h:
+        thumb_w = PREVIEW_THUMB_MAX_WIDTH
+        thumb_h = max(1, int(max_w / aspect + 0.5))
+    else:
+        thumb_h = PREVIEW_THUMB_MAX_HEIGHT
+        thumb_w = max(1, int(max_h * aspect + 0.5))
+    card_w = thumb_w + 2 * PREVIEW_THUMB_PAD
+    card_h = (
+        2 * PREVIEW_THUMB_PAD
+        + thumb_h
+        + PREVIEW_THUMB_GAP
+        + PREVIEW_FOOTER_HEIGHT
+    )
+    return {
+        "aspect": aspect,
+        "thumb_w": thumb_w,
+        "thumb_h": thumb_h,
+        "card_w": card_w,
+        "card_h": card_h,
+    }
+
+
+def preview_grid_layout(
+    count: int,
+    monitor_width: int,
+    *,
+    card_w: int = PREVIEW_CARD_WIDTH,
+    card_h: int = PREVIEW_CARD_HEIGHT,
+    gap: int = PREVIEW_CARD_GAP,
+    pad: int = PREVIEW_CARD_PAD,
+    max_cols: int = PREVIEW_MAX_COLUMNS,
+    margin: int = PREVIEW_CARD_MARGIN,
+) -> dict:
+    """Return popup geometry for a macOS-style row/grid of window cards."""
+    try:
+        count = max(0, int(count))
+    except (TypeError, ValueError):
+        count = 0
+    if count == 0:
+        return {
+            "cols": 0,
+            "rows": 0,
+            "width": 0,
+            "height": 0,
+            "card_w": card_w,
+            "card_h": card_h,
+            "gap": gap,
+            "pad": pad,
+        }
+    try:
+        monitor_width = int(monitor_width)
+    except (TypeError, ValueError):
+        monitor_width = card_w + 2 * (pad + margin)
+    available = max(card_w, monitor_width - 2 * margin - 2 * pad)
+    fit = max(1, (available + gap) // (card_w + gap))
+    cols = min(count, max(1, int(max_cols)), fit)
+    rows = (count + cols - 1) // cols
+    width = cols * card_w + (cols - 1) * gap + 2 * pad
+    height = rows * card_h + (rows - 1) * gap + 2 * pad
+    return {
+        "cols": cols,
+        "rows": rows,
+        "width": width,
+        "height": height,
+        "card_w": card_w,
+        "card_h": card_h,
+        "gap": gap,
+        "pad": pad,
+    }
 

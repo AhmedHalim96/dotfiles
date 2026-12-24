@@ -22,8 +22,10 @@ class PointerMixin:
         self.pointer_inside = True
         self.pointer_x, self.pointer_y = self.pointer_position(event)
         self.cancel_hide_timer()
+        self.app.cancel_preview_close()
         self.schedule_reveal()
         self.update_hover()
+        self.schedule_hover_preview()
         self.ensure_animation()
         self.queue_draw()
         return False
@@ -34,8 +36,10 @@ class PointerMixin:
         self.pointer_inside = True
         self.pointer_x, self.pointer_y = self.pointer_position(event)
         self.cancel_hide_timer()
+        self.app.cancel_preview_close()
         self.schedule_reveal()
         self.update_hover()
+        self.schedule_hover_preview()
         self.ensure_animation()
         self.queue_draw()
         return False
@@ -43,7 +47,10 @@ class PointerMixin:
     def on_dock_leave(self, _widget, event):
         if self.destroying:
             return False
-        if event.detail in (
+        preview_for_this = (
+            self.app.preview_win is not None and self.app.preview_panel is self
+        )
+        if not preview_for_this and event.detail in (
             Gdk.NotifyType.INFERIOR,
             Gdk.NotifyType.ANCESTOR,
         ):
@@ -52,6 +59,9 @@ class PointerMixin:
         self.pointer_x = None
         self.pointer_y = None
         self.hover_index = None
+        self.cancel_preview_timer()
+        if preview_for_this:
+            self.app.schedule_close_preview(220)
         self.ensure_animation()
         if not self.trigger_hovered:
             self.cancel_reveal_timer()
@@ -70,13 +80,14 @@ class PointerMixin:
             index = self.hit_test(float(event.x), float(event.y), layout)
             if index is None:
                 return False
-            items = self.items()
-            if index >= len(items):
+            windows = self.item_windows(index)
+            if not windows:
                 return False
-            item = items[index]
-            if item.get("type") != "client":
-                return False
-            client_id = item.get("client_id")
+            representative = next(
+                (window for window in windows if window.get("focused")),
+                windows[0],
+            )
+            client_id = representative.get("client_id")
             if not isinstance(client_id, int):
                 return False
             geometry = self.monitor.get_geometry()
@@ -105,6 +116,7 @@ class PointerMixin:
             return False
         if event.button != 1:
             return False
+        self.app.close_preview(schedule_panel_hide=False)
         self.activate_item(index)
         return True
 
@@ -135,6 +147,8 @@ class PointerMixin:
         self.trigger_hovered = False
         if not self.pointer_inside:
             self.cancel_reveal_timer()
+            if self.app.preview_panel is self:
+                self.app.schedule_close_preview(220)
         if self.dock["autohide"] and not self.pointer_inside and self.state not in ("hidden", "hiding"):
             self.schedule_hide()
         return False

@@ -168,6 +168,7 @@ def _sanitize_dock(raw: dict) -> dict:
         ),
         "running_dots": bool(raw.get("running_dots", True)),
         "show_clients": bool(raw.get("show_clients", True)),
+        "show_previews": bool(raw.get("show_previews", True)),
         "items": cleaned,
     }
 

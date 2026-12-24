@@ -34,6 +34,7 @@ DEFAULT_DOCK = {
     "magnify_scale": 1.35,
     "running_dots": True,
     "show_clients": True,
+    "show_previews": True,
     "items": DEFAULT_ITEMS,
 }
 
@@ -50,6 +51,8 @@ FALLBACK_COLORS = {
     "dock_separator": "rgba(224, 227, 230, 0.22)",
     "dock_indicator": "#84cffa",
     "dock_shadow": "rgba(0, 0, 0, 0.48)",
+    "dock_surface": "rgba(32, 36, 38, 0.98)",
+    "dock_error": "#e6133e",
 }
 
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -140,6 +143,7 @@ def normalize_config(raw) -> dict:
         "magnify_scale": round(clamp_float(raw.get("magnify_scale"), 1.0, 1.8, 1.35), 2),
         "running_dots": bool(raw.get("running_dots", True)),
         "show_clients": bool(raw.get("show_clients", True)),
+        "show_previews": bool(raw.get("show_previews", True)),
         "items": items,
     }
 

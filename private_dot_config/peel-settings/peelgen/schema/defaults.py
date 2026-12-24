@@ -178,6 +178,7 @@ DEFAULT_DOCK = {
     "magnify_scale": 1.35,
     "running_dots": True,
     "show_clients": True,
+    "show_previews": True,
     "items": DEFAULT_DOCK_ITEMS,
 }
 DEFAULTS = {

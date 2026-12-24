@@ -13,7 +13,7 @@ gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 
-from peelgen.dock_clients import dock_item_identity
+from peelgen.dock_clients import dock_item_identity, dock_row_positions
 
 def ease_out_cubic(value: float) -> float:
     return 1.0 - (1.0 - value) ** 3
@@ -139,13 +139,19 @@ class RenderMixin:
         metrics = self.metrics
         items = self.items()
         gap = metrics["gap"]
-        widths = []
-        for index, item in enumerate(items):
-            if item.get("type") == "separator":
-                widths.append(float(metrics["sep_width"]))
-            else:
-                widths.append(self.icon_size * self.scales.get(index, 1.0))
-        row_w = sum(widths) + gap * max(0, len(items) - 1)
+        widths = [
+            float(metrics["sep_width"])
+            if item.get("type") == "separator"
+            else float(self.icon_size)
+            for item in items
+        ]
+        shifts: dict[int, float] = {}
+        if self.item_shifts:
+            for index, item in enumerate(items):
+                shift = self.item_shifts.get(dock_item_identity(item), 0.0)
+                if shift:
+                    shifts[index] = shift
+        row_w, raw_entries = dock_row_positions(self.win_w, widths, gap, shifts)
         panel_w = min(row_w + 2 * metrics["hpad"], float(self.win_w))
         if self.panel_width_extra:
             panel_w = max(
@@ -156,32 +162,11 @@ class RenderMixin:
         panel_top = metrics["panel_top"] + offset
         panel_bottom = panel_top + metrics["panel_h"]
         icon_bottom = self.icon_bottom_base + offset
-        cursor = (self.win_w - row_w) / 2.0
         entries = []
-        for index, width in enumerate(widths):
-            x0 = cursor
-            x1 = cursor + width
-            center = (x0 + x1) / 2.0
-            shift = 0.0
-            if self.item_shifts and index < len(items):
-                shift = self.item_shifts.get(
-                    dock_item_identity(items[index]), 0.0
-                )
-            x0 += shift
-            x1 += shift
-            center += shift
-            entries.append(
-                {
-                    "index": index,
-                    "x0": x0,
-                    "x1": x1,
-                    "center": center,
-                    "width": width,
-                    "scale": self.scales.get(index, 1.0),
-                    "shift": shift,
-                }
-            )
-            cursor += width + gap
+        for entry in raw_entries:
+            index = entry["index"]
+            entry["scale"] = self.scales.get(index, 1.0)
+            entries.append(entry)
         return {
             "row_w": row_w,
             "panel_x": panel_x,
@@ -392,7 +377,15 @@ class RenderMixin:
 
             pad = max(4.0, icon * 0.11)
             radius_icon = max(8.0, icon * 0.24) * scale
-            if item.get("type") == "client" and item.get("focused"):
+            matches = self.item_matches.get(
+                item.get("source_index", index)
+            ) or []
+            item_focused = bool(item.get("focused")) or any(
+                match.get("is_focused")
+                or match.get("id") == self.app.focused_client_id
+                for match in matches
+            )
+            if item_focused:
                 rounded_rect(
                     cr,
                     ix - pad,
@@ -479,15 +472,33 @@ class RenderMixin:
                         )
                         set_rgba(cr, self.colors["dock_indicator"], 0.55)
                         cr.fill()
-            elif self.dock["running_dots"] and self.item_matches.get(
-                item.get("source_index", index)
-            ):
-                dot_radius = max(1.8, icon * 0.045)
-                dot_x = entry["center"]
-                dot_y = layout["panel_bottom"] - metrics["bottom_pad"] * 0.56
-                cr.arc(dot_x, dot_y, dot_radius, 0.0, 2.0 * math.pi)
-                set_rgba(cr, self.colors["dock_indicator"])
-                cr.fill()
+            elif self.dock["running_dots"]:
+                if matches:
+                    dot_y = layout["panel_bottom"] - metrics["bottom_pad"] * 0.56
+                    if item_focused:
+                        bar_w = max(6.0, icon * 0.26)
+                        bar_h = max(2.4, icon * 0.055)
+                        rounded_rect(
+                            cr,
+                            entry["center"] - bar_w / 2.0,
+                            dot_y - bar_h / 2.0,
+                            bar_w,
+                            bar_h,
+                            bar_h / 2.0,
+                        )
+                        set_rgba(cr, self.colors["dock_indicator"])
+                        cr.fill()
+                    else:
+                        dot_radius = max(1.8, icon * 0.045)
+                        cr.arc(
+                            entry["center"],
+                            dot_y,
+                            dot_radius,
+                            0.0,
+                            2.0 * math.pi,
+                        )
+                        set_rgba(cr, self.colors["dock_indicator"], 0.86)
+                        cr.fill()
 
         self.update_input_region(layout)
         return False

@@ -66,6 +66,11 @@ class AnimationMixin:
         self.hide_timer_id = None
         if not self.dock["autohide"] or self.app.context_menu_open:
             return False
+        if (
+            self.app.preview_win is not None
+            and self.app.preview_panel is self
+        ):
+            return False
         if self.pointer_inside or self.trigger_hovered:
             return False
         if self.state in ("hidden", "hiding"):
@@ -133,6 +138,8 @@ class AnimationMixin:
             return
         self.cancel_hide_timer()
         self.cancel_reveal_timer()
+        self.cancel_preview_timer()
+        self.app.close_preview_for_panel(self)
         self.pointer_inside = False
         self.pointer_x = None
         self.pointer_y = None

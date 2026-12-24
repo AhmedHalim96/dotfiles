@@ -95,8 +95,10 @@ class BarModuleLayoutTests(unittest.TestCase):
     def test_dock_config_carries_active_clients_switch(self) -> None:
         settings = minimal_settings()
         self.assertTrue(settings["dock"]["show_clients"])
+        self.assertTrue(settings["dock"]["show_previews"])
         config = json.loads(dock_config(settings))
         self.assertTrue(config["show_clients"])
+        self.assertTrue(config["show_previews"])
         self.assertIn("items", config)
 
 
@@ -222,7 +224,7 @@ class DockClientLogicTests(unittest.TestCase):
         self.assertIsNone(dock_clients.client_action_function("copy"))
         self.assertIsNone(dock_clients.client_action_function("bogus"))
 
-    def test_dock_sections_hide_empty_move_active_pins_and_separate(self) -> None:
+    def test_dock_pins_stay_fixed_and_attach_windows(self) -> None:
         pinned = [
             {"type": "app", "id": "floorp.desktop"},
             {"type": "separator"},
@@ -250,6 +252,9 @@ class DockClientLogicTests(unittest.TestCase):
                 "type": "client",
                 "client_id": client["id"],
                 "appid": client["appid"],
+                "title": client.get("title", ""),
+                "focused": bool(client.get("is_focused")),
+                "minimized": bool(client.get("is_minimized")),
             }
             if pin_source_index is not None:
                 item["pin_source_index"] = pin_source_index
@@ -261,16 +266,24 @@ class DockClientLogicTests(unittest.TestCase):
             matches_pin=matches_pin,
             make_client_item=make_client,
         )
-        self.assertEqual([item["type"] for item in items], ["client", "client", "separator", "app"])
-        self.assertEqual(items[0]["client_id"], 1)
-        self.assertEqual(items[0]["pin_source_index"], 0)
-        self.assertEqual(items[1]["client_id"], 2)
-        self.assertEqual(items[1]["pin_source_index"], 3)
-        self.assertEqual(items[3]["id"], "kitty.desktop")
-        self.assertEqual(items[3]["source_index"], 2)
+        # Pins keep their configured order even while their app is running.
+        self.assertEqual(
+            [item["type"] for item in items],
+            ["app", "separator", "app", "command"],
+        )
+        self.assertEqual(
+            [item["source_index"] for item in items], [0, 1, 2, 3]
+        )
+        self.assertEqual(
+            [window["client_id"] for window in items[0]["windows"]], [1]
+        )
+        self.assertEqual(items[0]["window_count"], 1)
+        self.assertEqual(
+            [window["client_id"] for window in items[3]["windows"]], [2]
+        )
+        self.assertEqual(items[3]["window_count"], 1)
+        self.assertNotIn("windows", items[2])
 
-        # A pin and its active client share an identity so the dock can animate
-        # the pinned icon sliding into the active zone and back.
         self.assertEqual(
             dock_clients.dock_item_identity({"type": "app", "source_index": 3}),
             dock_clients.dock_item_identity(
@@ -281,14 +294,144 @@ class DockClientLogicTests(unittest.TestCase):
         only_clients = dock_clients.compose_dock_items(
             [], clients, matches_pin=matches_pin, make_client_item=make_client
         )
-        self.assertEqual([item["type"] for item in only_clients], ["client", "client"])
+        self.assertEqual(
+            [item["type"] for item in only_clients], ["client", "client"]
+        )
 
         only_pins = dock_clients.compose_dock_items(
             pinned, [], matches_pin=matches_pin, make_client_item=make_client
         )
-        self.assertEqual([item["type"] for item in only_pins], ["app", "separator", "app", "command"])
+        self.assertEqual(
+            [item["type"] for item in only_pins],
+            ["app", "separator", "app", "command"],
+        )
         self.assertFalse(dock_clients.has_dock_content([{"type": "separator"}]))
         self.assertTrue(dock_clients.has_dock_content(only_pins))
+
+    def test_unpinned_windows_group_by_app_like_macos(self) -> None:
+        pinned = [{"type": "app", "id": "kitty.desktop"}]
+        clients = [
+            self._client(1, "HDMI-A-1", [1], appid="floorp", title="Tab A"),
+            self._client(2, "HDMI-A-1", [1], appid="kitty", title="Terminal"),
+            self._client(
+                3,
+                "HDMI-A-1",
+                [1],
+                appid="floorp",
+                title="Tab B",
+                is_focused=True,
+            ),
+        ]
+
+        def matches_pin(pin: dict, client: dict) -> bool:
+            return client.get("appid") == str(pin.get("id", "")).removesuffix(".desktop")
+
+        def make_client(client: dict, pin_source_index):
+            return {
+                "type": "client",
+                "client_id": client["id"],
+                "appid": client["appid"],
+                "title": client.get("title", ""),
+                "focused": bool(client.get("is_focused")),
+                "minimized": bool(client.get("is_minimized")),
+            }
+
+        items = dock_clients.compose_dock_items(
+            pinned,
+            clients,
+            matches_pin=matches_pin,
+            make_client_item=make_client,
+        )
+        self.assertEqual(
+            [item["type"] for item in items], ["client", "separator", "app"]
+        )
+        floorp = items[0]
+        self.assertEqual(floorp["appid"], "floorp")
+        self.assertEqual(floorp["window_count"], 2)
+        self.assertEqual(
+            [window["client_id"] for window in floorp["windows"]], [1, 3]
+        )
+        self.assertTrue(floorp["focused"])
+        kitty = items[2]
+        self.assertEqual(kitty["id"], "kitty.desktop")
+        self.assertEqual(kitty["source_index"], 0)
+        self.assertEqual(kitty["window_count"], 1)
+        self.assertEqual(kitty["windows"][0]["client_id"], 2)
+
+        hidden_clients = dock_clients.compose_dock_items(
+            pinned,
+            clients,
+            matches_pin=matches_pin,
+            make_client_item=make_client,
+            include_unpinned=False,
+        )
+        self.assertEqual([item["type"] for item in hidden_clients], ["app"])
+        self.assertEqual(hidden_clients[0]["window_count"], 1)
+
+    def test_preview_grid_layout_wraps_and_fits_monitor(self) -> None:
+        one = dock_clients.preview_grid_layout(1, 1920)
+        self.assertEqual((one["cols"], one["rows"]), (1, 1))
+        self.assertEqual((one["width"], one["height"]), (240, 196))
+
+        five = dock_clients.preview_grid_layout(5, 1920)
+        self.assertEqual((five["cols"], five["rows"]), (4, 2))
+        self.assertEqual((five["width"], five["height"]), (924, 380))
+
+        narrow = dock_clients.preview_grid_layout(5, 600)
+        self.assertEqual((narrow["cols"], narrow["rows"]), (2, 3))
+        self.assertEqual((narrow["width"], narrow["height"]), (468, 564))
+
+        empty = dock_clients.preview_grid_layout(0, 1920)
+        self.assertEqual((empty["cols"], empty["rows"]), (0, 0))
+
+    def test_preview_cards_match_monitor_aspect_ratio(self) -> None:
+        wide = dock_clients.preview_card_size(1920, 1080)
+        self.assertEqual((wide["thumb_w"], wide["thumb_h"]), (200, 113))
+        self.assertEqual((wide["card_w"], wide["card_h"]), (216, 165))
+
+        class16x10 = dock_clients.preview_card_size(1920, 1200)
+        self.assertEqual(
+            (class16x10["thumb_w"], class16x10["thumb_h"]), (200, 125)
+        )
+        self.assertEqual(
+            (class16x10["card_w"], class16x10["card_h"]), (216, 177)
+        )
+
+        portrait = dock_clients.preview_card_size(1080, 1920)
+        self.assertEqual(
+            (portrait["thumb_w"], portrait["thumb_h"]), (104, 184)
+        )
+        self.assertEqual(
+            (portrait["card_w"], portrait["card_h"]), (120, 236)
+        )
+
+        layout = dock_clients.preview_grid_layout(
+            5,
+            1920,
+            card_w=wide["card_w"],
+            card_h=wide["card_h"],
+        )
+        self.assertEqual((layout["cols"], layout["rows"]), (4, 2))
+        self.assertEqual((layout["width"], layout["height"]), (924, 366))
+
+    def test_dock_row_positions_stay_stable_for_pinned_items(self) -> None:
+        row_w, entries = dock_clients.dock_row_positions(
+            100.0, [20.0, 20.0, 20.0], 10.0
+        )
+        self.assertEqual(row_w, 80.0)
+        self.assertEqual(
+            [entry["center"] for entry in entries], [20.0, 50.0, 80.0]
+        )
+
+        shifted_w, shifted = dock_clients.dock_row_positions(
+            100.0, [20.0, 20.0, 20.0], 10.0, {1: 5.0}
+        )
+        self.assertEqual(shifted_w, row_w)
+        self.assertEqual(shifted[0]["center"], 20.0)
+        self.assertEqual(shifted[1]["center"], 55.0)
+        self.assertEqual(shifted[2]["center"], 80.0)
+        # Widths remain base widths; hover scale never enters the row layout.
+        self.assertEqual([entry["width"] for entry in shifted], [20.0] * 3)
 
     def test_dock_theme_includes_gnome_style_context_menu(self) -> None:
         style = dock_theme(minimal_settings())
