@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate Peel Settings fragments for eww, Mango, kitty, fuzzel, Strata,
-CopyQ, Yazi, SwayNC, Neovim/LazyVim, Floorp and the peel CLI modules.
+CopyQ, Yazi, SwayNC, Neovim/LazyVim, Zed, Floorp and the peel CLI modules.
 
 One shared palette drives every target. Generated files are written atomically;
 hand-written configuration only ever receives a single, marker-tagged
@@ -16,6 +16,7 @@ include/source/theme line the first time.
     ~/.config/yazi/theme.toml
     ~/.config/nvim/colors/peel.lua
     ~/.config/nvim/plugin/peel-theme.lua
+    ~/.config/zed/themes/peel.json
     ~/.config/copyq/themes/peel.ini
     ~/.config/peel/config.toml
     ~/.config/Kvantum/Peel/
@@ -130,6 +131,14 @@ from peelgen.generators.swaync import (  # noqa: F401
     swaync_style_block,
 )
 from peelgen.generators.yazi import yazi_theme  # noqa: F401
+from peelgen.generators.zed import (  # noqa: F401
+    THEME_FILE as ZED_THEME_FILE,
+    is_peel_zed_theme,
+    zed_theme,
+    zed_theme_data,
+    zed_theme_errors,
+    zed_theme_name,
+)
 from peelgen.outputs import (  # noqa: F401
     _append_once,
     _backup_once,
@@ -158,6 +167,8 @@ from peelgen.outputs import (  # noqa: F401
     write_neovim,
     write_swaync,
     write_system_stage,
+    write_zed,
+    zed_paths,
 )
 from peelgen.schema import (  # noqa: F401
     COLOR_VARS,

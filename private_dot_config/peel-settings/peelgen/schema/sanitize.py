@@ -407,6 +407,7 @@ def sanitize(settings: dict) -> dict:
     raw_strata = raw_apps.get("strata") or {}
     raw_gtk = raw_apps.get("gtk") or {}
     raw_nvim = raw_apps.get("nvim") or {}
+    raw_zed = raw_apps.get("zed") or {}
     raw_kvantum = raw_apps.get("kvantum") or {}
     raw_floorp = raw_apps.get("floorp") or {}
     clean["apps"] = {
@@ -454,6 +455,9 @@ def sanitize(settings: dict) -> dict:
         "nvim": {
             "enabled": bool(raw_nvim.get("enabled", True)),
             "transparent": bool(raw_nvim.get("transparent", True)),
+        },
+        "zed": {
+            "enabled": bool(raw_zed.get("enabled", True)),
         },
         "copyq": {
             "enabled": bool((raw_apps.get("copyq") or {}).get("enabled", True)),

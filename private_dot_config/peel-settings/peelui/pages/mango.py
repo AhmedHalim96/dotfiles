@@ -14,11 +14,12 @@ from ..widgets import ColorRow, NumberRow
 
 class MangoPageMixin:
     def build_mango_page(self):
-        return self.make_page(
+        return self.make_tabbed_page(
+            "mango",
             [
-                self.build_mango_layout_group(),
-                self.build_mango_colors_group(),
-                self.build_mango_effects_group(),
+                ("layout", "Layout", [self.build_mango_layout_group()]),
+                ("colors", "Colors", [self.build_mango_colors_group()]),
+                ("effects", "Effects", [self.build_mango_effects_group()]),
             ]
         )
 

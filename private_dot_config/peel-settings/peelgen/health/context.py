@@ -52,6 +52,7 @@ def _dirs_for_home(home: Path) -> TargetDirs:
         strata=config / "strata",
         yazi=config / "yazi",
         nvim=config / "nvim",
+        zed=config / "zed",
         copyq=config / "copyq",
         swaync=config / "swaync",
         dock=config / "peel-dock",

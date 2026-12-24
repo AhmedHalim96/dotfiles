@@ -69,6 +69,11 @@ from .generators.swaync import (
     swaync_style_block,
 )
 from .generators.yazi import yazi_theme
+from .generators.zed import (
+    THEME_FILE as ZED_THEME_FILE,
+    is_peel_zed_theme,
+    zed_theme as zed_theme_content,
+)
 from .schema import TargetDirs, resolve_floorp, sanitize
 
 
@@ -145,6 +150,10 @@ def neovim_paths(dirs: TargetDirs) -> dict[str, Path]:
         "nvim_colors": dirs.nvim / "colors/peel.lua",
         "nvim_loader": dirs.nvim / "plugin/peel-theme.lua",
     }
+
+
+def zed_paths(dirs: TargetDirs) -> dict[str, Path]:
+    return {"zed_theme": dirs.zed / "themes" / ZED_THEME_FILE}
 
 
 def gtklock_paths(dirs: TargetDirs) -> dict[str, Path]:
@@ -241,6 +250,7 @@ def backup_targets(dirs: TargetDirs) -> None:
         **generated_paths(dirs),
         **swaync_paths(dirs),
         **neovim_paths(dirs),
+        **zed_paths(dirs),
         **gtklock_paths(dirs),
         **kvantum_paths(dirs),
     }.items():
@@ -267,6 +277,7 @@ def restore_backup(dirs: TargetDirs) -> int:
         **generated_paths(dirs),
         **swaync_paths(dirs),
         **neovim_paths(dirs),
+        **zed_paths(dirs),
         **gtklock_paths(dirs),
         **kvantum_paths(dirs),
     }.items():
@@ -383,6 +394,22 @@ def write_neovim(settings: dict, dirs: TargetDirs) -> list[Path]:
         loader.unlink()
         written.append(loader)
     return written
+
+
+def write_zed(settings: dict, dirs: TargetDirs) -> list[Path]:
+    """Write Zed's local Peel theme, or remove our stale generated copy."""
+    target = zed_paths(dirs)["zed_theme"]
+    if settings["apps"]["zed"]["enabled"]:
+        atomic_write(target, zed_theme_content(settings))
+        return [target]
+    try:
+        existing = target.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    if is_peel_zed_theme(existing):
+        target.unlink()
+        return [target]
+    return []
 
 
 def write_gtklock(settings: dict, dirs: TargetDirs) -> list[Path]:
@@ -805,6 +832,7 @@ def generate(
         written.append(path)
     written.extend(write_swaync(settings, dirs))
     written.extend(write_neovim(settings, dirs))
+    written.extend(write_zed(settings, dirs))
     written.extend(write_gtklock(settings, dirs))
     written.extend(write_gtk_theme(settings, dirs))
     written.extend(write_kvantum(settings, dirs))

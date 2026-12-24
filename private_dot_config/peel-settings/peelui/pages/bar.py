@@ -25,14 +25,27 @@ from ..widgets import ColorRow, NumberRow
 
 class BarPageMixin:
     def build_bar_page(self):
-        return self.make_page(
+        return self.make_tabbed_page(
+            "bar",
             [
-                self.build_bar_runtime_group(),
-                self.build_presets_group(),
-                self.build_colors_group(),
-                self.build_extra_colors_group(),
-                self.build_appearance_group(),
-                self.build_bar_layout_group(),
+                (
+                    "general",
+                    "General",
+                    [
+                        self.build_bar_runtime_group(),
+                        self.build_presets_group(),
+                    ],
+                ),
+                (
+                    "style",
+                    "Style",
+                    [
+                        self.build_colors_group(),
+                        self.build_extra_colors_group(),
+                        self.build_appearance_group(),
+                    ],
+                ),
+                ("layout", "Layout", [self.build_bar_layout_group()]),
             ]
         )
 

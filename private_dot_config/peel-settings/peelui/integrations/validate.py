@@ -16,6 +16,10 @@ from peelgen.generators.commands import (
     COMMANDS_CONFIG_FILE,
     COMMANDS_SECTIONS,
 )
+from peelgen.generators.zed import (
+    THEME_FILE as ZED_THEME_FILE,
+    zed_theme_errors,
+)
 
 from peelgen.modules import layout_errors
 
@@ -164,6 +168,15 @@ def validate_generated(
             json.loads(swaync_config.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             errors.append(f"SwayNC: {exc}")
+
+    zed_theme_file = dirs.zed / "themes" / ZED_THEME_FILE
+    if zed_theme_file.exists():
+        try:
+            zed_text = zed_theme_file.read_text(encoding="utf-8")
+        except OSError as exc:
+            errors.append(f"Zed: {exc}")
+        else:
+            errors.extend(zed_theme_errors(zed_text))
 
     luac = shutil.which("luac")
     if luac:

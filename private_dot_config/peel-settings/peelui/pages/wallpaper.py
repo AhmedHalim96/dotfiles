@@ -19,10 +19,15 @@ from ..widgets import make_dropdown
 
 class WallpaperPageMixin:
     def build_wallpaper_page(self):
-        return self.make_page(
+        return self.make_tabbed_page(
+            "wallpaper",
             [
-                self.build_wallpaper_group(),
-                self.build_wallpaper_colors_group(),
+                ("wallpaper", "Wallpaper", [self.build_wallpaper_group()]),
+                (
+                    "colors",
+                    "Colors",
+                    [self.build_wallpaper_colors_group()],
+                ),
             ]
         )
 

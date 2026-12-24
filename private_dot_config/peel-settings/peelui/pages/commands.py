@@ -57,13 +57,32 @@ class CommandsPageMixin:
         self._record_idle_status = "Idle"
         self._commands_closing = False
         self.record_start_buttons: list[Gtk.Button] = []
-        return self.make_page(
+        return self.make_tabbed_page(
+            "commands",
             [
-                self.build_screenshot_commands_group(),
-                self.build_notify_commands_group(),
-                self.build_record_commands_group(),
-                self.build_bin_commands_group(),
-                self.build_desktop_commands_group(),
+                (
+                    "screenshot",
+                    "Screenshot",
+                    [self.build_screenshot_commands_group()],
+                ),
+                (
+                    "notifications",
+                    "Notifications",
+                    [self.build_notify_commands_group()],
+                ),
+                (
+                    "recording",
+                    "Recording",
+                    [self.build_record_commands_group()],
+                ),
+                (
+                    "tools",
+                    "Tools",
+                    [
+                        self.build_bin_commands_group(),
+                        self.build_desktop_commands_group(),
+                    ],
+                ),
             ]
         )
 

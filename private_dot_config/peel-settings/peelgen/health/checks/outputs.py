@@ -19,6 +19,7 @@ from ...generators.kvantum import (
 )
 from ...generators.neovim import neovim_colorscheme
 from ...generators.swaync import swaync_config, swaync_style_block
+from ...generators.zed import zed_theme
 from ...schema import TargetDirs
 from ..common import (
     repo_dir,
@@ -135,6 +136,18 @@ def _check_generated_outputs(ctx: _Context) -> CheckResult:
         loader_path = nvim_paths["nvim_loader"]
         if not loader_path.is_file():
             missing.append(_OUTPUT_LABELS["nvim_loader"])
+
+    if settings["apps"]["zed"]["enabled"]:
+        zed_path = outputs_mod.zed_paths(dirs)["zed_theme"]
+        checked += 1
+        label = _OUTPUT_LABELS["zed_theme"]
+        try:
+            if not zed_path.is_file():
+                missing.append(label)
+            elif zed_path.read_text(encoding="utf-8") != zed_theme(settings):
+                mismatched.append(label)
+        except OSError as exc:
+            mismatched.append(f"{label} ({exc})")
 
     if settings["apps"]["gtklock"]["enabled"]:
         try:

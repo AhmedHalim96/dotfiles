@@ -146,6 +146,9 @@ class PeelSettingsWindow(
 
     def build_ui(self):
         self.stack = Adw.ViewStack()
+        self._subtab_stacks: dict[str, Adw.ViewStack] = {}
+        self._subtab_specs: dict[str, list[tuple[str, str]]] = {}
+        self._last_subtab: dict[str, str] = {}
         pages = (
             ("bar", "Bar", "view-grid-symbolic", self.build_bar_page),
             (
@@ -182,10 +185,13 @@ class PeelSettingsWindow(
         )
         self._page_titles = {name: title for name, title, _, _ in pages}
         for name, title, icon_name, builder in pages:
-            self.stack.add_titled_with_icon(builder(), name, title, icon_name)
+            page = builder()
+            self.stack.add_titled_with_icon(page, name, title, icon_name)
+            subtabs = self._subtab_specs.get(name, [])
+            if subtabs:
+                self._last_subtab[name] = subtabs[0][0]
 
-        self.sidebar = Adw.ViewSwitcherSidebar()
-        self.sidebar.set_stack(self.stack)
+        self.sidebar = self._build_sidebar(pages)
         self.sidebar.connect("activated", self._on_sidebar_activated)
         sidebar_header = Adw.HeaderBar()
         sidebar_header.set_title_widget(Adw.WindowTitle(title="Peel Settings"))
@@ -228,6 +234,7 @@ class PeelSettingsWindow(
         self.split_view.set_content(self.content_page)
 
         self.stack.connect("notify::visible-child", self._on_visible_page_changed)
+        self._sync_sidebar_selection()
         self._update_page_title()
 
         breakpoint = Adw.Breakpoint.new(
@@ -241,11 +248,94 @@ class PeelSettingsWindow(
         self.toast_overlay.set_child(self.split_view)
         self.set_content(self.toast_overlay)
 
-    def _on_sidebar_activated(self, *_args):
+    def _build_sidebar(self, pages) -> Adw.Sidebar:
+        sidebar = Adw.Sidebar()
+        sidebar.set_vexpand(True)
+        section = Adw.SidebarSection()
+        sidebar.append(section)
+        self._sidebar_main_items: dict[str, Adw.SidebarItem] = {}
+        self._sidebar_sub_items: dict[tuple[str, str], Adw.SidebarItem] = {}
+        for name, title, icon_name, _builder in pages:
+            main_item = Adw.SidebarItem(title=title)
+            main_item.set_icon_name(icon_name)
+            main_item.peel_target = (name, None)
+            section.append(main_item)
+            self._sidebar_main_items[name] = main_item
+            for sub_name, sub_title in self._subtab_specs.get(name, []):
+                sub_item = Adw.SidebarItem(title=sub_title)
+                if hasattr(sub_item, "set_prefix"):
+                    spacer = Gtk.Box()
+                    spacer.set_size_request(48, -1)
+                    sub_item.set_prefix(spacer)
+                else:
+                    sub_item.set_title(f"    {sub_title}")
+                sub_item.peel_target = (name, sub_name)
+                sub_item.set_visible(False)
+                section.append(sub_item)
+                self._sidebar_sub_items[(name, sub_name)] = sub_item
+                stack = self._subtab_stacks.get(name)
+                if stack is not None and not getattr(
+                    stack, "_peel_sidebar_connected", False
+                ):
+                    stack.connect(
+                        "notify::visible-child", self._on_subtab_changed
+                    )
+                    stack._peel_sidebar_connected = True
+        return sidebar
+
+    def _on_sidebar_activated(self, _sidebar, index):
+        item = self.sidebar.get_item(index)
+        target = getattr(item, "peel_target", None)
+        if target is not None:
+            name, sub_name = target
+            if sub_name is None:
+                stack = self._subtab_stacks.get(name)
+                specs = self._subtab_specs.get(name, [])
+                if stack is not None and specs:
+                    last = self._last_subtab.get(name, specs[0][0])
+                    if last not in {sub for sub, _title in specs}:
+                        last = specs[0][0]
+                    stack.set_visible_child_name(last)
+                    self._last_subtab[name] = last
+            else:
+                stack = self._subtab_stacks.get(name)
+                if stack is not None:
+                    stack.set_visible_child_name(sub_name)
+                    self._last_subtab[name] = sub_name
+            self.stack.set_visible_child_name(name)
+            self._sync_sidebar_selection()
         if self.split_view.get_collapsed():
             self.split_view.set_show_content(True)
 
+    def _on_subtab_changed(self, stack, _param):
+        name = self.stack.get_visible_child_name()
+        if self._subtab_stacks.get(name) is stack:
+            self._sync_sidebar_selection()
+
+    def _sync_sidebar_selection(self):
+        if not hasattr(self, "_sidebar_main_items"):
+            return
+        name = self.stack.get_visible_child_name()
+        if name not in self._sidebar_main_items:
+            return
+        for main_name, specs in self._subtab_specs.items():
+            visible = main_name == name
+            for sub_name, _title in specs:
+                self._sidebar_sub_items[(main_name, sub_name)].set_visible(
+                    visible
+                )
+        stack = self._subtab_stacks.get(name)
+        sub_name = stack.get_visible_child_name() if stack is not None else None
+        target = self._sidebar_sub_items.get((name, sub_name))
+        if target is None:
+            target = self._sidebar_main_items[name]
+        else:
+            self._last_subtab[name] = sub_name
+        if self.sidebar.get_selected() != target.get_index():
+            self.sidebar.set_selected(target.get_index())
+
     def _on_visible_page_changed(self, *_args):
+        self._sync_sidebar_selection()
         self._update_page_title()
 
     def _update_page_title(self):
@@ -273,6 +363,29 @@ class PeelSettingsWindow(
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scrolled.set_child(clamp)
         return scrolled
+
+    def make_tabbed_page(self, key: str, tabs) -> Gtk.Widget:
+        """Create a page whose module groups live in nested sidebar subtabs.
+
+        ``tabs`` is an iterable of ``(name, title, groups)`` tuples. The
+        window builds the vertical sidebar tree from these and switches the
+        returned stack; no horizontal switcher is shown in the content area.
+        """
+        tabs = list(tabs)
+        if len(tabs) <= 1:
+            groups = tabs[0][2] if tabs else []
+            return self.make_page(groups)
+
+        stack = Adw.ViewStack()
+        stack.set_hexpand(True)
+        stack.set_vexpand(True)
+        for name, title, groups in tabs:
+            stack.add_titled(self.make_page(groups), name, title)
+        self._subtab_stacks[key] = stack
+        self._subtab_specs[key] = [
+            (name, title) for name, title, _groups in tabs
+        ]
+        return stack
 
 
     def populate(self, settings: dict):
@@ -521,6 +634,13 @@ class PeelSettingsWindow(
             and not data["apps"]["nvim"]["enabled"]
         ):
             summary.append("Neovim (theme removed)")
+
+        if dirty["apps"] and data["apps"]["zed"]["enabled"]:
+            summary.append(
+                f"Zed (theme ready; pick {gen.zed_theme_name(data)} in Zed)"
+            )
+        elif dirty["apps"] and self.settings["apps"]["zed"]["enabled"]:
+            summary.append("Zed (theme removed)")
 
         if any(dirty[key] for key in ("colors", "apps", "wallpaper")) and data["apps"][
             "copyq"

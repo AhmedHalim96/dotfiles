@@ -280,6 +280,7 @@ DEFAULTS = {
         },
         "yazi": {"enabled": True},
         "nvim": {"enabled": True, "transparent": True},
+        "zed": {"enabled": True},
         "copyq": {"enabled": True, "accent": "primary"},
         "kvantum": {"enabled": True},
         "floorp": {

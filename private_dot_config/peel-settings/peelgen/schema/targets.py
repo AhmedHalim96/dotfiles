@@ -15,6 +15,7 @@ class TargetDirs:
     strata: Path = field(default_factory=lambda: Path.home() / ".config/strata")
     yazi: Path = field(default_factory=lambda: Path.home() / ".config/yazi")
     nvim: Path = field(default_factory=lambda: Path.home() / ".config/nvim")
+    zed: Path = field(default_factory=lambda: Path.home() / ".config/zed")
     copyq: Path = field(default_factory=lambda: Path.home() / ".config/copyq")
     swaync: Path = field(default_factory=lambda: Path.home() / ".config/swaync")
     bar: Path = field(default_factory=lambda: Path.home() / ".config/peel-bar")

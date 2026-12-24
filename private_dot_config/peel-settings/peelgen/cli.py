@@ -23,6 +23,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--strata-dir", type=Path, default=TargetDirs().strata)
     parser.add_argument("--yazi-dir", type=Path, default=TargetDirs().yazi)
     parser.add_argument("--nvim-dir", type=Path, default=TargetDirs().nvim)
+    parser.add_argument("--zed-dir", type=Path, default=TargetDirs().zed)
     parser.add_argument("--copyq-dir", type=Path, default=TargetDirs().copyq)
     parser.add_argument("--kvantum-dir", type=Path, default=TargetDirs().kvantum)
     parser.add_argument("--swaync-dir", type=Path, default=TargetDirs().swaync)
@@ -76,6 +77,7 @@ def main(argv: list[str]) -> int:
         strata=args.strata_dir.expanduser(),
         yazi=args.yazi_dir.expanduser(),
         nvim=args.nvim_dir.expanduser(),
+        zed=args.zed_dir.expanduser(),
         copyq=args.copyq_dir.expanduser(),
         kvantum=args.kvantum_dir.expanduser(),
         swaync=args.swaync_dir.expanduser(),

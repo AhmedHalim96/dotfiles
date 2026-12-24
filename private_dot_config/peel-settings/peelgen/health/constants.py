@@ -101,6 +101,7 @@ _OUTPUT_LABELS = {
     "gtklock_service": "Lock bridge service",
     "nvim_colors": "Neovim colorscheme",
     "nvim_loader": "Neovim loader",
+    "zed_theme": "Zed theme",
 }
 
 _REVISION_RE = re.compile(r"(\(defvar eww_config_revision )\d+(\))")

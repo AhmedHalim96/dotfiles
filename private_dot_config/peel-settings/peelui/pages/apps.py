@@ -1,5 +1,5 @@
-"""The Apps tab: kitty, fuzzel, Yazi, CopyQ, SwayNC, Strata, GTK, Kvantum,
-gtklock, SDDM, Limine and Floorp."""
+"""The Apps tab: kitty, fuzzel, Yazi, Neovim, Zed, CopyQ, SwayNC, Strata,
+GTK, Kvantum, gtklock, SDDM, Limine and Floorp."""
 
 from __future__ import annotations
 
@@ -20,21 +20,50 @@ from ..widgets import NumberRow, TextRow, installed_gtk_themes, make_dropdown
 
 class AppsPageMixin:
     def build_apps_page(self):
-        return self.make_page(
+        return self.make_tabbed_page(
+            "apps",
             [
-                self.build_kitty_group(),
-                self.build_fuzzel_group(),
-                self.build_yazi_group(),
-                self.build_neovim_group(),
-                self.build_copyq_group(),
-                self.build_swaync_group(),
-                self.build_strata_group(),
-                self.build_gtk_group(),
-                self.build_kvantum_group(),
-                self.build_gtklock_group(),
-                self.build_sddm_group(),
-                self.build_limine_group(),
-                self.build_floorp_group(),
+                (
+                    "terminal",
+                    "Terminal",
+                    [self.build_kitty_group(), self.build_fuzzel_group()],
+                ),
+                (
+                    "editors",
+                    "Editors",
+                    [
+                        self.build_yazi_group(),
+                        self.build_neovim_group(),
+                        self.build_zed_group(),
+                    ],
+                ),
+                (
+                    "desktop",
+                    "Desktop",
+                    [
+                        self.build_copyq_group(),
+                        self.build_swaync_group(),
+                        self.build_strata_group(),
+                    ],
+                ),
+                (
+                    "theming",
+                    "Theming",
+                    [
+                        self.build_gtk_group(),
+                        self.build_kvantum_group(),
+                        self.build_floorp_group(),
+                    ],
+                ),
+                (
+                    "system",
+                    "System",
+                    [
+                        self.build_gtklock_group(),
+                        self.build_sddm_group(),
+                        self.build_limine_group(),
+                    ],
+                ),
             ]
         )
 
@@ -375,6 +404,28 @@ class AppsPageMixin:
         group.add(hint)
         return group
 
+    def build_zed_group(self):
+        group = Adw.PreferencesGroup(
+            title="Zed",
+            description=(
+                "Generates a local Zed theme from the shared palette. Pick "
+                "the Peel theme in Zed's theme selector (ctrl-k ctrl-t)."
+            ),
+        )
+        self.zed_switch = Adw.SwitchRow(
+            title="Apply Peel theme",
+            subtitle="Writes ~/.config/zed/themes/peel.json",
+        )
+        self.zed_switch.connect("notify::active", lambda *_: self.mark_dirty("apps"))
+        group.add(self.zed_switch)
+
+        row = Adw.ActionRow(
+            title="Generated theme",
+            subtitle="Peel Dark / Peel Light follows the palette brightness",
+        )
+        group.add(row)
+        return group
+
     def build_copyq_group(self):
         group = Adw.PreferencesGroup(
             title="CopyQ",
@@ -677,6 +728,9 @@ class AppsPageMixin:
         self.nvim_switch.set_active(bool(nvim.get("enabled", True)))
         self.nvim_transparent_switch.set_active(bool(nvim.get("transparent", True)))
 
+        zed = settings["apps"]["zed"]
+        self.zed_switch.set_active(bool(zed.get("enabled", True)))
+
         copyq = settings["apps"]["copyq"]
         self.copyq_switch.set_active(bool(copyq.get("enabled", True)))
         self.copyq_accent_dropdown.set_selected(
@@ -771,6 +825,7 @@ class AppsPageMixin:
                 "enabled": self.nvim_switch.get_active(),
                 "transparent": self.nvim_transparent_switch.get_active(),
             },
+            "zed": {"enabled": self.zed_switch.get_active()},
             "copyq": {
                 "enabled": self.copyq_switch.get_active(),
                 "accent": "primary"

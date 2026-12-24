@@ -108,9 +108,9 @@ def _magenta(colors: dict, background: str, taken: list[str]) -> str:
     return candidate
 
 
-def kitty_conf(settings: dict) -> str:
+def ansi_palette(settings: dict) -> dict[str, str]:
+    """Resolve the shared palette into readable ANSI terminal colors."""
     colors = settings["colors"]
-    kitty = settings["apps"]["kitty"]
     background = colors["background"]
     foreground = ensure_contrast(colors["fg"], background, 7.0)
     dim = ensure_contrast(colors["text_dim"], background, 5.0)
@@ -126,23 +126,48 @@ def kitty_conf(settings: dict) -> str:
     taken.append(resolved["cyan"])
     resolved["magenta"] = _magenta(colors, background, taken)
 
-    ansi = {
-        1: resolved["red"],
-        2: resolved["green"],
-        3: resolved["yellow"],
-        4: resolved["blue"],
-        5: resolved["magenta"],
-        6: resolved["cyan"],
+    palette = {
+        "black": background,
+        "red": resolved["red"],
+        "green": resolved["green"],
+        "yellow": resolved["yellow"],
+        "blue": resolved["blue"],
+        "magenta": resolved["magenta"],
+        "cyan": resolved["cyan"],
+        "white": foreground,
+        "bright_black": dim,
+        "bright_white": _brighten(foreground, background),
     }
+    for name in ("red", "green", "yellow", "blue", "magenta", "cyan"):
+        palette[f"bright_{name}"] = _brighten(resolved[name], background)
+    return palette
+
+
+def kitty_conf(settings: dict) -> str:
+    colors = settings["colors"]
+    kitty = settings["apps"]["kitty"]
+    background = colors["background"]
+    palette = ansi_palette(settings)
+    foreground = palette["white"]
+
     color_map = {
-        0: background,
-        7: foreground,
-        8: dim,
-        15: _brighten(foreground, background),
+        0: palette["black"],
+        1: palette["red"],
+        2: palette["green"],
+        3: palette["yellow"],
+        4: palette["blue"],
+        5: palette["magenta"],
+        6: palette["cyan"],
+        7: palette["white"],
+        8: palette["bright_black"],
+        9: palette["bright_red"],
+        10: palette["bright_green"],
+        11: palette["bright_yellow"],
+        12: palette["bright_blue"],
+        13: palette["bright_magenta"],
+        14: palette["bright_cyan"],
+        15: palette["bright_white"],
     }
-    for index, value in ansi.items():
-        color_map[index] = value
-        color_map[index + 8] = _brighten(value, background)
 
     accent = ensure_contrast(colors["primary"], background, 3.0)
     accent_text = readable_on(accent, background, foreground)

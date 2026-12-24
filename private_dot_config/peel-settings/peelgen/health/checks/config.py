@@ -27,6 +27,7 @@ def _peel_directories(dirs: TargetDirs) -> list[Path]:
         dirs.strata,
         dirs.yazi,
         dirs.nvim,
+        dirs.zed,
         dirs.copyq,
         dirs.swaync,
         dirs.dock,

@@ -169,6 +169,9 @@
       "enabled": true,
       "transparent": true
     },
+    "zed": {
+      "enabled": true
+    },
     "copyq": {
       "enabled": true,
       "accent": "primary"
@@ -229,7 +232,7 @@
     "record": {
       "save_dir": "",
       "container": "mkv",
-      "codec": "libx264",
+      "codec": "libx264rgb",
       "preset": "fast",
       "crf": 22,
       "fps": 60,

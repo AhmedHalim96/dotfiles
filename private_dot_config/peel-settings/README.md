@@ -15,6 +15,7 @@ generated fragments for every part of the desktop:
 ~/.config/yazi/theme.toml
 ~/.config/nvim/colors/peel.lua
 ~/.config/nvim/plugin/peel-theme.lua
+~/.config/zed/themes/peel.json
 ~/.config/copyq/themes/peel.ini
 ~/.config/Kvantum/Peel/
 ~/.config/Kvantum/kvantum.kvconfig
@@ -216,7 +217,7 @@ existing commands and imports working. The implementation is split by concern:
 - `peelgen/schema/` — defaults (`defaults.py`), target directories and Floorp
   resolution (`targets.py`) and the settings sanitizer (`sanitize.py`).
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
-  `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `floorp`, `copyq`,
+  `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `zed`, `floorp`, `copyq`,
   `swaync`, `gtklock`, `gtk`, `sddm`, `limine`, `dock`, `commands`, `bar_gtk`),
   plus `floorp_ext` for packaging and registering the local page-theme
   extension. `bar_gtk/` is a package split into `config.py`, `style.py`,
@@ -280,7 +281,13 @@ existing commands and imports working. The implementation is split by concern:
 
 The app uses a GNOME Settings-style vertical sidebar. On narrow windows it
 collapses into a page list with back navigation, while the Apply and Reset
-buttons stay in the page header.
+buttons stay in the page header. Pages with several modules expand their
+subtab list vertically under the active main tab in the sidebar (Bar:
+General/Style/Layout; Mango: Layout/Colors/Effects; Apps:
+Terminal/Editors/Desktop/Theming/System; Commands:
+Screenshot/Notifications/Recording/Tools; Dock: Behaviour/Appearance/Items;
+Wallpaper: Wallpaper/Colors), and remember the last subtab when you return to
+a main tab.
 
 - **Bar** — presets, base colors, accent colors, bar geometry (height, margins,
   padding, opacity, radius scale, font scale, border), and a per-monitor
@@ -293,7 +300,8 @@ buttons stay in the page header.
   split, maximized, scratchpad, global, overlay, root, shadow).
 - **Apps** — kitty background opacity, font family and size; fuzzel font, icon
   theme, width, lines and border; the Yazi theme switch; the Neovim/LazyVim
-  colorscheme switch with transparent-background control; the CopyQ theme
+  colorscheme switch with transparent-background control; the Zed theme
+  switch; the CopyQ theme
   switch with its accent choice; SwayNC colors, position, size, timeout and
   opacity; the Strata Peel theme switch; the GTK “Use generated Peel theme”
   switch, theme picker (locked to Peel-Dark while generation is on), icon
@@ -451,6 +459,15 @@ only print or copy a command. Dotfiles checks report the chezmoi source tree,
   updated live with `:colorscheme peel`. Otherwise the theme applies on the next
   launch. Disabling the switch removes the loader, so the next launch leaves the
   stock colorscheme in charge.
+- **Zed** — `themes/peel.json` is a local Zed theme family generated from the
+  shared palette: UI surfaces, borders, text, editor/terminal colors, syntax
+  highlights, accents and player colors are derived from the same palette,
+  with the ANSI terminal colors shared with kitty. The theme is named
+  `Peel Dark` or `Peel Light` to match the background brightness and uses
+  Zed's `v0.2.0` theme schema. Zed reads `~/.config/zed/themes/` on launch and
+  when the theme selector opens, so pick the Peel theme from Zed's theme
+  selector (ctrl-k ctrl-t); hand-written `settings.json` is never modified.
+  Disabling the switch removes only a Peel-generated `peel.json`.
 - **SwayNC** — a marker-tagged block at the end of `style.css` defines the
   notification colors; width, height, position and timeout are merged into
   `config.json` without touching other keys. `swaync-client --reload-css`
