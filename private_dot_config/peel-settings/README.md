@@ -682,7 +682,14 @@ windows are grouped into one icon per application, macOS style. Hovering an
 app icon opens a preview strip with one continuously refreshed, screen-aspect
 thumbnail card per window (captured with `grim -T <foreign-toplevel-id>`),
 hovering a card immediately focuses or restores that window, and clicking a
-card focuses it as well. Hover magnification grows icons in place without reflowing
+card focuses it as well. Each preview card has a pin button on the top left and
+maximize, minimize and close buttons on the top right; pinning toggles the app
+as a dock item in `settings.json` and rewrites the generated dock config.
+Right-clicking a dock icon or preview card opens a
+traditional vertical GTK context menu with Window State, Move to Tag and Move
+to Monitor submenus plus copy-title, close and force-kill actions; clicking
+outside dismisses it, and the preview stays open while the menu is shown. Hover
+magnification grows icons in place without reflowing
 the row, so pinned items do not drift under the pointer. Custom
 commands run as single-line `/bin/sh -c` commands. The dock reads its generated
 `config.json` and `theme.css` from `~/.config/peel-dock/` and writes no files of

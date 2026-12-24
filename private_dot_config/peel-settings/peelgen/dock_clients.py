@@ -241,6 +241,147 @@ def client_context_data(
     }
 
 
+CLIENT_STATE_MENU = (
+    ("maximize", "Maximize", "Maximize window", "is_maximized"),
+    ("fullscreen", "Fullscreen", "Toggle fullscreen", "is_fullscreen"),
+    ("minimize", "Minimize", "Minimize or restore window", "is_minimized"),
+    None,
+    ("float", "Floating", "Toggle floating", "is_floating"),
+    ("global", "Global", "Toggle global", "is_global"),
+)
+
+CLIENT_ACTION_MENU = (
+    ("copy", "Copy Window Title", "Copy window title to clipboard", False),
+    ("close", "Close Window", "Close window", False),
+    ("kill", "Force Kill Window", "Force kill window", True),
+)
+
+
+def client_context_menu_sections(data: dict) -> list[dict]:
+    """Build vertical GTK menu sections and submenus from a client snapshot."""
+    state_items: list[dict] = []
+    for entry in CLIENT_STATE_MENU:
+        if entry is None:
+            state_items.append({"separator": True})
+            continue
+        action, label, tooltip, flag = entry
+        state_items.append(
+            {
+                "label": label,
+                "tooltip": tooltip,
+                "active": bool(data.get(flag)),
+                "action": action,
+                "argument": "",
+            }
+        )
+    sections: list[dict] = [
+        {
+            "label": "Window State",
+            "submenu": "window-state",
+            "items": state_items,
+        }
+    ]
+
+    tag_items: list[dict] = []
+    for tag in data.get("tags") or []:
+        if not isinstance(tag, dict):
+            continue
+        number = tag.get("n")
+        if number is None:
+            continue
+        tag_items.append(
+            {
+                "label": f"Tag {number}",
+                "tooltip": f"Move to tag {number}",
+                "active": bool(tag.get("active")),
+                "action": "tag",
+                "argument": str(number),
+            }
+        )
+    if tag_items:
+        sections.append(
+            {
+                "label": "Move to Tag",
+                "submenu": "move-tag",
+                "items": tag_items,
+            }
+        )
+
+    monitor_items: list[dict] = []
+    for monitor in data.get("monitors") or []:
+        if not isinstance(monitor, dict):
+            continue
+        name = str(monitor.get("name") or "")
+        if not name:
+            continue
+        monitor_items.append(
+            {
+                "label": name,
+                "tooltip": f"Move to {name}",
+                "active": bool(monitor.get("active")),
+                "action": "monitor",
+                "argument": name,
+            }
+        )
+    if len(monitor_items) > 1:
+        sections.append(
+            {
+                "label": "Move to Monitor",
+                "submenu": "move-monitor",
+                "items": monitor_items,
+            }
+        )
+
+    sections.append({"separator": True})
+    for action, label, tooltip, danger in CLIENT_ACTION_MENU:
+        sections.append(
+            {
+                "label": label,
+                "tooltip": tooltip,
+                "action": action,
+                "argument": "",
+                "danger": danger,
+            }
+        )
+    return sections
+
+
+def update_dock_pins(
+    items: Iterable[dict],
+    client: dict,
+    desktop_id: str | None,
+    *,
+    matches_pin,
+    pin: bool,
+) -> tuple[list[dict], bool]:
+    """Add or remove the client's dock pin, returning (items, changed)."""
+    result = [dict(item) for item in items if isinstance(item, dict)]
+    pinned_index = None
+    for index, item in enumerate(result):
+        if item.get("type") not in ("app", "command"):
+            continue
+        if matches_pin(item, client):
+            pinned_index = index
+            break
+    if pin:
+        if pinned_index is not None:
+            return result, False
+        clean_id = str(desktop_id or "").strip()
+        if not clean_id:
+            return result, False
+        if any(
+            item.get("type") == "app" and item.get("id") == clean_id
+            for item in result
+        ):
+            return result, False
+        result.append({"type": "app", "id": clean_id})
+        return _normalize_pinned_entries(result), True
+    if pinned_index is None:
+        return result, False
+    del result[pinned_index]
+    return _normalize_pinned_entries(result), True
+
+
 def client_action_function(action: str) -> str | None:
     """Map a context-menu action name to its mmsg dispatch function."""
     return CLIENT_ACTION_FUNCTIONS.get(action)
@@ -433,6 +574,42 @@ PREVIEW_THUMB_GAP = 7
 PREVIEW_FOOTER_HEIGHT = 29
 PREVIEW_THUMB_MAX_WIDTH = 200
 PREVIEW_THUMB_MAX_HEIGHT = 184
+PREVIEW_CONTROL_RADIUS = 10
+PREVIEW_CONTROL_INSET = 14
+PREVIEW_CONTROL_GAP = 4
+PREVIEW_CONTROLS = ("pin", "maximize", "minimize", "close")
+
+
+def preview_control_layout(
+    card_w: int,
+    card_h: int,
+    *,
+    radius: int = PREVIEW_CONTROL_RADIUS,
+    inset: int = PREVIEW_CONTROL_INSET,
+    gap: int = PREVIEW_CONTROL_GAP,
+) -> dict:
+    """Place pin on the left and maximize/minimize/close on the right."""
+    del card_h
+    width = max(1, int(card_w))
+    r = max(1, int(radius))
+    center_y = int(inset)
+    close_x = width - int(inset)
+    step = 2 * r + int(gap)
+    centers = {
+        "pin": (int(inset), center_y),
+        "maximize": (close_x - 2 * step, center_y),
+        "minimize": (close_x - step, center_y),
+        "close": (close_x, center_y),
+    }
+    half = r + 1
+    return {
+        name: {
+            "center": center,
+            "radius": r,
+            "rect": (center[0] - half, center[1] - half, 2 * half, 2 * half),
+        }
+        for name, center in centers.items()
+    }
 
 
 def preview_card_size(monitor_width: int, monitor_height: int) -> dict:

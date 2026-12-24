@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import threading
@@ -14,10 +15,13 @@ try:  # GLib 2.80+ moved unix helpers to separate GIR modules.
 except (ImportError, ValueError):
     GioUnix = None
 
-from peelgen.dock_clients import client_action_function
-from peelgen.dock_entries import DesktopEntry, find_desktop_entry
+from peelgen.common import DEFAULT_SETTINGS, atomic_write
+from peelgen.dock_clients import client_action_function, update_dock_pins
+from peelgen.dock_entries import DesktopEntry, entry_match_keys, find_desktop_entry
+from peelgen.generators.dock import dock_config
+from peelgen.schema.sanitize import sanitize
 
-from .config import log
+from .config import CONFIG_PATH, log
 
 
 class ActionsMixin:
@@ -263,6 +267,107 @@ class ActionsMixin:
             return
         self.mmsg_dispatch("focusid", client_id)
         self.mmsg_dispatch("killclient", client_id)
+
+    def desktop_id_for_client(self, client: dict) -> str | None:
+        """Resolve a running client to its installed .desktop entry id."""
+        appid = str(client.get("appid") or "").strip().casefold()
+        if not appid:
+            return None
+        fallback = None
+        for entry in (getattr(self, "entries", {}) or {}).values():
+            if appid not in entry_match_keys(entry):
+                continue
+            id_key = entry.id.casefold()
+            if id_key == appid or id_key == f"{appid}.desktop":
+                return entry.id
+            if fallback is None:
+                fallback = entry.id
+        return fallback
+
+    def client_is_pinned(self, client: dict) -> bool:
+        if not isinstance(client, dict):
+            return False
+        for item in self.dock.get("items") or []:
+            if (
+                isinstance(item, dict)
+                and item.get("type") in ("app", "command")
+                and self.client_matches_item(item, client)
+            ):
+                return True
+        return False
+
+    def toggle_client_pin(self, client_id: int) -> None:
+        """Pin or unpin the client's app in the dock off the UI thread."""
+        if not isinstance(client_id, int) or isinstance(client_id, bool):
+            return
+        threading.Thread(
+            target=self.toggle_client_pin_worker,
+            args=(client_id,),
+            daemon=True,
+        ).start()
+
+    def toggle_client_pin_worker(self, client_id: int) -> None:
+        client = self.clients.get(client_id)
+        if not isinstance(client, dict):
+            client = self.mmsg_json("get", "client", str(client_id))
+        if not isinstance(client, dict) or not client.get("id"):
+            return
+        lock = getattr(self, "pin_lock", None)
+        if lock is None:
+            self._toggle_client_pin_sync(client)
+            return
+        with lock:
+            self._toggle_client_pin_sync(client)
+
+    def _toggle_client_pin_sync(self, client: dict) -> None:
+        try:
+            raw = json.loads(DEFAULT_SETTINGS.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            log(f"could not read settings for pin: {exc}")
+            return
+        if not isinstance(raw, dict):
+            log("could not pin window: settings.json is not an object")
+            return
+        dock = raw.get("dock")
+        if not isinstance(dock, dict):
+            dock = {}
+            raw["dock"] = dock
+        items = dock.get("items")
+        if not isinstance(items, list):
+            items = []
+        currently_pinned = any(
+            isinstance(item, dict)
+            and item.get("type") in ("app", "command")
+            and self.client_matches_item(item, client)
+            for item in items
+        )
+        desktop_id = self.desktop_id_for_client(client)
+        new_items, changed = update_dock_pins(
+            items,
+            client,
+            desktop_id,
+            matches_pin=self.client_matches_item,
+            pin=not currently_pinned,
+        )
+        if not changed:
+            return
+        dock["items"] = new_items
+        try:
+            config_text = dock_config(sanitize(raw))
+            atomic_write(DEFAULT_SETTINGS, json.dumps(raw, indent=2) + "\n")
+            atomic_write(CONFIG_PATH, config_text)
+        except OSError as exc:
+            log(f"could not save dock pin: {exc}")
+            return
+        action = "pinned" if not currently_pinned else "unpinned"
+        label = client.get("appid") or client.get("title") or client.get("id")
+        log(f"{action} {label}")
+        GLib.idle_add(self._reload_after_pin)
+
+    def _reload_after_pin(self) -> bool:
+        if getattr(self, "running", False):
+            self.reload()
+        return False
 
     def perform_client_action(
         self, client_id: int, action: str, argument: str = ""

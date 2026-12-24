@@ -108,12 +108,7 @@
     "running_dots": true,
     "show_clients": true,
     "show_previews": true,
-    "items": [
-      {
-        "type": "app",
-        "id": "dev.ahmed.PeelSettings.desktop"
-      }
-    ]
+    "items": []
   },
   "mango": {
     "border_width": 4,

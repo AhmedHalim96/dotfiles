@@ -25,12 +25,14 @@ from gi.repository import (  # noqa: E402
 
 from peelgen.dock_clients import (
     PREVIEW_CARD_MARGIN,
+    PREVIEW_CONTROLS,
     PREVIEW_FOOTER_HEIGHT,
     PREVIEW_THUMB_GAP,
     PREVIEW_THUMB_PAD,
     client_window_id,
     dock_item_identity,
     preview_card_size,
+    preview_control_layout,
     preview_grid_layout,
 )
 
@@ -39,8 +41,6 @@ from .render import rounded_rect, set_rgba
 from .windows import create_layer_window
 
 
-PREVIEW_CLOSE_RADIUS = 11
-PREVIEW_CLOSE_OFFSET = 15
 PREVIEW_REFRESH_MS = 800
 THUMBNAIL_TTL = 8.0
 THUMBNAIL_MAX_SIZE = (640, 400)
@@ -595,22 +595,23 @@ class PreviewMixin:
                 thumb_w,
                 thumb_h,
             )
-            close_cx = x + card_w - PREVIEW_CLOSE_OFFSET
-            close_cy = y + PREVIEW_CLOSE_OFFSET
             footer_y = y + PREVIEW_THUMB_PAD + thumb_h + PREVIEW_THUMB_GAP
+            controls = preview_control_layout(card_w, card_h)
+            for control in controls.values():
+                center_x, center_y = control["center"]
+                control["center"] = (x + center_x, y + center_y)
+                rect_x, rect_y, rect_w, rect_h = control["rect"]
+                control["rect"] = (x + rect_x, y + rect_y, rect_w, rect_h)
             cards.append(
                 {
                     "index": index,
                     "client": client,
                     "rect": (x, y, card_w, card_h),
                     "thumb": thumb,
-                    "close": (
-                        close_cx - PREVIEW_CLOSE_RADIUS - 1,
-                        close_cy - PREVIEW_CLOSE_RADIUS - 1,
-                        2 * PREVIEW_CLOSE_RADIUS + 2,
-                        2 * PREVIEW_CLOSE_RADIUS + 2,
-                    ),
-                    "close_center": (close_cx, close_cy),
+                    "controls": controls,
+                    "close": controls["close"]["rect"],
+                    "close_center": controls["close"]["center"],
+                    "pinned": self.client_is_pinned(client),
                     "footer_y": footer_y,
                 }
             )
@@ -618,9 +619,10 @@ class PreviewMixin:
 
     def _preview_hit(self, x: float, y: float):
         for card in reversed(self._preview_cards()):
-            cx, cy, cw, ch = card["close"]
-            if cx <= x <= cx + cw and cy <= y <= cy + ch:
-                return ("close", card["index"])
+            for kind in PREVIEW_CONTROLS:
+                cx, cy, cw, ch = card["controls"][kind]["rect"]
+                if cx <= x <= cx + cw and cy <= y <= cy + ch:
+                    return (kind, card["index"])
             rx, ry, rw, rh = card["rect"]
             if rx <= x <= rx + rw and ry <= y <= ry + rh:
                 return ("card", card["index"])
@@ -715,6 +717,75 @@ class PreviewMixin:
         cr.fill()
         cr.restore()
 
+    def _draw_preview_control(
+        self,
+        cr,
+        kind: str,
+        cx: float,
+        cy: float,
+        radius: float,
+        hovered: bool,
+        active: bool,
+        fg,
+        surface,
+        primary,
+        error,
+    ) -> None:
+        cr.save()
+        cr.arc(cx, cy, radius, 0.0, 2.0 * math.pi)
+        if hovered:
+            if kind == "close":
+                set_rgba(cr, error, 0.94)
+                icon = fg
+            else:
+                set_rgba(cr, primary, 0.90)
+                icon = surface
+        elif active:
+            set_rgba(cr, primary, 0.86)
+            icon = surface
+        else:
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.62)
+            icon = (fg[0], fg[1], fg[2], 0.92)
+        cr.fill()
+        set_rgba(cr, icon)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        if kind == "close":
+            cr.set_line_width(1.7)
+            arm = 4.0
+            cr.move_to(cx - arm, cy - arm)
+            cr.line_to(cx + arm, cy + arm)
+            cr.move_to(cx + arm, cy - arm)
+            cr.line_to(cx - arm, cy + arm)
+            cr.stroke()
+        elif kind == "maximize":
+            cr.set_line_width(1.6)
+            cr.rectangle(cx - 4.0, cy - 4.0, 8.0, 8.0)
+            cr.stroke()
+        elif kind == "minimize":
+            cr.set_line_width(1.8)
+            cr.move_to(cx - 4.5, cy + 2.5)
+            cr.line_to(cx + 4.5, cy + 2.5)
+            cr.stroke()
+        elif kind == "pin":
+            cr.translate(cx, cy)
+            cr.rotate(-math.pi / 4.0)
+            cr.set_line_width(1.3)
+            cr.move_to(0.0, 1.6)
+            cr.line_to(0.0, 6.8)
+            cr.stroke()
+            cr.move_to(-3.3, -2.5)
+            cr.line_to(3.3, -2.5)
+            cr.line_to(2.2, 1.8)
+            cr.line_to(-2.2, 1.8)
+            cr.close_path()
+            cr.fill()
+            cr.set_line_width(1.8)
+            cr.move_to(-4.8, -4.2)
+            cr.line_to(4.8, -4.2)
+            cr.stroke()
+        cr.restore()
+
     def draw_preview(self, cr) -> None:
         if self.preview_win is None or not isinstance(self.preview_layout, dict):
             return
@@ -738,8 +809,12 @@ class PreviewMixin:
             index = card["index"]
             client = card["client"]
             x, y, card_w, card_h = card["rect"]
-            hovered = self.preview_hover == ("card", index) or (
-                self.preview_hover == ("close", index)
+            hover = self.preview_hover
+            hovered = hover == ("card", index) or (
+                isinstance(hover, tuple)
+                and len(hover) == 2
+                and hover[1] == index
+                and hover[0] in PREVIEW_CONTROLS
             )
             focused = bool(client.get("focused"))
             rounded_rect(cr, x, y, card_w, card_h, 12.0)
@@ -805,23 +880,22 @@ class PreviewMixin:
             cr.set_line_width(1.0)
             cr.stroke()
 
-            close_hovered = self.preview_hover == ("close", index)
-            ccx, ccy = card["close_center"]
-            cr.arc(ccx, ccy, PREVIEW_CLOSE_RADIUS, 0.0, 2.0 * math.pi)
-            if close_hovered:
-                set_rgba(cr, error, 0.94)
-            else:
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.62)
-            cr.fill()
-            set_rgba(cr, fg, 0.92)
-            cr.set_line_width(1.7)
-            cr.set_line_cap(cairo.LINE_CAP_ROUND)
-            arm = 4.0
-            cr.move_to(ccx - arm, ccy - arm)
-            cr.line_to(ccx + arm, ccy + arm)
-            cr.move_to(ccx + arm, ccy - arm)
-            cr.line_to(ccx - arm, ccy + arm)
-            cr.stroke()
+            for kind in PREVIEW_CONTROLS:
+                control = card["controls"][kind]
+                ccx, ccy = control["center"]
+                self._draw_preview_control(
+                    cr,
+                    kind,
+                    ccx,
+                    ccy,
+                    float(control["radius"]),
+                    self.preview_hover == (kind, index),
+                    kind == "pin" and bool(card.get("pinned")),
+                    fg,
+                    surface,
+                    primary,
+                    error,
+                )
 
             footer_y = card["footer_y"]
             icon_name = str(client.get("icon") or "application-x-executable")
@@ -948,7 +1022,20 @@ class PreviewMixin:
             return True
         if event.button != 1:
             return False
-        if hit[0] == "close":
+        kind = hit[0]
+        if kind == "pin":
+            self.close_preview()
+            self.toggle_client_pin(client_id)
+            return True
+        if kind == "maximize":
+            self.close_preview()
+            self.perform_client_action(client_id, "maximize")
+            return True
+        if kind == "minimize":
+            self.close_preview()
+            self.perform_client_action(client_id, "minimize")
+            return True
+        if kind == "close":
             self.close_preview()
             self.perform_client_action(client_id, "close")
             return True

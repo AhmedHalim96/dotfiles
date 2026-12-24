@@ -1,4 +1,4 @@
-"""Cursor context menu for dock client icons (eww port, GNOME/GTK4 styling)."""
+"""Cursor context menu for dock client icons (traditional vertical GTK menu)."""
 
 from __future__ import annotations
 
@@ -7,29 +7,20 @@ from pathlib import Path
 import cairo
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, GtkLayerShell, Pango
 
-from peelgen.dock_clients import client_context_data
+from peelgen.dock_clients import (
+    client_context_data,
+    client_context_menu_sections,
+)
 
 from .windows import create_layer_window
 
 
-MENU_PAD = 14
-MENU_GAP = 6
-MENU_MARGIN = 16
-MENU_ICON_SIZE = 36
-
-STATE_BUTTONS = (
-    ("maximize", "Max", "Maximize", "is_maximized"),
-    ("fullscreen", "Full", "Fullscreen", "is_fullscreen"),
-    ("global", "Global", "Toggle global", "is_global"),
-    ("float", "Float", "Toggle floating", "is_floating"),
-    ("minimize", "Min", "Minimize", "is_minimized"),
-)
-
-ACTION_BUTTONS = (
-    ("copy", "Copy", "Copy window title", False),
-    ("close", "Close", "Close window", False),
-    ("kill", "Kill", "Force kill window", True),
-)
+MENU_PAD = 10
+MENU_GAP = 4
+MENU_MARGIN = 14
+MENU_ICON_SIZE = 32
+MAIN_MENU_MIN_WIDTH = 252
+SUBMENU_MIN_WIDTH = 188
 
 
 class ContextMenuMixin:
@@ -140,34 +131,67 @@ class ContextMenuMixin:
             context.add_class(name)
         return label
 
-    def _menu_button(
-        self,
-        text: str,
-        tooltip: str,
-        *classes: str,
-        active: bool = False,
-        danger: bool = False,
-    ) -> Gtk.Button:
-        button = Gtk.Button(label=text)
+    def _menu_item(self, spec: dict) -> Gtk.Button:
+        button = Gtk.Button()
         button.set_relief(Gtk.ReliefStyle.NONE)
         button.set_can_focus(False)
-        button.set_tooltip_text(tooltip)
-        context = button.get_style_context()
-        context.add_class("peel-menu-button")
-        for name in classes:
-            context.add_class(name)
-        if active:
-            context.add_class("on")
-        if danger:
-            context.add_class("danger")
+        style = button.get_style_context()
+        style.add_class("peel-menu-item")
+        if spec.get("active"):
+            style.add_class("active")
+        if spec.get("danger"):
+            style.add_class("danger")
+        if spec.get("submenu"):
+            style.add_class("submenu")
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        symbol_slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        symbol_slot.set_size_request(16, 16)
+        if spec.get("active"):
+            check = Gtk.Label(label="✓")
+            check.set_valign(Gtk.Align.CENTER)
+            check.get_style_context().add_class("peel-menu-check")
+            symbol_slot.pack_start(check, True, True, 0)
+        row.pack_start(symbol_slot, False, False, 0)
+
+        label = self._menu_label(
+            str(spec.get("label") or ""),
+            "peel-menu-item-label",
+            max_chars=38,
+            ellipsize=True,
+        )
+        label.set_hexpand(True)
+        row.pack_start(label, True, True, 0)
+
+        if spec.get("submenu"):
+            arrow = Gtk.Label(label="▸")
+            arrow.set_valign(Gtk.Align.CENTER)
+            arrow.get_style_context().add_class("peel-menu-arrow")
+            row.pack_start(arrow, False, False, 0)
+
+        button.add(row)
         return button
 
+    def _add_menu_divider(self, box: Gtk.Box) -> None:
+        divider = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        divider.get_style_context().add_class("peel-menu-divider")
+        box.pack_start(divider, False, False, 0)
+
     def _build_context_menu_content(self, data: dict) -> Gtk.Box:
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        content.get_style_context().add_class("peel-menu")
+        self.menu_rows = {}
+        self.menu_submenu_specs = {}
+        self.menu_submenus = {}
+        self.menu_active_submenu = None
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        style = content.get_style_context()
+        style.add_class("peel-menu")
+        style.add_class("peel-menu-main")
+        content.set_size_request(MAIN_MENU_MIN_WIDTH, -1)
 
         # ---- header ---------------------------------------------------
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        header.get_style_context().add_class("peel-menu-header")
         icon = Gtk.Image()
         pixbuf = self._load_menu_icon(data.get("icon"), MENU_ICON_SIZE)
         if pixbuf is not None:
@@ -185,7 +209,7 @@ class ContextMenuMixin:
             self._menu_label(
                 data.get("title", ""),
                 "peel-menu-title",
-                max_chars=30,
+                max_chars=34,
                 ellipsize=True,
                 tooltip=data.get("title", ""),
             ),
@@ -197,7 +221,7 @@ class ContextMenuMixin:
             self._menu_label(
                 data.get("appid", ""),
                 "peel-menu-sub",
-                max_chars=30,
+                max_chars=34,
                 ellipsize=True,
             ),
             False,
@@ -206,101 +230,170 @@ class ContextMenuMixin:
         )
         header.pack_start(title_box, True, True, 0)
         content.pack_start(header, False, False, 0)
+        self._add_menu_divider(content)
 
-        # ---- window state toggles ------------------------------------
-        states = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        for action, label, tooltip, flag in STATE_BUTTONS:
-            button = self._menu_button(
-                label,
-                tooltip,
-                "peel-menu-toggle",
-                active=bool(data.get(flag)),
-            )
-            button.connect("clicked", self._on_context_menu_action, action, "")
-            states.pack_start(button, False, False, 0)
-        content.pack_start(states, False, False, 0)
-
-        # ---- window actions ------------------------------------------
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        for action, label, tooltip, danger in ACTION_BUTTONS:
-            button = self._menu_button(
-                label,
-                tooltip,
-                "peel-menu-action",
-                danger=danger,
-            )
-            button.connect("clicked", self._on_context_menu_action, action, "")
-            actions.pack_start(button, False, False, 0)
-        content.pack_start(actions, False, False, 0)
-
-        tags = data.get("tags") or []
-        monitors = data.get("monitors") or []
-        if tags or len(monitors) > 1:
-            divider = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-            divider.get_style_context().add_class("peel-menu-divider")
-            content.pack_start(divider, False, False, 0)
-
-        # ---- move to tag ---------------------------------------------
-        if tags:
-            section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-            section.pack_start(
-                self._menu_label("Move to tag", "peel-menu-section-label"),
-                False,
-                False,
-                0,
-            )
-            chips = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            for tag in tags:
-                number = tag.get("n")
-                button = self._menu_button(
-                    str(number),
-                    f"Move to tag {number}",
-                    "peel-menu-chip",
-                    "peel-menu-tag",
-                    active=bool(tag.get("active")),
-                )
+        def pack_item(spec: dict) -> None:
+            button = self._menu_item(spec)
+            key = spec.get("submenu")
+            if key:
+                self.menu_rows[key] = button
+                button.connect("enter-notify-event", self._on_main_row_enter, key)
+                button.connect("clicked", self._on_submenu_button_clicked, key)
+            else:
+                button.connect("enter-notify-event", self._on_main_row_enter, None)
                 button.connect(
                     "clicked",
                     self._on_context_menu_action,
-                    "tag",
-                    str(number),
+                    str(spec.get("action") or ""),
+                    str(spec.get("argument") or ""),
                 )
-                chips.pack_start(button, False, False, 0)
-            section.pack_start(chips, False, False, 0)
-            content.pack_start(section, False, False, 0)
+            content.pack_start(button, False, False, 0)
 
-        # ---- move to monitor -----------------------------------------
-        if len(monitors) > 1:
-            section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-            section.pack_start(
-                self._menu_label("Move to monitor", "peel-menu-section-label"),
-                False,
-                False,
-                0,
-            )
-            chips = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            for monitor in monitors:
-                name = str(monitor.get("name") or "")
-                if not name:
-                    continue
-                button = self._menu_button(
-                    name,
-                    f"Move to {name}",
-                    "peel-menu-chip",
-                    "peel-menu-monitor",
-                    active=bool(monitor.get("active")),
-                )
-                button.connect(
-                    "clicked",
-                    self._on_context_menu_action,
-                    "monitor",
-                    name,
-                )
-                chips.pack_start(button, False, False, 0)
-            section.pack_start(chips, False, False, 0)
-            content.pack_start(section, False, False, 0)
+        # ---- vertical menu sections ----------------------------------
+        for section in client_context_menu_sections(data):
+            if section.get("separator"):
+                self._add_menu_divider(content)
+                continue
+            key = section.get("submenu")
+            if key:
+                self.menu_submenu_specs[key] = list(section.get("items") or [])
+            pack_item(section)
 
         return content
+
+    def _build_submenu_content(self, specs: list[dict]) -> Gtk.Box:
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        style = content.get_style_context()
+        style.add_class("peel-menu")
+        style.add_class("peel-menu-submenu")
+        content.set_size_request(SUBMENU_MIN_WIDTH, -1)
+        for spec in specs:
+            if spec.get("separator"):
+                self._add_menu_divider(content)
+                continue
+            button = self._menu_item(spec)
+            button.connect(
+                "clicked",
+                self._on_context_menu_action,
+                str(spec.get("action") or ""),
+                str(spec.get("argument") or ""),
+            )
+            content.pack_start(button, False, False, 0)
+        return content
+
+    # ------------------------------------------------------------------
+    # Vertical submenu popups
+    # ------------------------------------------------------------------
+
+    def _on_main_row_enter(self, _widget, _event, key) -> bool:
+        if key:
+            self._open_submenu(key)
+        else:
+            self._close_submenu()
+        return False
+
+    def _on_submenu_button_clicked(self, _button, key: str) -> None:
+        self._open_submenu(key)
+
+    def _close_submenu(self) -> None:
+        key = getattr(self, "menu_active_submenu", None)
+        if not key:
+            return
+        row = (getattr(self, "menu_rows", None) or {}).get(key)
+        if row is not None:
+            row.get_style_context().remove_class("open")
+        entry = (getattr(self, "menu_submenus", None) or {}).pop(key, None)
+        if entry:
+            win = entry.get("win")
+            if win is not None:
+                try:
+                    win.hide()
+                    win.destroy()
+                except Exception:
+                    pass
+        self.menu_active_submenu = None
+
+    def _open_submenu(self, key: str) -> None:
+        if (
+            getattr(self, "menu_active_submenu", None) == key
+            and key in (getattr(self, "menu_submenus", None) or {})
+        ):
+            return
+        self._close_submenu()
+        specs = (getattr(self, "menu_submenu_specs", None) or {}).get(key)
+        row = (getattr(self, "menu_rows", None) or {}).get(key)
+        monitor = getattr(self, "menu_monitor", None)
+        if not specs or row is None or monitor is None:
+            return
+        if getattr(self, "menu_win", None) is None:
+            return
+
+        content = self._build_submenu_content(specs)
+        wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        wrapper.set_border_width(MENU_PAD)
+        wrapper.pack_start(content, True, True, 0)
+        content.show_all()
+        try:
+            _min_w, natural_w = content.get_preferred_width()
+            _min_h, natural_h = content.get_preferred_height()
+        except Exception:
+            natural_w, natural_h = SUBMENU_MIN_WIDTH, 160
+        inner_w = max(SUBMENU_MIN_WIDTH, int(round(natural_w)))
+        inner_h = max(1, int(round(natural_h)))
+
+        try:
+            alloc = row.get_allocation()
+            row_y = float(alloc.y)
+        except Exception:
+            row_y = 0.0
+
+        monitor_w = float(getattr(self, "menu_monitor_w", 1920) or 1920)
+        monitor_h = float(getattr(self, "menu_monitor_h", 1080) or 1080)
+        main_visual_left = float(getattr(self, "menu_left", 0)) + MENU_PAD
+        main_visual_right = main_visual_left + float(
+            getattr(self, "menu_inner_w", MAIN_MENU_MIN_WIDTH)
+        )
+        if main_visual_right + inner_w <= monitor_w - MENU_MARGIN:
+            visual_left = main_visual_right
+        else:
+            visual_left = main_visual_left - inner_w
+        visual_left = self._clamp(
+            visual_left,
+            float(MENU_MARGIN),
+            max(float(MENU_MARGIN), monitor_w - MENU_MARGIN - inner_w),
+        )
+        visual_top = (
+            float(getattr(self, "menu_top", 0)) + MENU_PAD + row_y
+        )
+        visual_top = self._clamp(
+            visual_top,
+            float(MENU_MARGIN),
+            max(float(MENU_MARGIN), monitor_h - MENU_MARGIN - inner_h),
+        )
+        sub_left = max(0, int(round(visual_left - MENU_PAD)))
+        sub_top = max(0, int(round(visual_top - MENU_PAD)))
+
+        sub_win = create_layer_window(
+            monitor,
+            "peel-dock-submenu",
+            "Peel dock submenu",
+            layer=GtkLayerShell.Layer.OVERLAY,
+        )
+        GtkLayerShell.set_anchor(sub_win, GtkLayerShell.Edge.LEFT, True)
+        GtkLayerShell.set_anchor(sub_win, GtkLayerShell.Edge.TOP, True)
+        GtkLayerShell.set_margin(sub_win, GtkLayerShell.Edge.LEFT, sub_left)
+        GtkLayerShell.set_margin(sub_win, GtkLayerShell.Edge.TOP, sub_top)
+        sub_win.get_style_context().add_class("peel-menu-window")
+        sub_win.add(wrapper)
+        sub_win.set_default_size(inner_w + 2 * MENU_PAD, inner_h + 2 * MENU_PAD)
+        sub_win.show_all()
+        self.menu_submenus[key] = {"win": sub_win, "content": content}
+        self.menu_active_submenu = key
+        row.get_style_context().add_class("open")
+
+    # ------------------------------------------------------------------
+    # Menu actions / closer
+    # ------------------------------------------------------------------
 
     def _on_context_menu_action(self, _button, action: str, argument: str) -> None:
         client_id = getattr(self, "menu_client_id", None)
@@ -380,13 +473,21 @@ class ContextMenuMixin:
             _min_w, natural_w = content.get_preferred_width()
             _min_h, natural_h = content.get_preferred_height()
         except Exception:
-            natural_w, natural_h = 300, 260
-        inner_w = max(1, int(round(natural_w)))
+            natural_w, natural_h = MAIN_MENU_MIN_WIDTH, 260
+        inner_w = max(MAIN_MENU_MIN_WIDTH, int(round(natural_w)))
         inner_h = max(1, int(round(natural_h)))
 
         geometry = panel.monitor.get_geometry()
-        monitor_w = float(geometry.width or self.monitors.get(panel.monitor_name, {}).get("width") or 1)
-        monitor_h = float(geometry.height or self.monitors.get(panel.monitor_name, {}).get("height") or 1)
+        monitor_w = float(
+            geometry.width
+            or self.monitors.get(panel.monitor_name, {}).get("width")
+            or 1
+        )
+        monitor_h = float(
+            geometry.height
+            or self.monitors.get(panel.monitor_name, {}).get("height")
+            or 1
+        )
         lx = self._clamp(float(cursor_x), 0.0, monitor_w)
         ly = self._clamp(float(cursor_y), 0.0, monitor_h)
 
@@ -399,10 +500,14 @@ class ContextMenuMixin:
         else:
             y = ly - MENU_GAP - inner_h
         x = self._clamp(
-            x, float(MENU_MARGIN), max(float(MENU_MARGIN), monitor_w - MENU_MARGIN - inner_w)
+            x,
+            float(MENU_MARGIN),
+            max(float(MENU_MARGIN), monitor_w - MENU_MARGIN - inner_w),
         )
         y = self._clamp(
-            y, float(MENU_MARGIN), max(float(MENU_MARGIN), monitor_h - MENU_MARGIN - inner_h)
+            y,
+            float(MENU_MARGIN),
+            max(float(MENU_MARGIN), monitor_h - MENU_MARGIN - inner_h),
         )
         left_margin = max(0, int(round(x - MENU_PAD)))
         top_margin = max(0, int(round(y - MENU_PAD)))
@@ -428,6 +533,13 @@ class ContextMenuMixin:
         self.menu_data = data
         self.menu_closer = closer
         self.menu_win = menu_win
+        self.menu_monitor = panel.monitor
+        self.menu_monitor_w = monitor_w
+        self.menu_monitor_h = monitor_h
+        self.menu_left = left_margin
+        self.menu_top = top_margin
+        self.menu_inner_w = inner_w
+        self.menu_inner_h = inner_h
         self.menu_from_preview = bool(
             preserve_preview and getattr(self, "preview_win", None) is not None
         )
@@ -443,12 +555,27 @@ class ContextMenuMixin:
         menu_win = getattr(self, "menu_win", None)
         closer = getattr(self, "menu_closer", None)
         from_preview = bool(getattr(self, "menu_from_preview", False))
+        submenus = getattr(self, "menu_submenus", None) or {}
+        submenu_wins = [
+            entry.get("win")
+            for entry in submenus.values()
+            if isinstance(entry, dict)
+        ]
+        rows = getattr(self, "menu_rows", None) or {}
+        active_key = getattr(self, "menu_active_submenu", None)
+        if active_key and active_key in rows:
+            rows[active_key].get_style_context().remove_class("open")
         self.menu_win = None
         self.menu_closer = None
         self.menu_client_id = None
         self.menu_data = None
         self.menu_from_preview = False
-        for win in (menu_win, closer):
+        self.menu_submenus = {}
+        self.menu_active_submenu = None
+        self.menu_rows = {}
+        self.menu_submenu_specs = {}
+        self.menu_monitor = None
+        for win in [menu_win, closer, *submenu_wins]:
             if win is not None:
                 try:
                     win.hide()

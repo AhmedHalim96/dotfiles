@@ -216,6 +216,69 @@ class DockClientLogicTests(unittest.TestCase):
             [("HDMI-A-1", False), ("eDP-1", True)],
         )
 
+    def test_client_context_menu_builds_vertical_sections_and_submenus(self) -> None:
+        client = self._client(
+            12,
+            "eDP-1",
+            [2],
+            title="Terminal",
+            appid="kitty",
+            is_maximized=True,
+            is_floating=True,
+        )
+        data = dock_clients.client_context_data(
+            client,
+            icon="kitty",
+            tag_indices=(1, 2, 3),
+            monitor_names=["HDMI-A-1", "eDP-1"],
+        )
+        sections = dock_clients.client_context_menu_sections(data)
+        labels = [section.get("label") for section in sections if not section.get("separator")]
+        self.assertEqual(
+            labels,
+            [
+                "Window State",
+                "Move to Tag",
+                "Move to Monitor",
+                "Copy Window Title",
+                "Close Window",
+                "Force Kill Window",
+            ],
+        )
+        self.assertTrue(sections[3].get("separator"))
+        state = sections[0]
+        self.assertEqual(state["submenu"], "window-state")
+        state_by_label = {
+            item["label"]: item for item in state["items"] if not item.get("separator")
+        }
+        self.assertTrue(state_by_label["Maximize"]["active"])
+        self.assertTrue(state_by_label["Floating"]["active"])
+        self.assertFalse(state_by_label["Global"]["active"])
+        tags = sections[1]
+        self.assertEqual(tags["submenu"], "move-tag")
+        self.assertEqual(
+            [(item["label"], item["active"]) for item in tags["items"]],
+            [("Tag 1", False), ("Tag 2", True), ("Tag 3", False)],
+        )
+        monitors = sections[2]
+        self.assertEqual(monitors["submenu"], "move-monitor")
+        self.assertEqual(
+            [(item["label"], item["active"]) for item in monitors["items"]],
+            [("HDMI-A-1", False), ("eDP-1", True)],
+        )
+        self.assertTrue(sections[-1]["danger"])
+
+        single_monitor = dock_clients.client_context_menu_sections(
+            {
+                **data,
+                "monitors": [{"name": "eDP-1", "active": True}],
+            }
+        )
+        self.assertNotIn(
+            "Move to Monitor",
+            [section.get("label") for section in single_monitor],
+        )
+
     def test_client_action_mapping(self) -> None:
         self.assertEqual(
             dock_clients.client_action_function("maximize"), "togglemaximizescreen"
@@ -414,6 +477,86 @@ class DockClientLogicTests(unittest.TestCase):
         self.assertEqual((layout["cols"], layout["rows"]), (4, 2))
         self.assertEqual((layout["width"], layout["height"]), (924, 366))
 
+    def test_preview_controls_place_pin_left_and_actions_right(self) -> None:
+        controls = dock_clients.preview_control_layout(216, 172)
+        centers = {
+            name: controls[name]["center"]
+            for name in dock_clients.PREVIEW_CONTROLS
+        }
+        self.assertEqual(
+            list(centers),
+            ["pin", "maximize", "minimize", "close"],
+        )
+        self.assertLess(centers["pin"][0], centers["maximize"][0])
+        self.assertLess(centers["maximize"][0], centers["minimize"][0])
+        self.assertLess(centers["minimize"][0], centers["close"][0])
+        self.assertEqual(centers["pin"][1], centers["close"][1])
+        rects = [controls[name]["rect"] for name in dock_clients.PREVIEW_CONTROLS]
+        self.assertLessEqual(rects[0][0] + rects[0][2], rects[1][0])
+        self.assertLessEqual(rects[1][0] + rects[1][2], rects[2][0])
+        self.assertLessEqual(rects[2][0] + rects[2][2], rects[3][0])
+        self.assertGreaterEqual(rects[0][0], 0)
+        self.assertLessEqual(rects[3][0] + rects[3][2], 216)
+
+    def test_dock_pin_toggle_adds_and_removes_app_items(self) -> None:
+        client = {"appid": "kitty"}
+
+        def matches_pin(item: dict, other: dict) -> bool:
+            return (
+                item.get("type") == "app"
+                and item.get("id") == f"{other.get('appid')}.desktop"
+            )
+
+        items = [
+            {"type": "app", "id": "floorp.desktop"},
+            {"type": "app", "id": "kitty.desktop"},
+        ]
+        same, changed = dock_clients.update_dock_pins(
+            items,
+            client,
+            "kitty.desktop",
+            matches_pin=matches_pin,
+            pin=True,
+        )
+        self.assertFalse(changed)
+        self.assertEqual(same, items)
+
+        removed, changed = dock_clients.update_dock_pins(
+            items,
+            client,
+            "kitty.desktop",
+            matches_pin=matches_pin,
+            pin=False,
+        )
+        self.assertTrue(changed)
+        self.assertEqual(removed, [{"type": "app", "id": "floorp.desktop"}])
+        self.assertEqual(len(items), 2)
+
+        added, changed = dock_clients.update_dock_pins(
+            removed,
+            client,
+            "kitty.desktop",
+            matches_pin=matches_pin,
+            pin=True,
+        )
+        self.assertTrue(changed)
+        self.assertEqual(
+            added,
+            [
+                {"type": "app", "id": "floorp.desktop"},
+                {"type": "app", "id": "kitty.desktop"},
+            ],
+        )
+        no_id, changed = dock_clients.update_dock_pins(
+            removed,
+            {"appid": "unknown"},
+            None,
+            matches_pin=matches_pin,
+            pin=True,
+        )
+        self.assertFalse(changed)
+        self.assertEqual(no_id, removed)
+
     def test_dock_row_positions_stay_stable_for_pinned_items(self) -> None:
         row_w, entries = dock_clients.dock_row_positions(
             100.0, [20.0, 20.0, 20.0], 10.0
@@ -433,15 +576,24 @@ class DockClientLogicTests(unittest.TestCase):
         # Widths remain base widths; hover scale never enters the row layout.
         self.assertEqual([entry["width"] for entry in shifted], [20.0] * 3)
 
-    def test_dock_theme_includes_gnome_style_context_menu(self) -> None:
+    def test_dock_theme_includes_traditional_vertical_context_menu(self) -> None:
         style = dock_theme(minimal_settings())
         for token in ("@define-color dock_surface", "@define-color dock_error"):
             self.assertIn(token, style)
         for selector in (
             ".peel-menu {",
-            "button.peel-menu-button",
-            "button.peel-menu-button.on",
-            "button.peel-menu-tag",
-            "border-radius: 14px",
+            ".peel-menu-header",
+            "button.peel-menu-item",
+            "button.peel-menu-item.active",
+            "button.peel-menu-item.danger",
+            ".peel-menu-arrow",
+            "border-radius: 8px",
         ):
             self.assertIn(selector, style)
+        for obsolete in (
+            "peel-menu-button",
+            "peel-menu-tag",
+            "peel-menu-monitor",
+            "peel-menu-section-label",
+        ):
+            self.assertNotIn(obsolete, style)

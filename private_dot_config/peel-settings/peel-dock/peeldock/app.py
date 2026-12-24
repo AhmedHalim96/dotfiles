@@ -86,6 +86,7 @@ class PeelDock(
         self.panels: dict[tuple, DockPanel] = {}
 
         self.stop_event = threading.Event()
+        self.pin_lock = threading.Lock()
         self.watcher_lock = threading.Lock()
         self.watcher_procs: list[subprocess.Popen] = []
         self.watcher_threads: list[threading.Thread] = []
