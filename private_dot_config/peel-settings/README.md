@@ -307,9 +307,11 @@ a main tab.
   X/Y arrangement, rotation/flip (all eight transforms), VRR/adaptive sync and
   the XWayland primary output. The Arrangement canvas draws each output
   proportionally to its logical size (resolution, scale and rotation) and
-  supports drag-and-drop with edge/centre snapping. Layouts can be dragged past
-  the origin and are normalised back to non-negative coordinates for
-  XWayland on release; dragging persists the connected outputs' arrangement.
+  supports drag-and-drop with edge/centre snapping. Clicking a display (or
+  picking it from the Display dropdown) shows only that monitor's settings
+  below the canvas. Layouts can be dragged past the origin and are normalised
+  back to non-negative coordinates for XWayland on release; dragging persists
+  the connected outputs' arrangement.
   Apply writes `peel-displays.conf` and reloads Mango. Saved rules for
   currently disconnected outputs are kept, and Clear removes generated
   overrides so the hand-written `monitors.conf` takes over again. Changing a

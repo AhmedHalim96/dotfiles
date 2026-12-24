@@ -195,6 +195,9 @@ class DisplaysPageMixin:
         self._displays_guard = False
         self._displays_cleared = False
         self._displays_dragging = False
+        self._selected_display: str | None = None
+        self._unconnected_note: Gtk.Widget | None = None
+        self._no_displays_row: Gtk.Widget | None = None
 
         intro = Adw.PreferencesGroup(
             title="Displays",
@@ -255,12 +258,26 @@ class DisplaysPageMixin:
         arrangement_group.add(arrangement_row)
 
         self.displays_list_group = Adw.PreferencesGroup(
-            title="Outputs",
+            title="Display settings",
             description=(
+                "Select a monitor on the arrangement above to edit its settings. "
                 "Rules are generated to ~/.config/mango/conf.d/peel-displays.conf "
                 "and sourced before conf.d/monitors.conf."
             ),
         )
+        self.display_selector_row = Adw.ActionRow(
+            title="Display",
+            subtitle="Choose a monitor to configure",
+        )
+        self._display_selector_model = Gtk.StringList.new([])
+        self._display_selector_names: tuple[str, ...] = ()
+        self.display_selector = Gtk.DropDown(model=self._display_selector_model)
+        self.display_selector.set_valign(Gtk.Align.CENTER)
+        self.display_selector_row.add_suffix(self.display_selector)
+        self.display_selector.connect(
+            "notify::selected", self._on_display_selector_changed
+        )
+        self.displays_list_group.add(self.display_selector_row)
         self._rebuild_display_rows(self.settings.get("displays") or [])
         return self.make_page(
             [intro, arrangement_group, self.displays_list_group]
@@ -345,16 +362,82 @@ class DisplaysPageMixin:
         ]
 
     def _on_arrangement_select(self, name: str):
-        for state in getattr(self, "_display_widgets", []):
-            if state["name"] == name:
-                state["expander"].set_expanded(True)
-                break
+        if name and name != getattr(self, "_selected_display", None):
+            self._set_selected_display(name)
+
+    def _on_display_selector_changed(self, *_args):
+        if self._displays_guard:
+            return
+        index = self.display_selector.get_selected()
+        states = getattr(self, "_display_widgets", [])
+        if 0 <= index < len(states):
+            self._set_selected_display(states[index]["name"])
+
+    def _sync_display_selector(self):
+        names = [state["name"] for state in getattr(self, "_display_widgets", [])]
+        selected = getattr(self, "_selected_display", None)
+        if names and selected not in names:
+            selected = names[0]
+        if not names:
+            selected = None
+        self._selected_display = selected
+        guard = self._displays_guard
+        self._displays_guard = True
+        try:
+            names_tuple = tuple(names)
+            if names_tuple != self._display_selector_names:
+                self._display_selector_model = Gtk.StringList.new(list(names_tuple))
+                self._display_selector_names = names_tuple
+                self.display_selector.set_model(self._display_selector_model)
+            if names:
+                self.display_selector.set_selected(names.index(selected))
+            else:
+                self.display_selector.set_selected(Gtk.INVALID_LIST_POSITION)
+            self.display_selector_row.set_visible(bool(names))
+            self.display_selector_row.set_sensitive(bool(names))
+        finally:
+            self._displays_guard = guard
+
+    def _set_selected_display(self, name: str | None):
+        states = getattr(self, "_display_widgets", [])
+        names = [state["name"] for state in states]
+        selected = name if name in names else (names[0] if names else None)
+        if selected == getattr(self, "_selected_display", None):
+            arrangement = getattr(self, "arrangement", None)
+            if arrangement is not None and arrangement.selected != selected:
+                arrangement.set_selected(selected)
+                arrangement.queue_draw()
+            return
+        self._selected_display = selected
+        self._sync_display_selector()
+        self._show_selected_display()
+
+    def _show_selected_display(self):
+        self._clear_display_group()
+        selected = getattr(self, "_selected_display", None)
+        states = getattr(self, "_display_widgets", [])
+        state = next((item for item in states if item["name"] == selected), None)
+        if state is not None:
+            for row in state.get("rows", []):
+                self._add_display_row(row)
+            self._refresh_display_summary(state)
+        elif getattr(self, "_no_displays_row", None) is not None:
+            self._add_display_row(self._no_displays_row)
+        unconnected = getattr(self, "_unconnected_note", None)
+        if unconnected is not None:
+            self._add_display_row(unconnected)
+        arrangement = getattr(self, "arrangement", None)
+        if arrangement is not None:
+            arrangement.set_selected(state["name"] if state is not None else None)
+            arrangement.queue_draw()
 
     def _on_arrangement_move(self, name: str, x: int, y: int):
         states = getattr(self, "_display_widgets", [])
         target = next((state for state in states if state["name"] == name), None)
         if target is None:
             return
+        if getattr(self, "_selected_display", None) != name:
+            self._set_selected_display(name)
         self._displays_guard = True
         try:
             if not self._displays_dragging:
@@ -414,20 +497,27 @@ class DisplaysPageMixin:
 
     # ---- Row construction ---------------------------------------------
 
-    def _clear_display_rows(self):
+    def _clear_display_group(self):
         for row in self._display_group_rows:
             try:
                 self.displays_list_group.remove(row)
             except Exception:  # noqa: BLE001 - already removed
                 pass
         self._display_group_rows = []
+
+    def _clear_display_rows(self):
+        self._clear_display_group()
         self._display_widgets = []
+        self._unconnected_note = None
+        self._no_displays_row = None
 
     def _add_display_row(self, row: Gtk.Widget):
         self.displays_list_group.add(row)
         self._display_group_rows.append(row)
 
     def _rebuild_display_rows(self, saved_displays: list[dict]):
+        previous = getattr(self, "_selected_display", None)
+        self._selected_display = None
         self._displays_guard = True
         try:
             self._clear_display_rows()
@@ -455,82 +545,78 @@ class DisplaysPageMixin:
                 )
                 row.set_activatable(False)
                 row.set_selectable(False)
-                self._add_display_row(row)
-                return
-
-            for index, output in enumerate(live):
-                saved_cfg = saved_by_name.get(output["name"])
-                persisted = saved_cfg is not None
-                cfg = (
-                    dict(saved_cfg)
-                    if persisted
-                    else self._saved_entry_for_live(output)
-                )
-                modes = [dict(mode) for mode in output.get("modes") or []]
-                width, height, refresh = _snap_mode(modes, cfg)
-                cfg["width"], cfg["height"], cfg["refresh"] = (
-                    width,
-                    height,
-                    refresh,
-                )
-                if not modes:
-                    modes = [_fallback_mode()]
-                if not any(
-                    int(mode["width"]) == int(cfg["width"])
-                    and int(mode["height"]) == int(cfg["height"])
-                    and abs(mode["refresh"] - cfg["refresh"]) < 0.001
-                    for mode in modes
-                ):
-                    modes.append(
-                        {
-                            "width": int(cfg["width"]),
-                            "height": int(cfg["height"]),
-                            "refresh": _round_refresh(cfg["refresh"]),
-                        }
+                self._no_displays_row = row
+            else:
+                for output in live:
+                    saved_cfg = saved_by_name.get(output["name"])
+                    persisted = saved_cfg is not None
+                    cfg = (
+                        dict(saved_cfg)
+                        if persisted
+                        else self._saved_entry_for_live(output)
                     )
-                    modes.sort(
-                        key=lambda mode: (
-                            -(mode["width"] * mode["height"]),
-                            -mode["width"],
-                            -mode["height"],
-                            -mode["refresh"],
+                    modes = [dict(mode) for mode in output.get("modes") or []]
+                    width, height, refresh = _snap_mode(modes, cfg)
+                    cfg["width"], cfg["height"], cfg["refresh"] = (
+                        width,
+                        height,
+                        refresh,
+                    )
+                    if not modes:
+                        modes = [_fallback_mode()]
+                    if not any(
+                        int(mode["width"]) == int(cfg["width"])
+                        and int(mode["height"]) == int(cfg["height"])
+                        and abs(mode["refresh"] - cfg["refresh"]) < 0.001
+                        for mode in modes
+                    ):
+                        modes.append(
+                            {
+                                "width": int(cfg["width"]),
+                                "height": int(cfg["height"]),
+                                "refresh": _round_refresh(cfg["refresh"]),
+                            }
                         )
-                    )
-                self._add_display_expander(
-                    output, cfg, modes, index == 0, persisted
-                )
+                        modes.sort(
+                            key=lambda mode: (
+                                -(mode["width"] * mode["height"]),
+                                -mode["width"],
+                                -mode["height"],
+                                -mode["refresh"],
+                            )
+                        )
+                    self._add_display_controls(output, cfg, modes, persisted)
 
-            if self._unconnected_displays:
-                names = ", ".join(
-                    str(item.get("name"))
-                    for item in self._unconnected_displays
-                    if item.get("name")
-                )
-                note = Adw.ActionRow(
-                    title="Saved rules for disconnected outputs",
-                    subtitle=f"{names} — kept until cleared",
-                )
-                note.set_activatable(False)
-                note.set_selectable(False)
-                self._add_display_row(note)
+                if self._unconnected_displays:
+                    names = ", ".join(
+                        str(item.get("name"))
+                        for item in self._unconnected_displays
+                        if item.get("name")
+                    )
+                    note = Adw.ActionRow(
+                        title="Saved rules for disconnected outputs",
+                        subtitle=f"{names} — kept until cleared",
+                    )
+                    note.set_activatable(False)
+                    note.set_selectable(False)
+                    self._unconnected_note = note
+
+                names = [state["name"] for state in self._display_widgets]
+                if previous in names:
+                    self._selected_display = previous
+                elif names:
+                    self._selected_display = names[0]
+
+            self._sync_display_selector()
+            self._show_selected_display()
         finally:
             self._displays_guard = False
-            arrangement = getattr(self, "arrangement", None)
-            if arrangement is not None:
-                names = {
-                    state["name"]
-                    for state in getattr(self, "_display_widgets", [])
-                }
-                if arrangement.selected not in names:
-                    arrangement.selected = None
-                arrangement.queue_draw()
 
-    def _add_display_expander(
+    def _add_display_controls(
         self,
         output: dict,
         cfg: dict,
         modes: list[dict],
-        expanded: bool,
         persisted: bool,
     ):
         name = output["name"]
@@ -539,23 +625,22 @@ class DisplaysPageMixin:
             "modes": modes,
             "persisted": persisted,
             "touched": False,
+            "rows": [],
         }
-        expander = Adw.ExpanderRow(title=name)
-        expander.set_expanded(expanded)
-        state["expander"] = expander
+        rows: list[Gtk.Widget] = state["rows"]
         description = output.get("description") or ""
         if description:
             detail = Adw.ActionRow(title="Output", subtitle=description)
             detail.set_activatable(False)
             detail.set_selectable(False)
-            expander.add_row(detail)
+            rows.append(detail)
 
         enabled_switch = Adw.SwitchRow(
             title="Enabled",
             subtitle="Turn this display output on or off",
         )
         enabled_switch.set_active(bool(cfg.get("enabled", True)))
-        expander.add_row(enabled_switch)
+        rows.append(enabled_switch)
         state["enabled_switch"] = enabled_switch
 
         mode_row = Adw.ActionRow(
@@ -574,7 +659,7 @@ class DisplaysPageMixin:
         mode_dropdown.set_valign(Gtk.Align.CENTER)
         mode_row.add_suffix(mode_dropdown)
         state["mode_dropdown"] = mode_dropdown
-        expander.add_row(mode_row)
+        rows.append(mode_row)
 
         x_row = NumberRow(
             "Horizontal position",
@@ -643,8 +728,9 @@ class DisplaysPageMixin:
         state["vrr_switch"] = vrr_switch
         state["primary_switch"] = primary_switch
 
-        for row in (x_row, y_row, scale_row, rotation_row, vrr_switch, primary_switch):
-            expander.add_row(row)
+        rows.extend(
+            (x_row, y_row, scale_row, rotation_row, vrr_switch, primary_switch)
+        )
 
         # Connect only after all initial values are in place.
         enabled_switch.connect(
@@ -685,7 +771,6 @@ class DisplaysPageMixin:
         self._sync_display_sensitivity(state)
         self._refresh_display_summary(state)
         self._display_widgets.append(state)
-        self._add_display_row(expander)
 
     # ---- Interaction ---------------------------------------------------
 
@@ -776,7 +861,11 @@ class DisplaysPageMixin:
             summary += " · VRR"
         if cfg["primary"]:
             summary += " · primary"
-        state["expander"].set_subtitle(summary)
+        if (
+            state["name"] == getattr(self, "_selected_display", None)
+            and getattr(self, "display_selector_row", None) is not None
+        ):
+            self.display_selector_row.set_subtitle(summary)
         arrangement = getattr(self, "arrangement", None)
         if arrangement is not None:
             arrangement.queue_draw()

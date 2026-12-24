@@ -94,7 +94,34 @@
     "kbd": true,
     "sys_stats": true
   },
-  "displays": [],
+  "displays": [
+    {
+      "name": "HDMI-A-1",
+      "enabled": true,
+      "width": 1920,
+      "height": 1080,
+      "refresh": 180.003,
+      "x": 0,
+      "y": 0,
+      "scale": 1.0,
+      "rr": 0,
+      "vrr": false,
+      "primary": false
+    },
+    {
+      "name": "eDP-1",
+      "enabled": true,
+      "width": 1920,
+      "height": 1080,
+      "refresh": 144.0,
+      "x": 1920,
+      "y": 0,
+      "scale": 1.2,
+      "rr": 0,
+      "vrr": false,
+      "primary": false
+    }
+  ],
   "dock": {
     "enabled": true,
     "monitor": "all",

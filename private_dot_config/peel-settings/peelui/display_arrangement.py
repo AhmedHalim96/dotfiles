@@ -454,8 +454,12 @@ class MonitorArrangement(Gtk.DrawingArea):
 
     def _on_click(self, _gesture, _n_press, x: float, y: float) -> None:
         name = self._display_at(x, y)
+        if not name:
+            if not self._displays():
+                self.set_selected(None)
+            return
         self.set_selected(name)
-        if name and self._on_select is not None:
+        if self._on_select is not None:
             self._on_select(name)
 
     def _on_drag_begin(self, _gesture, start_x: float, start_y: float) -> None:
