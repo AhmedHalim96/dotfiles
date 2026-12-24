@@ -320,6 +320,46 @@ def _sanitize_commands(raw: dict) -> dict:
     }
 
 
+def _sanitize_displays(raw) -> list[dict]:
+    """Validate Mango monitor_rule entries while preserving their order."""
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[dict] = []
+    seen: set[str] = set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        name = text(entry.get("name"), "", 80)
+        if (
+            not name
+            or name in seen
+            or any(char in name for char in ",\n\r")
+        ):
+            continue
+        seen.add(name)
+        refresh = round(clamp_float(entry.get("refresh"), 0.001, 1000.0, 60.0), 3)
+        cleaned.append(
+            {
+                "name": name,
+                "enabled": bool(entry.get("enabled", True)),
+                "width": clamp_int(entry.get("width"), 1, 9999, 1920),
+                "height": clamp_int(entry.get("height"), 1, 9999, 1080),
+                "refresh": refresh,
+                "x": clamp_int(entry.get("x"), 0, 99999, 0),
+                "y": clamp_int(entry.get("y"), 0, 99999, 0),
+                "scale": round(
+                    clamp_float(entry.get("scale"), 0.5, 4.0, 1.0), 2
+                ),
+                "rr": clamp_int(entry.get("rr"), 0, 7, 0),
+                "vrr": bool(entry.get("vrr", False)),
+                "primary": bool(entry.get("primary", False)),
+            }
+        )
+        if len(cleaned) >= 16:
+            break
+    return cleaned
+
+
 def sanitize(settings: dict) -> dict:
     clean = {"version": 4}
 
@@ -378,6 +418,7 @@ def sanitize(settings: dict) -> dict:
         )
     clean["monitors"] = monitors or json.loads(json.dumps(DEFAULTS["monitors"]))
     clean["modules"] = _modules_from_layouts(clean["monitors"])
+    clean["displays"] = _sanitize_displays(settings.get("displays"))
     clean["dock"] = _sanitize_dock(settings.get("dock") or {})
 
     raw_mango = settings.get("mango") or {}
@@ -408,6 +449,7 @@ def sanitize(settings: dict) -> dict:
     raw_gtk = raw_apps.get("gtk") or {}
     raw_nvim = raw_apps.get("nvim") or {}
     raw_zed = raw_apps.get("zed") or {}
+    raw_starship = raw_apps.get("starship") or {}
     raw_kvantum = raw_apps.get("kvantum") or {}
     raw_floorp = raw_apps.get("floorp") or {}
     clean["apps"] = {
@@ -458,6 +500,9 @@ def sanitize(settings: dict) -> dict:
         },
         "zed": {
             "enabled": bool(raw_zed.get("enabled", True)),
+        },
+        "starship": {
+            "enabled": bool(raw_starship.get("enabled", True)),
         },
         "copyq": {
             "enabled": bool((raw_apps.get("copyq") or {}).get("enabled", True)),

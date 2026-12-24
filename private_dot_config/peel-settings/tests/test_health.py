@@ -128,6 +128,60 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(check.fix_id, "fix_regenerate")
         self.assertIn("EWW settings", check.detail)
 
+    def test_generated_zed_theme_reports_missing_and_mismatch(self) -> None:
+        settings = minimal_settings()
+        settings["apps"]["zed"]["enabled"] = True
+        env = self._env(settings)
+        env.make_healthy()
+        checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        self.assertEqual(
+            checks["config.generated_outputs"].status,
+            "ok",
+            checks["config.generated_outputs"].detail,
+        )
+
+        dirs = env.target_dirs()
+        zed_path = outputs_mod.zed_paths(dirs)["zed_theme"]
+        original = zed_path.read_text(encoding="utf-8")
+        zed_path.write_text(original + "\n", encoding="utf-8")
+        checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        check = checks["config.generated_outputs"]
+        self.assertEqual(check.status, "warn")
+        self.assertIn("Zed theme", check.detail)
+
+        zed_path.unlink()
+        checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        check = checks["config.generated_outputs"]
+        self.assertEqual(check.status, "warn")
+        self.assertIn("Missing: Zed theme", check.detail)
+
+    def test_generated_starship_prompt_reports_missing_and_mismatch(self) -> None:
+        settings = minimal_settings()
+        settings["apps"]["starship"]["enabled"] = True
+        env = self._env(settings)
+        env.make_healthy()
+        checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        self.assertEqual(
+            checks["config.generated_outputs"].status,
+            "ok",
+            checks["config.generated_outputs"].detail,
+        )
+
+        dirs = env.target_dirs()
+        starship_path = outputs_mod.starship_paths(dirs)["starship"]
+        original = starship_path.read_text(encoding="utf-8")
+        starship_path.write_text(original + "\n", encoding="utf-8")
+        checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        check = checks["config.generated_outputs"]
+        self.assertEqual(check.status, "warn")
+        self.assertIn("Starship prompt", check.detail)
+
+        starship_path.unlink()
+        checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        check = checks["config.generated_outputs"]
+        self.assertEqual(check.status, "warn")
+        self.assertIn("Missing: Starship prompt", check.detail)
+
     def test_fix_create_dirs_is_idempotent(self) -> None:
         env = self._env()
         dirs = env.target_dirs()

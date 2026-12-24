@@ -16,6 +16,10 @@ from peelgen.generators.commands import (
     COMMANDS_CONFIG_FILE,
     COMMANDS_SECTIONS,
 )
+from peelgen.generators.starship import (
+    is_peel_starship_config,
+    starship_errors,
+)
 from peelgen.generators.zed import (
     THEME_FILE as ZED_THEME_FILE,
     zed_theme_errors,
@@ -168,6 +172,24 @@ def validate_generated(
             json.loads(swaync_config.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             errors.append(f"SwayNC: {exc}")
+
+    if dirs.starship.exists():
+        try:
+            starship_text = dirs.starship.read_text(encoding="utf-8")
+        except OSError as exc:
+            errors.append(f"Starship: {exc}")
+        else:
+            starship_enabled = (
+                True
+                if settings is None
+                else bool(
+                    ((settings.get("apps") or {}).get("starship") or {}).get(
+                        "enabled", True
+                    )
+                )
+            )
+            if starship_enabled or is_peel_starship_config(starship_text):
+                errors.extend(starship_errors(starship_text))
 
     zed_theme_file = dirs.zed / "themes" / ZED_THEME_FILE
     if zed_theme_file.exists():

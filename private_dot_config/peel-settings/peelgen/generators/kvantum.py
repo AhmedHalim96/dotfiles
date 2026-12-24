@@ -1,12 +1,14 @@
 """Kvantum Qt theme generated from the shared Peel palette.
 
-The generated theme is based on the installed LavandaDark Kvantum theme:
-``Peel.kvconfig`` keeps LavandaDark's layout options but rewrites every colour
+The generated theme is based on the installed KvArcDark Kvantum theme:
+``Peel.kvconfig`` keeps KvArcDark's layout options but rewrites every colour
 role from the Peel palette, and ``Peel.svg`` is recoloured with the same
 mapping.  Peel Settings owns the generated ``~/.config/Kvantum/Peel/`` tree
 and the ``theme=Peel`` selection in ``~/.config/Kvantum/kvantum.kvconfig``.
+KvArcDark uses solid windows and tooltips rather than LavandaDark's blurred,
+translucent panels; generation also pins those translucency options off.
 Turning generation off removes the marked theme tree and restores the
-LavandaDark selection; unmarked Kvantum directories are never touched.
+KvArcDark selection; unmarked Kvantum directories are never touched.
 """
 
 from __future__ import annotations
@@ -25,8 +27,8 @@ from ..common import (
 )
 
 KVANTUM_THEME_NAME = "Peel"
-KVANTUM_BASE_THEME = "LavandaDark"
-KVANTUM_FALLBACK_THEME = "LavandaDark"
+KVANTUM_BASE_THEME = "KvArcDark"
+KVANTUM_FALLBACK_THEME = "KvArcDark"
 
 _BASE_DIRS = (
     Path.home() / ".config/Kvantum",
@@ -71,88 +73,110 @@ GENERAL_COLOR_ROLES = {
 
 REQUIRED_GENERAL_COLORS = tuple(GENERAL_COLOR_ROLES)
 
-# LavandaDark palette -> Peel semantic role.  Colours not listed here fall
+# KvArcDark palette -> Peel semantic role.  Colours not listed here fall
 # back to a hue/lightness based mapping in ``_map_hex``.
 _BASE_SVG_ROLES = {
-    "#0f1115": "deep",
-    "#1a1f23": "deep",
-    "#1a2023": "deep",
-    "#1b1e24": "deep",
+    # Deep/shadow neutrals.
+    "#111217": "deep",
+    "#141414": "deep",
     "#1e1e1e": "deep",
-    "#22262c": "dark",
-    "#23272f": "dark",
-    "#242932": "window",
-    "#26272a": "dark",
-    "#272c35": "alt_base",
-    "#2b303b": "mid",
-    "#2d3036": "alt_base",
-    "#333": "dark",
-    "#333333": "dark",
-    "#363636": "dark",
-    "#3c4352": "mid_light",
-    "#414958": "button",
-    "#454d5f": "mid_light",
-    "#475061": "light",
-    "#586379": "disabled",
+    "#222224": "deep",
+    "#22242e": "deep",
+    "#22252e": "dark",
+    "#262933": "dark",
+    "#2b2e39": "dark",
+    "#2d303b": "dark",
+    "#2d323d": "dark",
+    # Window/base/menu surfaces.
+    "#2f343f": "base",
+    "#323542": "alt_base",
+    "#343844": "alt_base",
+    "#363c48": "alt_base",
+    "#383c4a": "window",
+    "#3c404e": "alt_base",
+    "#404552": "base",
+    "#444a58": "mid_light",
+    "#474d5b": "button",
+    "#474d5d": "button",
+    "#4d5367": "mid_light",
+    "#505666": "light",
+    # Borders, text and disabled shades.
+    "#31353f": "disabled",
+    "#444448": "border",
+    "#505050": "disabled",
     "#5a5a5a": "border",
-    "#5a616e": "border",
+    "#5a616e": "muted",
     "#646464": "border",
+    "#666": "border",
     "#666666": "border",
-    "#787878": "muted",
-    "#7b88ff": "accent",
-    "#89a3c2": "muted",
-    "#93cee9": "accent_hover",
+    "#767b87": "muted",
+    "#787878": "border",
+    "#7b7b7b": "border",
+    "#92959d": "muted",
+    "#969696": "muted",
+    "#a0a0a0": "muted",
     "#acb1bc": "soft",
-    "#b6b6b6": "soft",
-    "#cf54d0": "accent",
-    "#dfdfdf": "text",
-    "#d9dce3": "text",
-    "#e040fb": "link_visited",
-    "#edeff3": "text",
-    "#eff0f1": "text",
-    "#f04a50": "error",
-    "#4285f4": "blue",
-    "#5565ff": "accent",
-    "#6a58f0": "accent_alt",
+    "#b4b4b4": "soft",
+    "#c3c3c3": "soft",
+    "#d2d2d2": "soft",
+    "#d7d7d7": "soft",
+    # Blue accents, links and error.
+    "#0582ff": "blue",
+    "#39f": "blue",
+    "#3176bf": "accent_inactive",
+    "#4693e6": "accent_hover",
+    "#5294e2": "accent",
+    "#58acff": "blue",
     "#b74aff": "accent_alt",
-    "#fcfcfc": "window",
-    "#0057ae": "link",
+    "#f04a50": "error",
 }
 
-# LavandaDark colours that must disappear when recoloured, unless the Peel
+# KvArcDark colours that must disappear when recoloured, unless the Peel
 # palette happens to use the same value.
 _BASE_SIGNATURE_COLORS = (
-    "#cf54d0",
-    "#6a58f0",
-    "#5565ff",
-    "#b74aff",
-    "#242932",
-    "#0f1115",
+    "#5294e2",
+    "#404552",
+    "#383c4a",
+    "#474d5d",
+    "#22252e",
+    "#505666",
 )
-
+# Base options that make Kvantum composite windows and popups translucent.
+# The base already uses solid surfaces; pinning them keeps a future base
+# update from bringing back washed-out panels or blurred tooltips.
+_OPAQUE_GENERAL_OPTIONS = {
+    "translucent_windows": "false",
+    "blurring": "false",
+    "popup_blurring": "false",
+}
+_OPAQUE_HACK_OPTIONS = {
+    "blur_translucent": "false",
+}
 
 def _base_theme_paths() -> tuple[Path, Path]:
-    """Locate the installed LavandaDark Kvantum theme to use as the base."""
+    """Locate the installed KvArcDark Kvantum theme to use as the base."""
+    theme = KVANTUM_BASE_THEME
+    kvconfig_name = f"{theme}.kvconfig"
+    svg_name = f"{theme}.svg"
     for root in _BASE_DIRS:
-        for folder in ("Lavanda", "LavandaDark"):
-            kvconfig = root / folder / "LavandaDark.kvconfig"
-            svg = root / folder / "LavandaDark.svg"
-            if kvconfig.is_file() and svg.is_file():
-                return kvconfig, svg
+        folder = root / theme
+        kvconfig = folder / kvconfig_name
+        svg = folder / svg_name
+        if kvconfig.is_file() and svg.is_file():
+            return kvconfig, svg
         try:
-            matches = sorted(root.glob("*/LavandaDark.kvconfig"))
+            matches = sorted(root.glob(f"*/{kvconfig_name}"))
         except OSError:
             matches = []
         for kvconfig in matches:
-            svg = kvconfig.with_name("LavandaDark.svg")
+            svg = kvconfig.with_name(svg_name)
             if svg.is_file():
                 return kvconfig, svg
     looked = ", ".join(str(root) for root in _BASE_DIRS)
     raise RuntimeError(
-        "Kvantum base theme LavandaDark was not found "
-        f"(need LavandaDark.kvconfig and LavandaDark.svg under: {looked})"
+        f"Kvantum base theme {theme} was not found "
+        f"(need {kvconfig_name} and {svg_name} under: {looked})"
     )
-
 
 def kvantum_palette(settings: dict) -> dict[str, str]:
     """Derive the Qt/Kvantum semantic palette from the shared Peel colours."""
@@ -378,8 +402,13 @@ def _kvconfig(settings: dict, base_text: str, palette: dict[str, str]) -> str:
                 out.append(
                     "comment=Peel palette theme generated by Peel Settings"
                 )
+            elif clean_key in _OPAQUE_GENERAL_OPTIONS:
+                out.append(f"{key}={_OPAQUE_GENERAL_OPTIONS[clean_key]}")
             else:
                 out.append(raw)
+            continue
+        if section == "Hacks" and clean_key in _OPAQUE_HACK_OPTIONS:
+            out.append(f"{key}={_OPAQUE_HACK_OPTIONS[clean_key]}")
             continue
         if section == "GeneralColors" and clean_key.lower() in GENERAL_COLOR_ROLES:
             role = GENERAL_COLOR_ROLES[clean_key.lower()]

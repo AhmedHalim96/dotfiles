@@ -50,12 +50,12 @@ KVANTUM_PALETTE_CONTRAST_PAIRS = (
     ("link_visited", "base", 4.5),
 )
 KVANTUM_BASE_SIGNATURE_COLORS = (
-    "#cf54d0",
-    "#6a58f0",
-    "#5565ff",
-    "#b74aff",
-    "#242932",
-    "#0f1115",
+    "#5294e2",
+    "#404552",
+    "#383c4a",
+    "#474d5d",
+    "#22252e",
+    "#505666",
 )
 
 
@@ -179,7 +179,8 @@ def _validate_kvantum(
             for old in KVANTUM_BASE_SIGNATURE_COLORS:
                 if old not in palette_lower and old in svg_text:
                     errors.append(
-                        f"Kvantum: Peel.svg still contains the LavandaDark colour {old}"
+                        "Kvantum: Peel.svg still contains the "
+                        f"{gen.KVANTUM_BASE_THEME} colour {old}"
                     )
     elif theme_dir.is_dir() and not theme_dir.is_symlink():
         errors.append("Kvantum: Peel.svg is missing")

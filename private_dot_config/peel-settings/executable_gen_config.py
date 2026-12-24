@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate Peel Settings fragments for eww, Mango, kitty, fuzzel, Strata,
-CopyQ, Yazi, SwayNC, Neovim/LazyVim, Zed, Floorp and the peel CLI modules.
+CopyQ, Yazi, SwayNC, Neovim/LazyVim, Zed, Starship, Floorp and the peel CLI modules.
 
 One shared palette drives every target. Generated files are written atomically;
 hand-written configuration only ever receives a single, marker-tagged
@@ -10,6 +10,7 @@ include/source/theme line the first time.
     ~/.config/eww/modules/bar/_settings.generated.yuck
     ~/.config/eww/modules/bar/_windows.generated.yuck
     ~/.config/mango/conf.d/peel.conf
+    ~/.config/mango/conf.d/peel-displays.conf
     ~/.config/kitty/peel-theme.conf
     ~/.config/fuzzel/peel-theme.ini
     ~/.config/strata/themes/peel.toml
@@ -17,6 +18,7 @@ include/source/theme line the first time.
     ~/.config/nvim/colors/peel.lua
     ~/.config/nvim/plugin/peel-theme.lua
     ~/.config/zed/themes/peel.json
+    ~/.config/starship.toml
     ~/.config/copyq/themes/peel.ini
     ~/.config/peel/config.toml
     ~/.config/Kvantum/Peel/
@@ -73,6 +75,7 @@ from peelgen.common import (  # noqa: F401
     rgb_components,
     text,
 )
+from peelgen.generators.displays import displays_conf  # noqa: F401
 from peelgen.generators.copyq import (  # noqa: F401
     _copyq_current_theme,
     copyq_ini_value,
@@ -106,6 +109,8 @@ from peelgen.generators.gtk import (  # noqa: F401
 )
 from peelgen.generators.kitty import kitty_conf  # noqa: F401
 from peelgen.generators.kvantum import (  # noqa: F401
+    KVANTUM_BASE_THEME,
+    KVANTUM_FALLBACK_THEME,
     KVANTUM_THEME_NAME,
     build_kvantum_theme,
     kvantum_palette,
@@ -122,6 +127,12 @@ from peelgen.generators.neovim import (  # noqa: F401
 from peelgen.generators.sddm import (  # noqa: F401
     sddm_metadata,
     sddm_theme_conf,
+)
+from peelgen.generators.starship import (  # noqa: F401
+    is_peel_starship_config,
+    starship_config,
+    starship_errors,
+    starship_palette,
 )
 from peelgen.generators.strata import strata_theme  # noqa: F401
 from peelgen.generators.swaync import (  # noqa: F401
@@ -158,6 +169,7 @@ from peelgen.outputs import (  # noqa: F401
     kvantum_theme_dir,
     neovim_paths,
     restore_backup,
+    starship_paths,
     swaync_paths,
     system_stage_paths,
     tilde_path,
@@ -165,6 +177,7 @@ from peelgen.outputs import (  # noqa: F401
     write_gtklock,
     write_kvantum,
     write_neovim,
+    write_starship,
     write_swaync,
     write_system_stage,
     write_zed,

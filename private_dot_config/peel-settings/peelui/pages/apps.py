@@ -26,7 +26,11 @@ class AppsPageMixin:
                 (
                     "terminal",
                     "Terminal",
-                    [self.build_kitty_group(), self.build_fuzzel_group()],
+                    [
+                        self.build_kitty_group(),
+                        self.build_fuzzel_group(),
+                        self.build_starship_group(),
+                    ],
                 ),
                 (
                     "editors",
@@ -247,7 +251,7 @@ class AppsPageMixin:
             title="Use generated Peel Qt theme",
             subtitle=(
                 "Writes ~/.config/Kvantum/Peel/ and kvantum.kvconfig; disabling "
-                "restores LavandaDark"
+                "restores KvArcDark"
             ),
         )
         self.kvantum_switch.connect(
@@ -422,6 +426,30 @@ class AppsPageMixin:
         row = Adw.ActionRow(
             title="Generated theme",
             subtitle="Peel Dark / Peel Light follows the palette brightness",
+        )
+        group.add(row)
+        return group
+
+    def build_starship_group(self):
+        group = Adw.PreferencesGroup(
+            title="Starship",
+            description=(
+                "Generates ~/.config/starship.toml from the shared palette. "
+                "Starship reads it at the next prompt."
+            ),
+        )
+        self.starship_switch = Adw.SwitchRow(
+            title="Apply Peel prompt",
+            subtitle="Palette-driven prompt with a built-in Peel palette",
+        )
+        self.starship_switch.connect(
+            "notify::active", lambda *_: self.mark_dirty("apps")
+        )
+        group.add(self.starship_switch)
+
+        row = Adw.ActionRow(
+            title="Generated prompt",
+            subtitle="~/.config/starship.toml",
         )
         group.add(row)
         return group
@@ -731,6 +759,9 @@ class AppsPageMixin:
         zed = settings["apps"]["zed"]
         self.zed_switch.set_active(bool(zed.get("enabled", True)))
 
+        starship = settings["apps"]["starship"]
+        self.starship_switch.set_active(bool(starship.get("enabled", True)))
+
         copyq = settings["apps"]["copyq"]
         self.copyq_switch.set_active(bool(copyq.get("enabled", True)))
         self.copyq_accent_dropdown.set_selected(
@@ -826,6 +857,7 @@ class AppsPageMixin:
                 "transparent": self.nvim_transparent_switch.get_active(),
             },
             "zed": {"enabled": self.zed_switch.get_active()},
+            "starship": {"enabled": self.starship_switch.get_active()},
             "copyq": {
                 "enabled": self.copyq_switch.get_active(),
                 "accent": "primary"

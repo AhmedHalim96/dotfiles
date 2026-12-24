@@ -232,6 +232,10 @@ DEFAULTS = {
             "layout": default_layout("HDMI-A-1"),
         },
     ],
+    # Mango display rules. Empty by default so hand-written monitor_rule
+    # entries in conf.d/monitors.conf keep working until the Displays page is
+    # configured.
+    "displays": [],
     "mango": {
         "border_width": 4,
         "border_radius": 5,
@@ -281,6 +285,7 @@ DEFAULTS = {
         "yazi": {"enabled": True},
         "nvim": {"enabled": True, "transparent": True},
         "zed": {"enabled": True},
+        "starship": {"enabled": True},
         "copyq": {"enabled": True, "accent": "primary"},
         "kvantum": {"enabled": True},
         "floorp": {

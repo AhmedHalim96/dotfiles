@@ -1,20 +1,20 @@
 {
   "version": 4,
   "colors": {
-    "primary": "#84cffa",
-    "secondary": "#afcadd",
-    "background": "#101416",
-    "fg": "#e0e3e6",
-    "info": "#6adbe7",
-    "warning": "#e7d46a",
+    "primary": "#ffade6",
+    "secondary": "#fbafe3",
+    "background": "#1a1117",
+    "fg": "#f0dee7",
+    "info": "#6ad0e7",
+    "warning": "#e7bc6a",
     "error": "#ffb4ab",
-    "text_dim": "#899298",
-    "green": "#6ae7a5",
-    "yellow": "#d0e76a",
-    "red": "#e76a6c",
-    "orange": "#e7aa6a",
-    "blue": "#7d82ea",
-    "bt_blue": "#6aaae7"
+    "text_dim": "#a18b97",
+    "green": "#6ae7aa",
+    "yellow": "#e7e56a",
+    "red": "#e76d6a",
+    "orange": "#e7956a",
+    "blue": "#877fea",
+    "bt_blue": "#6a9ce7"
   },
   "bar": {
     "runtime": "eww"
@@ -94,6 +94,7 @@
     "kbd": true,
     "sys_stats": true
   },
+  "displays": [],
   "dock": {
     "enabled": true,
     "monitor": "all",
@@ -120,17 +121,17 @@
     "blur": true,
     "shadow": false,
     "colors": {
-      "border": "#899298",
-      "focus": "#84cffa",
+      "border": "#a18b97",
+      "focus": "#ffade6",
       "urgent": "#ffb4ab",
-      "drop": "#afcadd",
-      "split": "#e7d46a",
-      "maximized": "#afcadd",
-      "scratchpad": "#6adbe7",
-      "global": "#84cffa",
-      "overlay": "#6ae7a5",
-      "root": "#101416",
-      "shadow": "#84cffa"
+      "drop": "#fbafe3",
+      "split": "#e7bc6a",
+      "maximized": "#fbafe3",
+      "scratchpad": "#6ad0e7",
+      "global": "#ffade6",
+      "overlay": "#6ae7aa",
+      "root": "#1a1117",
+      "shadow": "#ffade6"
     }
   },
   "apps": {
@@ -170,6 +171,9 @@
       "transparent": true
     },
     "zed": {
+      "enabled": true
+    },
+    "starship": {
       "enabled": true
     },
     "copyq": {
@@ -257,7 +261,7 @@
     "scheme": "scheme-content",
     "mode": "dark",
     "prefer": "saturation",
-    "last_path": "/home/ahmed/wallpapers/wallhaven-9d7j8k.jpg",
-    "last_hash": "81cf522c8d97766f39ad355070e06e84991abaa3f8a357193a853245e4500e7f"
+    "last_path": "/home/ahmed/.config/variety/Downloaded/wallhaven_wallhaven_cc_search_categories_100_purity_100_atleast_1920x1080_sorting_date_added_order_desc_colors_993399/wallhaven-vpewo5.png",
+    "last_hash": "8eec7585fffda0ec51cd423ef9ed261550ffc1bf9a6c96ffbb8c3f5466c53c2a"
   }
 }

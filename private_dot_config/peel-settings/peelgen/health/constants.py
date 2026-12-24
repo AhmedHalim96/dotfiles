@@ -84,6 +84,7 @@ _OUTPUT_LABELS = {
     "bar_gtk_style": "GTK bar style",
     "bar_service": "GTK bar service",
     "mango": "Mango config",
+    "mango_displays": "Mango displays config",
     "kitty": "kitty theme",
     "fuzzel": "fuzzel theme",
     "strata": "Strata theme",
@@ -102,6 +103,7 @@ _OUTPUT_LABELS = {
     "nvim_colors": "Neovim colorscheme",
     "nvim_loader": "Neovim loader",
     "zed_theme": "Zed theme",
+    "starship": "Starship prompt",
 }
 
 _REVISION_RE = re.compile(r"(\(defvar eww_config_revision )\d+(\))")

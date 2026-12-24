@@ -14,7 +14,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 
 import gen_config as gen
 import wallpaper as wp
@@ -54,6 +54,7 @@ from .pages import (
     AppsPageMixin,
     BarPageMixin,
     CommandsPageMixin,
+    DisplaysPageMixin,
     DockPageMixin,
     MangoPageMixin,
     SystemPageMixin,
@@ -62,9 +63,89 @@ from .pages import (
 from .widgets import ColorRow, NumberRow, TextRow
 
 
+class _AnimatedCollapsible(Gtk.Widget):
+    """Height-animated container for sidebar subtabs.
+
+    ``Gtk.Revealer`` skips its transition when GTK animations are disabled
+    globally (for example via the desktop's enable-animations setting), which
+    made the sidebar snap open and closed.  Driving the height with an
+    ``Adw.TimedAnimation`` that does not follow that global setting keeps this
+    explicit navigation animation working while clipping the child to the
+    animated height.
+    """
+
+    __gtype_name__ = "PeelAnimatedCollapsible"
+
+    def __init__(self, child: Gtk.Widget, duration: int = 220):
+        super().__init__()
+        self._child = child
+        self._duration = duration
+        self._expanded = False
+        self._height = 0.0
+        self._child.set_parent(self)
+        self.set_overflow(Gtk.Overflow.HIDDEN)
+        self.set_hexpand(True)
+        self.set_vexpand(False)
+        self.set_visible(True)
+        self._target = Adw.CallbackAnimationTarget.new(
+            self._on_animation_value, None
+        )
+        self._animation = Adw.TimedAnimation.new(
+            self, 0.0, 0.0, self._duration, self._target
+        )
+        self._animation.set_follow_enable_animations_setting(False)
+
+    def do_measure(self, orientation, for_size):
+        if orientation == Gtk.Orientation.VERTICAL:
+            height = int(round(self._height))
+            return (height, height, -1, -1)
+        return self._child.measure(orientation, for_size)
+
+    def do_size_allocate(self, width, height, baseline):
+        _minimum, natural, _min_baseline, _nat_baseline = self._child.measure(
+            Gtk.Orientation.VERTICAL, width
+        )
+        self._child.allocate(width, max(height, natural), -1, None)
+
+    def get_expanded(self) -> bool:
+        return self._expanded
+
+    def _natural_height(self) -> int:
+        width = self.get_width()
+        _minimum, natural, _min_baseline, _nat_baseline = self._child.measure(
+            Gtk.Orientation.VERTICAL, width if width > 0 else -1
+        )
+        return max(0, natural)
+
+    def set_expanded(self, expanded: bool, animate: bool = True) -> None:
+        expanded = bool(expanded)
+        if expanded == self._expanded:
+            return
+        self._expanded = expanded
+        target = self._natural_height() if expanded else 0
+        if not animate or not self.get_mapped():
+            self._set_height(float(target))
+            return
+        self._animation.set_value_from(self._height)
+        self._animation.set_value_to(float(target))
+        self._animation.set_duration(self._duration)
+        self._animation.set_easing(
+            Adw.Easing.EASE_OUT_CUBIC if expanded else Adw.Easing.EASE_IN_CUBIC
+        )
+        self._animation.play()
+
+    def _on_animation_value(self, value, *_args):
+        self._set_height(float(value))
+
+    def _set_height(self, value: float) -> None:
+        self._height = max(0.0, float(value))
+        self.queue_resize()
+
+
 class PeelSettingsWindow(
     BarPageMixin,
     MangoPageMixin,
+    DisplaysPageMixin,
     AppsPageMixin,
     CommandsPageMixin,
     DockPageMixin,
@@ -136,6 +217,30 @@ class PeelSettingsWindow(
 .peel-layout-list.peel-layout-drop {
   box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.85);
 }
+.peel-nav-box {
+  padding: 4px 8px 12px 8px;
+}
+button.peel-nav-item {
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-weight: 500;
+}
+button.peel-nav-item:hover {
+  background-color: alpha(@window_fg_color, 0.07);
+}
+button.peel-nav-item.peel-nav-active {
+  background-color: alpha(@accent_bg_color, 0.22);
+}
+button.peel-nav-subitem {
+  padding: 5px 10px;
+  font-weight: 400;
+}
+.peel-display-arrangement-frame {
+  background-color: alpha(@window_fg_color, 0.04);
+  border: 1px solid alpha(@borders, 0.55);
+  border-radius: 10px;
+  padding: 4px;
+}
 """
         )
         display = Gdk.Display.get_default()
@@ -148,7 +253,9 @@ class PeelSettingsWindow(
         self.stack = Adw.ViewStack()
         self._subtab_stacks: dict[str, Adw.ViewStack] = {}
         self._subtab_specs: dict[str, list[tuple[str, str]]] = {}
+        self._subtab_content: dict[str, dict[str, Gtk.Widget]] = {}
         self._last_subtab: dict[str, str] = {}
+        self._page_widgets: dict[str, Gtk.Widget] = {}
         pages = (
             ("bar", "Bar", "view-grid-symbolic", self.build_bar_page),
             (
@@ -156,6 +263,12 @@ class PeelSettingsWindow(
                 "Mango",
                 "preferences-desktop-appearance-symbolic",
                 self.build_mango_page,
+            ),
+            (
+                "displays",
+                "Displays",
+                "video-display-symbolic",
+                self.build_displays_page,
             ),
             (
                 "apps",
@@ -186,13 +299,14 @@ class PeelSettingsWindow(
         self._page_titles = {name: title for name, title, _, _ in pages}
         for name, title, icon_name, builder in pages:
             page = builder()
+            self._page_widgets[name] = page
             self.stack.add_titled_with_icon(page, name, title, icon_name)
             subtabs = self._subtab_specs.get(name, [])
             if subtabs:
                 self._last_subtab[name] = subtabs[0][0]
 
+        self._search_index = self._build_search_index(pages)
         self.sidebar = self._build_sidebar(pages)
-        self.sidebar.connect("activated", self._on_sidebar_activated)
         sidebar_header = Adw.HeaderBar()
         sidebar_header.set_title_widget(Adw.WindowTitle(title="Peel Settings"))
         sidebar_toolbar = Adw.ToolbarView()
@@ -241,38 +355,195 @@ class PeelSettingsWindow(
             Adw.BreakpointCondition.parse("max-width: 700sp")
         )
         breakpoint.add_setter(self.split_view, "collapsed", True)
-        breakpoint.add_setter(self.sidebar, "mode", Adw.SidebarMode.PAGE)
         self.add_breakpoint(breakpoint)
 
         self.toast_overlay = Adw.ToastOverlay()
         self.toast_overlay.set_child(self.split_view)
         self.set_content(self.toast_overlay)
 
-    def _build_sidebar(self, pages) -> Adw.Sidebar:
-        sidebar = Adw.Sidebar()
-        sidebar.set_vexpand(True)
-        section = Adw.SidebarSection()
-        sidebar.append(section)
-        self._sidebar_main_items: dict[str, Adw.SidebarItem] = {}
-        self._sidebar_sub_items: dict[tuple[str, str], Adw.SidebarItem] = {}
+        key_controller = Gtk.EventControllerKey()
+        key_controller.connect("key-pressed", self._on_window_key_pressed)
+        self.add_controller(key_controller)
+
+    def _on_window_key_pressed(self, _controller, keyval, _keycode, state):
+        if state & Gdk.ModifierType.CONTROL_MASK and keyval in (
+            Gdk.KEY_f,
+            Gdk.KEY_F,
+        ):
+            self.search_entry.grab_focus()
+            return True
+        return False
+
+    @staticmethod
+    def _widget_search_text(root: Gtk.Widget) -> str:
+        """Collect titles and descriptions of preference rows under a page."""
+        parts: list[str] = []
+
+        def get_text(widget, *getters):
+            for getter in getters:
+                method = getattr(widget, getter, None)
+                if method is None:
+                    continue
+                try:
+                    value = method()
+                except Exception:  # noqa: BLE001 - best-effort search index
+                    value = None
+                if value:
+                    parts.append(str(value))
+
+        def visit(widget):
+            if widget is None:
+                return
+            if isinstance(widget, Adw.PreferencesGroup):
+                get_text(widget, "get_title", "get_description")
+            elif isinstance(widget, Adw.PreferencesRow):
+                get_text(widget, "get_title", "get_subtitle")
+            child = widget.get_first_child()
+            while child is not None:
+                visit(child)
+                child = child.get_next_sibling()
+
+        visit(root)
+        return " ".join(parts)
+
+    def _build_search_index(self, pages) -> dict[str, dict]:
+        index: dict[str, dict] = {}
+        for name, title, _icon, _builder in pages:
+            specs = self._subtab_specs.get(name, [])
+            if specs:
+                subtabs = {}
+                for sub_name, sub_title in specs:
+                    content = self._subtab_content.get(name, {}).get(sub_name)
+                    row_text = (
+                        self._widget_search_text(content)
+                        if content is not None
+                        else ""
+                    )
+                    subtabs[sub_name] = f"{sub_title} {row_text}".strip()
+                index[name] = {"title": title, "subtabs": subtabs}
+            else:
+                content = self._page_widgets.get(name)
+                row_text = (
+                    self._widget_search_text(content)
+                    if content is not None
+                    else ""
+                )
+                index[name] = {
+                    "title": title,
+                    "text": row_text,
+                    "subtabs": {},
+                }
+        return index
+
+    @staticmethod
+    def _query_tokens(text: str) -> list[str]:
+        return " ".join(text.casefold().split()).split()
+
+    @staticmethod
+    def _tokens_match(tokens: list[str], haystack: str) -> bool:
+        folded = haystack.casefold()
+        return all(token in folded for token in tokens)
+
+    def _make_sidebar_button(self, title: str, icon_name: str | None = None,
+                             with_arrow: bool = False):
+        button = Gtk.Button()
+        button.add_css_class("flat")
+        button.add_css_class("peel-nav-item")
+        button.set_hexpand(True)
+        button.set_halign(Gtk.Align.FILL)
+        content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        content.set_valign(Gtk.Align.CENTER)
+        if icon_name is not None:
+            icon = Gtk.Image.new_from_icon_name(icon_name)
+            icon.set_pixel_size(16)
+            content.append(icon)
+        label = Gtk.Label(label=title)
+        label.set_xalign(0.0)
+        label.set_hexpand(True)
+        label.set_ellipsize(Pango.EllipsizeMode.END)
+        content.append(label)
+        arrow = None
+        if with_arrow:
+            arrow = Gtk.Image.new_from_icon_name("pan-end-symbolic")
+            arrow.set_pixel_size(16)
+            arrow.add_css_class("dim-label")
+            content.append(arrow)
+        button.set_child(content)
+        return button, label, arrow
+
+    def _build_sidebar(self, pages) -> Gtk.Widget:
+        self._sidebar_pages: list[dict] = []
+        self._nav_buttons: dict[tuple[str, str | None], Gtk.Button] = {}
+
+        sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        search_wrap = Gtk.Box()
+        search_wrap.set_margin_top(6)
+        search_wrap.set_margin_bottom(4)
+        search_wrap.set_margin_start(8)
+        search_wrap.set_margin_end(8)
+        self.search_entry = Gtk.SearchEntry()
+        self.search_entry.set_placeholder_text("Search settings…")
+        self.search_entry.set_hexpand(True)
+        self.search_entry.set_tooltip_text("Search settings (Ctrl+F)")
+        self.search_entry.connect("search-changed", self._on_search_changed)
+        self.search_entry.connect("activate", self._on_search_activate)
+        self.search_entry.connect("stop-search", self._on_stop_search)
+        search_wrap.append(self.search_entry)
+        sidebar_box.append(search_wrap)
+
+        nav = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        nav.add_css_class("peel-nav-box")
         for name, title, icon_name, _builder in pages:
-            main_item = Adw.SidebarItem(title=title)
-            main_item.set_icon_name(icon_name)
-            main_item.peel_target = (name, None)
-            section.append(main_item)
-            self._sidebar_main_items[name] = main_item
-            for sub_name, sub_title in self._subtab_specs.get(name, []):
-                sub_item = Adw.SidebarItem(title=sub_title)
-                if hasattr(sub_item, "set_prefix"):
-                    spacer = Gtk.Box()
-                    spacer.set_size_request(48, -1)
-                    sub_item.set_prefix(spacer)
-                else:
-                    sub_item.set_title(f"    {sub_title}")
-                sub_item.peel_target = (name, sub_name)
-                sub_item.set_visible(False)
-                section.append(sub_item)
-                self._sidebar_sub_items[(name, sub_name)] = sub_item
+            specs = self._subtab_specs.get(name, [])
+            button, label, arrow = self._make_sidebar_button(
+                title, icon_name, with_arrow=bool(specs)
+            )
+            button.set_tooltip_text(title)
+            button.connect("clicked", self._on_nav_button_clicked, name, None)
+            nav.append(button)
+            self._nav_buttons[(name, None)] = button
+            entry = {
+                "name": name,
+                "title": title,
+                "button": button,
+                "label": label,
+                "arrow": arrow,
+                "revealer": None,
+                "subtabs": [],
+            }
+            if specs:
+                sub_box = Gtk.Box(
+                    orientation=Gtk.Orientation.VERTICAL, spacing=2
+                )
+                sub_box.set_margin_top(2)
+                sub_box.set_margin_bottom(2)
+                for sub_name, sub_title in specs:
+                    sub_button, sub_label, _ = self._make_sidebar_button(
+                        sub_title
+                    )
+                    sub_button.add_css_class("peel-nav-subitem")
+                    sub_content = sub_button.get_child()
+                    if sub_content is not None:
+                        sub_content.set_margin_start(28)
+                    sub_button.connect(
+                        "clicked",
+                        self._on_nav_button_clicked,
+                        name,
+                        sub_name,
+                    )
+                    sub_box.append(sub_button)
+                    self._nav_buttons[(name, sub_name)] = sub_button
+                    entry["subtabs"].append(
+                        {
+                            "name": sub_name,
+                            "title": sub_title,
+                            "button": sub_button,
+                            "label": sub_label,
+                        }
+                    )
+                revealer = _AnimatedCollapsible(sub_box, duration=220)
+                nav.append(revealer)
+                entry["revealer"] = revealer
                 stack = self._subtab_stacks.get(name)
                 if stack is not None and not getattr(
                     stack, "_peel_sidebar_connected", False
@@ -281,31 +552,73 @@ class PeelSettingsWindow(
                         "notify::visible-child", self._on_subtab_changed
                     )
                     stack._peel_sidebar_connected = True
-        return sidebar
+            self._sidebar_pages.append(entry)
 
-    def _on_sidebar_activated(self, _sidebar, index):
-        item = self.sidebar.get_item(index)
-        target = getattr(item, "peel_target", None)
-        if target is not None:
-            name, sub_name = target
-            if sub_name is None:
-                stack = self._subtab_stacks.get(name)
-                specs = self._subtab_specs.get(name, [])
-                if stack is not None and specs:
-                    last = self._last_subtab.get(name, specs[0][0])
-                    if last not in {sub for sub, _title in specs}:
-                        last = specs[0][0]
-                    stack.set_visible_child_name(last)
-                    self._last_subtab[name] = last
-            else:
-                stack = self._subtab_stacks.get(name)
-                if stack is not None:
-                    stack.set_visible_child_name(sub_name)
-                    self._last_subtab[name] = sub_name
-            self.stack.set_visible_child_name(name)
-            self._sync_sidebar_selection()
+        self._sidebar_empty_label = Gtk.Label(label="No settings found")
+        self._sidebar_empty_label.add_css_class("dim-label")
+        self._sidebar_empty_label.set_margin_top(24)
+        self._sidebar_empty_label.set_margin_bottom(12)
+        self._sidebar_empty_label.set_visible(False)
+        nav.append(self._sidebar_empty_label)
+
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_vexpand(True)
+        scrolled.set_child(nav)
+        sidebar_box.append(scrolled)
+        return sidebar_box
+
+    def _on_nav_button_clicked(self, _button, name, sub_name):
+        if sub_name is None:
+            stack = self._subtab_stacks.get(name)
+            specs = self._subtab_specs.get(name, [])
+            if stack is not None and specs:
+                last = self._last_subtab.get(name, specs[0][0])
+                if last not in {sub for sub, _title in specs}:
+                    last = specs[0][0]
+                sub_name = last
+        self._navigate_to(name, sub_name)
+
+    def _navigate_to(self, name: str, sub_name: str | None = None):
+        if sub_name is None:
+            stack = self._subtab_stacks.get(name)
+            specs = self._subtab_specs.get(name, [])
+            if stack is not None and specs:
+                last = self._last_subtab.get(name, specs[0][0])
+                if last not in {sub for sub, _title in specs}:
+                    last = specs[0][0]
+                stack.set_visible_child_name(last)
+                self._last_subtab[name] = last
+        else:
+            stack = self._subtab_stacks.get(name)
+            if stack is not None:
+                stack.set_visible_child_name(sub_name)
+                self._last_subtab[name] = sub_name
+        self.stack.set_visible_child_name(name)
+        if self.search_entry.get_text():
+            self.search_entry.set_text("")
+        self._sync_sidebar_selection()
         if self.split_view.get_collapsed():
             self.split_view.set_show_content(True)
+
+    def _on_search_changed(self, _entry):
+        self._sync_sidebar_selection()
+
+    def _on_stop_search(self, entry):
+        if entry.get_text():
+            entry.set_text("")
+        self._sync_sidebar_selection()
+
+    def _on_search_activate(self, _entry):
+        for entry in self._sidebar_pages:
+            if not entry["button"].get_visible():
+                continue
+            for sub in entry["subtabs"]:
+                if sub["button"].get_visible():
+                    self._navigate_to(entry["name"], sub["name"])
+                    return
+            self._navigate_to(entry["name"], None)
+            return
 
     def _on_subtab_changed(self, stack, _param):
         name = self.stack.get_visible_child_name()
@@ -313,26 +626,79 @@ class PeelSettingsWindow(
             self._sync_sidebar_selection()
 
     def _sync_sidebar_selection(self):
-        if not hasattr(self, "_sidebar_main_items"):
+        if not hasattr(self, "_sidebar_pages"):
             return
         name = self.stack.get_visible_child_name()
-        if name not in self._sidebar_main_items:
+        page_names = {entry["name"] for entry in self._sidebar_pages}
+        if name not in page_names:
             return
-        for main_name, specs in self._subtab_specs.items():
-            visible = main_name == name
-            for sub_name, _title in specs:
-                self._sidebar_sub_items[(main_name, sub_name)].set_visible(
-                    visible
-                )
         stack = self._subtab_stacks.get(name)
         sub_name = stack.get_visible_child_name() if stack is not None else None
-        target = self._sidebar_sub_items.get((name, sub_name))
-        if target is None:
-            target = self._sidebar_main_items[name]
-        else:
+        if sub_name is not None:
             self._last_subtab[name] = sub_name
-        if self.sidebar.get_selected() != target.get_index():
-            self.sidebar.set_selected(target.get_index())
+        active_key = (name, sub_name) if sub_name is not None else (name, None)
+        for key, button in self._nav_buttons.items():
+            if key == active_key:
+                button.add_css_class("peel-nav-active")
+            else:
+                button.remove_css_class("peel-nav-active")
+        self._refresh_sidebar_filter()
+
+    def _refresh_sidebar_filter(self):
+        tokens = self._query_tokens(self.search_entry.get_text())
+        searching = bool(tokens)
+        current_page = self.stack.get_visible_child_name()
+        any_visible = False
+
+        for entry in self._sidebar_pages:
+            name = entry["name"]
+            index = self._search_index.get(name, {})
+            title = index.get("title", entry["title"])
+            button = entry["button"]
+
+            if not searching:
+                page_visible = True
+                matched_subs = None
+            elif entry["subtabs"]:
+                subtabs_index = index.get("subtabs", {})
+                matched_subs = {
+                    sub["name"]
+                    for sub in entry["subtabs"]
+                    if self._tokens_match(
+                        tokens,
+                        f"{title} {subtabs_index.get(sub['name'], sub['title'])}",
+                    )
+                }
+                page_visible = bool(matched_subs)
+            else:
+                matched_subs = None
+                page_visible = self._tokens_match(
+                    tokens, f"{title} {index.get('text', '')}"
+                )
+
+            button.set_visible(page_visible)
+            if page_visible:
+                any_visible = True
+
+            revealer = entry["revealer"]
+            if revealer is None:
+                continue
+            for sub in entry["subtabs"]:
+                if searching:
+                    sub["button"].set_visible(sub["name"] in matched_subs)
+                else:
+                    sub["button"].set_visible(True)
+            reveal = page_visible and (
+                searching or name == current_page
+            )
+            revealer.set_visible(page_visible)
+            revealer.set_expanded(reveal)
+            if entry["arrow"] is not None:
+                entry["arrow"].set_from_icon_name(
+                    "pan-down-symbolic" if reveal else "pan-end-symbolic"
+                )
+
+        self._sidebar_empty_label.set_visible(searching and not any_visible)
 
     def _on_visible_page_changed(self, *_args):
         self._sync_sidebar_selection()
@@ -379,9 +745,13 @@ class PeelSettingsWindow(
         stack = Adw.ViewStack()
         stack.set_hexpand(True)
         stack.set_vexpand(True)
+        content = {}
         for name, title, groups in tabs:
-            stack.add_titled(self.make_page(groups), name, title)
+            page = self.make_page(groups)
+            content[name] = page
+            stack.add_titled(page, name, title)
         self._subtab_stacks[key] = stack
+        self._subtab_content[key] = content
         self._subtab_specs[key] = [
             (name, title) for name, title, _groups in tabs
         ]
@@ -392,6 +762,7 @@ class PeelSettingsWindow(
         self.settings = settings
         self.populate_bar(settings)
         self.populate_mango(settings)
+        self.populate_displays(settings)
         self.populate_apps(settings)
         self.populate_commands(settings)
         self.populate_dock(settings)
@@ -433,6 +804,7 @@ class PeelSettingsWindow(
         data = copy.deepcopy(self.settings)
         self.collect_bar(data)
         self.collect_mango(data)
+        self.collect_displays(data)
         self.collect_apps(data)
         self.collect_commands(data)
         self.collect_dock(data)
@@ -610,11 +982,14 @@ class PeelSettingsWindow(
         elif data["dock"]["enabled"] and dock_theme_changed:
             summary.append("Dock" if reload_dock() else "Dock (saved)")
 
-        if any(dirty[key] for key in ("mango", "colors", "wallpaper")):
-            if reload_mango():
-                summary.append("Mango")
-            else:
-                summary.append("Mango (saved)")
+        if any(
+            dirty[key] for key in ("mango", "displays", "colors", "wallpaper")
+        ):
+            reloaded = reload_mango()
+            if dirty["displays"]:
+                summary.append("Displays" if reloaded else "Displays (saved)")
+            if any(dirty[key] for key in ("mango", "colors", "wallpaper")):
+                summary.append("Mango" if reloaded else "Mango (saved)")
 
         if any(dirty[key] for key in ("colors", "apps", "wallpaper")):
             summary.append("kitty")
@@ -641,6 +1016,13 @@ class PeelSettingsWindow(
             )
         elif dirty["apps"] and self.settings["apps"]["zed"]["enabled"]:
             summary.append("Zed (theme removed)")
+
+        if any(dirty[key] for key in ("colors", "apps")) and data["apps"][
+            "starship"
+        ]["enabled"]:
+            summary.append("Starship prompt (next prompt)")
+        elif dirty["apps"] and self.settings["apps"]["starship"]["enabled"]:
+            summary.append("Starship prompt (removed)")
 
         if any(dirty[key] for key in ("colors", "apps", "wallpaper")) and data["apps"][
             "copyq"

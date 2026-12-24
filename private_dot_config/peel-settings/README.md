@@ -9,6 +9,7 @@ generated fragments for every part of the desktop:
 ~/.config/eww/modules/bar/_settings.generated.yuck
 ~/.config/eww/modules/bar/_windows.generated.yuck
 ~/.config/mango/conf.d/peel.conf
+~/.config/mango/conf.d/peel-displays.conf
 ~/.config/kitty/peel-theme.conf
 ~/.config/fuzzel/peel-theme.ini
 ~/.config/strata/themes/peel.toml
@@ -16,6 +17,7 @@ generated fragments for every part of the desktop:
 ~/.config/nvim/colors/peel.lua
 ~/.config/nvim/plugin/peel-theme.lua
 ~/.config/zed/themes/peel.json
+~/.config/starship.toml
 ~/.config/copyq/themes/peel.ini
 ~/.config/Kvantum/Peel/
 ~/.config/Kvantum/kvantum.kvconfig
@@ -38,8 +40,9 @@ generated fragments for every part of the desktop:
 
 Everything else stays hand-written. The generator never rewrites a config you
 own; the first time it runs it adds one marker-tagged include/source/theme
-block (inserted after leading comments/`@charset` when required), and after
-that it only touches its own generated files. Floorp's
+block (inserted after leading comments/`@charset` when required, or before the
+first existing `source=` line for Mango display rules so they take precedence),
+and after that it only touches its own generated files. Floorp's
 `~/.floorp/<profile>/extensions.json` is the one browser-managed file Peel
 updates, and only while Floorp is closed, to register its local page-theme
 extension; `prefs.js` and `user.js` are never modified. Do not edit those
@@ -217,7 +220,8 @@ existing commands and imports working. The implementation is split by concern:
 - `peelgen/schema/` — defaults (`defaults.py`), target directories and Floorp
   resolution (`targets.py`) and the settings sanitizer (`sanitize.py`).
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
-  `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `zed`, `floorp`, `copyq`,
+  `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `zed`, `starship`, `floorp`,
+  `copyq`,
   `swaync`, `gtklock`, `gtk`, `sddm`, `limine`, `dock`, `commands`, `bar_gtk`),
   plus `floorp_ext` for packaging and registering the local page-theme
   extension. `bar_gtk/` is a package split into `config.py`, `style.py`,
@@ -265,9 +269,9 @@ existing commands and imports working. The implementation is split by concern:
 - `system/` — the one-time root helper installer, the fixed-scope root helper
   and the `peel-system-sync` systemd units.
 - `peelui/widgets.py` — reusable colour/number/text/dropdown rows.
-- `peelui/pages/` — one mixin per page (`bar`, `mango`, `apps`, `commands`,
-  `dock`, `wallpaper`, `system`) with its `build_*`, `populate_*` and
-  `collect_*` methods.
+- `peelui/pages/` — one mixin per page (`bar`, `mango`, `displays`, `apps`,
+  `commands`, `dock`, `wallpaper`, `system`) with its `build_*`, `populate_*`
+  and `collect_*` methods.
 - `peelui/assets/hicolor/` — the Peel Settings application icon in standard
   freedesktop sizes; `peelui/common.py` exposes it to GTK and `install.sh` /
   `peel bootstrap` install it into the user icon theme.
@@ -298,10 +302,23 @@ a main tab.
 - **Mango** — border width/radius, inner and outer gaps, focused/unfocused
   opacity, blur and shadows, plus every window color (focus, urgent, drop,
   split, maximized, scratchpad, global, overlay, root, shadow).
+- **Displays** — detects connected outputs with `wlr-randr` and edits Mango
+  `monitor_rule` entries: enable/disable, resolution and refresh rate, scale,
+  X/Y arrangement, rotation/flip (all eight transforms), VRR/adaptive sync and
+  the XWayland primary output. The Arrangement canvas draws each output
+  proportionally to its logical size (resolution, scale and rotation) and
+  supports drag-and-drop with edge/centre snapping. Layouts can be dragged past
+  the origin and are normalised back to non-negative coordinates for
+  XWayland on release; dragging persists the connected outputs' arrangement.
+  Apply writes `peel-displays.conf` and reloads Mango. Saved rules for
+  currently disconnected outputs are kept, and Clear removes generated
+  overrides so the hand-written `monitors.conf` takes over again. Changing a
+  single output control without dragging only writes that output, so
+  untouched live displays keep using the hand-written monitor rules.
 - **Apps** — kitty background opacity, font family and size; fuzzel font, icon
-  theme, width, lines and border; the Yazi theme switch; the Neovim/LazyVim
-  colorscheme switch with transparent-background control; the Zed theme
-  switch; the CopyQ theme
+  theme, width, lines and border; the Starship prompt switch; the Yazi theme
+  switch; the Neovim/LazyVim colorscheme switch with transparent-background
+  control; the Zed theme switch; the CopyQ theme
   switch with its accent choice; SwayNC colors, position, size, timeout and
   opacity; the Strata Peel theme switch; the GTK “Use generated Peel theme”
   switch, theme picker (locked to Peel-Dark while generation is on), icon
@@ -430,7 +447,13 @@ only print or copy a command. Dotfiles checks report the chezmoi source tree,
   second copy; otherwise the desktop entry is launched in its own transient
   systemd scope so stopping the dock does not stop apps it started.
 - **Mango** — `peel.conf` is sourced last from `config.conf`; the app asks
-  `mmsg dispatch reload_config` to reload it.
+  `mmsg dispatch reload_config` to reload it. Display rules are written to
+  `peel-displays.conf`, which the generator sources *before*
+  `conf.d/monitors.conf`: Mango applies only the first matching `monitor_rule`
+  per output, so generated display edits win over the hand-written monitor
+  rules while untouched outputs still fall back to them. An empty
+  `settings.json` display list emits no rules and leaves the hand-written
+  config in control.
 - **kitty / fuzzel** — the generated fragment is included last, so it wins over
   the hand-written theme. kitty reloads itself; fuzzel picks it up on next
   launch. kitty's ANSI colours are contrast-checked against the background and
@@ -468,6 +491,12 @@ only print or copy a command. Dotfiles checks report the chezmoi source tree,
   when the theme selector opens, so pick the Peel theme from Zed's theme
   selector (ctrl-k ctrl-t); hand-written `settings.json` is never modified.
   Disabling the switch removes only a Peel-generated `peel.json`.
+- **Starship** — `~/.config/starship.toml` is generated from the shared palette
+  with a `[palettes.peel]` table, contrast-checked accent and status colors,
+  and the container, directory, git, status, duration, Python and Rust
+  modules. Starship reads the file at the next prompt, so open shells pick up
+  palette changes without a restart. Disabling the switch removes only a
+  Peel-generated `starship.toml`.
 - **SwayNC** — a marker-tagged block at the end of `style.css` defines the
   notification colors; width, height, position and timeout are merged into
   `config.json` without touching other keys. `swaync-client --reload-css`
@@ -557,27 +586,31 @@ only print or copy a command. Dotfiles checks report the chezmoi source tree,
   must pass, otherwise the apply is rejected and rolled back.
 - **Qt (Kvantum)** — with the generated theme on (the default), Peel writes a
   full Kvantum theme to `~/.config/Kvantum/Peel/`:
-  `Peel.kvconfig` keeps the installed `LavandaDark` layout options with every
+  `Peel.kvconfig` keeps the installed `KvArcDark` layout options with every
   `[GeneralColors]` and section text colour rewritten from the Peel palette,
   and `Peel.svg` is recoloured with the same semantic mapping (including the
   darker titlebar shades, neutrals, gradients and accent/error/blue roles).
-  The palette also drives the `highlight.text` choice so checks, radios and
-  other solid glyphs on accent backgrounds stay readable, while translucent
-  overlays follow the foreground. It writes `theme=Peel` under `[General]` in
-  `~/.config/Kvantum/kvantum.kvconfig`, preserving any other keys. A marker in
-  the theme tree records a hash of the palette, generator code and base
-  LavandaDark files, so an apply that changes neither colours nor Kvantum
-  settings reuses the existing tree. Turning the switch off removes only the
-  marked `Peel` tree, leaves any unmarked directory untouched, and restores
-  the `LavandaDark` theme selection if Peel was selected; Peel refuses to
-  overwrite an unmarked `Peel` directory. Qt apps, including qBittorrent, pick
-  up the theme on next launch (Peel never restarts them) and have no separate
-  Peel style bundle; the hand-written `qt5ct.conf` / `qt6ct.conf`
-  style-selection keys still choose Kvantum for Qt5/Qt6 and are not modified. Applied themes are validated as XML/SVG and INI, required
-  `[GeneralColors]` keys and `#rrggbb` values must be present, core text,
-  button, highlight, disabled and link contrast pairs must pass, and the SVG
-  must contain the palette's window/accent/text colours and no stale
-  LavandaDark accent/window colours, otherwise the apply is rejected and
+  KvArcDark provides solid windows and tooltips, and the generated config
+  explicitly keeps `translucent_windows`, `blurring`, `popup_blurring` and
+  `blur_translucent` off so panels never inherit LavandaDark's washed-out
+  compositor translucency. The palette also drives the `highlight.text`
+  choice so checks, radios and other solid glyphs on accent backgrounds stay
+  readable, while translucent overlays follow the foreground. It writes
+  `theme=Peel` under `[General]` in `~/.config/Kvantum/kvantum.kvconfig`,
+  preserving any other keys. A marker in the theme tree records a hash of the
+  palette, generator code and base KvArcDark files, so an apply that changes
+  neither colours nor Kvantum settings reuses the existing tree. Turning the
+  switch off removes only the marked `Peel` tree, leaves any unmarked
+  directory untouched, and restores the `KvArcDark` theme selection if Peel
+  was selected; Peel refuses to overwrite an unmarked `Peel` directory. Qt
+  apps, including qBittorrent, pick up the theme on next launch (Peel never
+  restarts them) and have no separate Peel style bundle; the hand-written
+  `qt5ct.conf` / `qt6ct.conf` style-selection keys still choose Kvantum for
+  Qt5/Qt6 and are not modified. Applied themes are validated as XML/SVG and
+  INI, required `[GeneralColors]` keys and `#rrggbb` values must be present,
+  core text, button, highlight, disabled and link contrast pairs must pass,
+  and the SVG must contain the palette's window/accent/text colours and no
+  stale KvArcDark accent/window colours, otherwise the apply is rejected and
   rolled back.
 - **gtklock** — `config.ini` and `style.css` are generated, and the current
   wallpaper is copied to `~/.local/share/peel-settings/wallpaper/lock.jpg`.
@@ -825,6 +858,11 @@ Selecting a preset applies it immediately across every target.
   Bar page edits the layout for each configured monitor; changing the monitor
   list itself still means editing the `monitors` array and pressing Apply.
   Generated windows are named after each monitor's `window` field.
+- Display geometry lives separately under `settings.json` `displays[]` as
+  Mango `monitor_rule` values (`name`, `enabled`, `width`, `height`, `refresh`,
+  `x`, `y`, `scale`, `rr`, `vrr`, `primary`). The Displays page seeds unsaved
+  rows from the live session and preserves rules for disconnected outputs so
+  docked displays keep their layout.
 - Bar modules are assembled from the shared catalog in `peelgen/modules.py` and
   emitted into `modules/bar/_windows.generated.yuck` as `bar_layout_N` widgets.
   The legacy top-level `modules` map is a derived compatibility summary for one

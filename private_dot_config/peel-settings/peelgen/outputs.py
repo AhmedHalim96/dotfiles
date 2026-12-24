@@ -20,6 +20,7 @@ from .generators.bar_gtk import (
     bar_style as bar_gtk_style,
 )
 from .generators.commands import COMMANDS_CONFIG_FILE, peel_commands_config
+from .generators.displays import displays_conf
 from .generators.copyq import copyq_theme
 from .generators.dock import (
     CONFIG_FILE as DOCK_CONFIG_FILE,
@@ -61,6 +62,10 @@ from .generators.limine import limine_keys
 from .generators.mango import mango_conf
 from .generators.neovim import NEOVIM_LOADER, neovim_colorscheme
 from .generators.sddm import sddm_metadata, sddm_theme_conf
+from .generators.starship import (
+    is_peel_starship_config,
+    starship_config,
+)
 from .generators.strata import strata_theme
 from .generators.swaync import (
     SWAYNC_BEGIN,
@@ -115,6 +120,7 @@ def generated_paths(dirs: TargetDirs) -> dict[str, Path]:
         "bar_gtk_style": dirs.bar / BAR_GTK_STYLE_FILE,
         "bar_service": dirs.systemd_user / BAR_SERVICE_NAME,
         "mango": dirs.mango / "conf.d/peel.conf",
+        "mango_displays": dirs.mango / "conf.d/peel-displays.conf",
         "kitty": dirs.kitty / "peel-theme.conf",
         "fuzzel": dirs.fuzzel / "peel-theme.ini",
         "strata": dirs.strata / "themes/peel.toml",
@@ -156,6 +162,10 @@ def zed_paths(dirs: TargetDirs) -> dict[str, Path]:
     return {"zed_theme": dirs.zed / "themes" / ZED_THEME_FILE}
 
 
+def starship_paths(dirs: TargetDirs) -> dict[str, Path]:
+    return {"starship": dirs.starship}
+
+
 def gtklock_paths(dirs: TargetDirs) -> dict[str, Path]:
     return {
         "gtklock_config": dirs.gtklock / "config.ini",
@@ -184,6 +194,7 @@ def build_outputs(settings: dict, dirs: TargetDirs, revision: int) -> dict[str, 
         "bar_gtk_style": bar_gtk_style(settings),
         "bar_service": bar_gtk_service(),
         "mango": mango_conf(settings),
+        "mango_displays": displays_conf(settings),
         "kitty": kitty_conf(settings),
         "fuzzel": fuzzel_conf(settings),
         "strata": strata_theme(settings),
@@ -251,6 +262,7 @@ def backup_targets(dirs: TargetDirs) -> None:
         **swaync_paths(dirs),
         **neovim_paths(dirs),
         **zed_paths(dirs),
+        **starship_paths(dirs),
         **gtklock_paths(dirs),
         **kvantum_paths(dirs),
     }.items():
@@ -278,6 +290,7 @@ def restore_backup(dirs: TargetDirs) -> int:
         **swaync_paths(dirs),
         **neovim_paths(dirs),
         **zed_paths(dirs),
+        **starship_paths(dirs),
         **gtklock_paths(dirs),
         **kvantum_paths(dirs),
     }.items():
@@ -407,6 +420,22 @@ def write_zed(settings: dict, dirs: TargetDirs) -> list[Path]:
     except OSError:
         return []
     if is_peel_zed_theme(existing):
+        target.unlink()
+        return [target]
+    return []
+
+
+def write_starship(settings: dict, dirs: TargetDirs) -> list[Path]:
+    """Write the generated Starship prompt, or remove our stale copy."""
+    target = starship_paths(dirs)["starship"]
+    if settings["apps"]["starship"]["enabled"]:
+        atomic_write(target, starship_config(settings))
+        return [target]
+    try:
+        existing = target.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    if is_peel_starship_config(existing):
         target.unlink()
         return [target]
     return []
@@ -632,6 +661,34 @@ def _append_once(path: Path, marker: str, block: str) -> bool:
     return True
 
 
+def _prepend_source_once(path: Path, hook_line: str) -> bool:
+    """Insert a Mango source line before the first existing source line."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    lines = text.splitlines(keepends=True)
+    if any(line.strip() == hook_line for line in lines):
+        return False
+    insert_at = None
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if re.match(r"^source(?:_optional)?\s*=", stripped):
+            insert_at = index
+            break
+    if insert_at is None:
+        suffix = "" if not text or text.endswith("\n") else "\n"
+        new_text = text + suffix + "# peel-settings: generated displays\n" + hook_line + "\n"
+    else:
+        lines.insert(insert_at, hook_line + "\n")
+        new_text = "".join(lines)
+    if new_text == text:
+        return False
+    _backup_once(path)
+    atomic_write(path, new_text)
+    return True
+
+
 FLOORP_PAGES_BEGIN = "/* >>> peel-settings page theme */"
 FLOORP_PAGES_END = "/* <<< peel-settings page theme */"
 FLOORP_PAGES_BLOCK = (
@@ -728,6 +785,12 @@ def install_hooks(dirs: TargetDirs, settings: dict) -> list[str]:
             "# peel-settings: generated overrides\n" + mango_hook + "\n",
         ):
             hooks.append("Mango source hook")
+
+    mango_displays_include = dirs.mango / "conf.d/peel-displays.conf"
+    mango_displays_hook = f"source={tilde_path(mango_displays_include)}"
+    if mango_config.exists():
+        if _prepend_source_once(mango_config, mango_displays_hook):
+            hooks.append("Mango displays source hook")
 
     kitty_config = dirs.kitty / "kitty.conf"
     if kitty_config.exists():
@@ -833,6 +896,7 @@ def generate(
     written.extend(write_swaync(settings, dirs))
     written.extend(write_neovim(settings, dirs))
     written.extend(write_zed(settings, dirs))
+    written.extend(write_starship(settings, dirs))
     written.extend(write_gtklock(settings, dirs))
     written.extend(write_gtk_theme(settings, dirs))
     written.extend(write_kvantum(settings, dirs))

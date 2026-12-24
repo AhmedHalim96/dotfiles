@@ -30,6 +30,7 @@ def _peel_directories(dirs: TargetDirs) -> list[Path]:
         dirs.zed,
         dirs.copyq,
         dirs.swaync,
+        dirs.bar,
         dirs.dock,
         dirs.peel,
         dirs.kvantum,

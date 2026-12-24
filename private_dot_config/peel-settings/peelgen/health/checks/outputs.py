@@ -18,6 +18,7 @@ from ...generators.kvantum import (
     read_kvantum_theme,
 )
 from ...generators.neovim import neovim_colorscheme
+from ...generators.starship import starship_config
 from ...generators.swaync import swaync_config, swaync_style_block
 from ...generators.zed import zed_theme
 from ...schema import TargetDirs
@@ -145,6 +146,20 @@ def _check_generated_outputs(ctx: _Context) -> CheckResult:
             if not zed_path.is_file():
                 missing.append(label)
             elif zed_path.read_text(encoding="utf-8") != zed_theme(settings):
+                mismatched.append(label)
+        except OSError as exc:
+            mismatched.append(f"{label} ({exc})")
+
+    if settings["apps"]["starship"]["enabled"]:
+        starship_path = outputs_mod.starship_paths(dirs)["starship"]
+        checked += 1
+        label = _OUTPUT_LABELS["starship"]
+        try:
+            if not starship_path.is_file():
+                missing.append(label)
+            elif starship_path.read_text(encoding="utf-8") != starship_config(
+                settings
+            ):
                 mismatched.append(label)
         except OSError as exc:
             mismatched.append(f"{label} ({exc})")
