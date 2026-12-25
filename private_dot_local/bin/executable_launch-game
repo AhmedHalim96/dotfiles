@@ -1,22 +1,43 @@
 #!/usr/bin/env python3
-import subprocess
-import os
-import sys
-import json
 import argparse
+import html
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+import urllib.parse
+import urllib.request
+from difflib import SequenceMatcher
 
 CONFIG_DIR = os.path.expanduser("~/.config/game-launcher")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 DESKTOP_DIR = os.path.expanduser("~/.local/share/applications")
+ICON_DIR = os.path.expanduser("~/.local/share/icons/hicolor/256x256/apps")
+
+STEAM_SEARCH_URL = "https://store.steampowered.com/api/storesearch/"
+STEAM_DETAILS_URL = "https://store.steampowered.com/api/appdetails"
+HTTP_TIMEOUT = 15
+USER_AGENT = "game-launcher/1.0"
+
+GENERIC_DIR_NAMES = {
+    "bin", "x64", "x86", "win64", "win32", "game", "games", "build", "pc",
+    "system", "system32", "data", "retail", "release", "shipping", "content",
+    "windows", "win", "64", "32", "program files", "program files (x86)",
+    "mnt", "media", "home", "users",
+}
+
 
 def load_config():
     defaults = {
         "resolution": {"width": "1920", "height": "1080"},
         "display": {"refresh_rate": "180", "fullscreen": True},
         "paths": {"default_prefix": "~/.local/share/wineprefixes/default", "wine_bin": "wine"},
-        "features": {"use_prime": True, "use_gamemode": True, "use_mangohud": True, "skip_launcher": True}
+        "features": {"use_prime": True, "use_gamemode": True, "use_mangohud": True, "skip_launcher": False}
     }
-    
+
     if not os.path.exists(CONFIG_DIR):
         os.makedirs(CONFIG_DIR)
 
@@ -24,53 +45,301 @@ def load_config():
         with open(CONFIG_PATH, 'w') as f:
             json.dump(defaults, f, indent=4)
         return defaults
-    
+
     with open(CONFIG_PATH, 'r') as f:
         return {**defaults, **json.load(f)}
 
-def create_desktop_file(exe_path, prefix_path):
-    game_name = os.path.splitext(os.path.basename(exe_path))[0].replace('_', ' ').title()
+
+# ---------------------------------------------------------------------------
+# Steam metadata lookup
+# ---------------------------------------------------------------------------
+
+def normalize_title(text):
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    text = text.lower().replace("&", " and ")
+    text = re.sub(r"['’`]", "", text)
+    text = re.sub(r"\b(tm)\b", " ", text)
+    text = re.sub(r"[^a-z0-9]+", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def split_identifier(name):
+    name = re.sub(r"\.(exe|bat|cmd|lnk)$", "", name, flags=re.IGNORECASE)
+    name = name.replace("_", " ").replace("-", " ")
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)
+    name = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", name)
+    name = re.sub(r"(?<=[a-zA-Z])(?=[0-9])", " ", name)
+    name = re.sub(r"(?<=[0-9])(?=[a-zA-Z])", " ", name)
+    return re.sub(r"\s+", " ", name).strip()
+
+
+def title_candidates(exe_path):
+    """Likely game titles, from the exe name and its nearest directories."""
+    candidates = []
+
+    def add(name):
+        name = split_identifier(name)
+        if name and normalize_title(name) and name not in candidates:
+            candidates.append(name)
+
+    add(os.path.basename(exe_path))
+    directory = os.path.dirname(exe_path)
+    for _ in range(4):
+        if not directory or directory in ("/", os.path.expanduser("~")):
+            break
+        base = os.path.basename(directory)
+        if base.lower() not in GENERIC_DIR_NAMES:
+            add(base)
+        parent = os.path.dirname(directory)
+        if parent == directory:
+            break
+        directory = parent
+
+    return candidates
+
+
+def http_get(url, timeout=HTTP_TIMEOUT):
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read()
+
+
+def http_get_json(url, timeout=HTTP_TIMEOUT):
+    return json.loads(http_get(url, timeout=timeout).decode("utf-8"))
+
+
+def clean_html(text):
+    if not text:
+        return ""
+    text = re.sub(r"<br\s*/?>", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def title_score(query, item_name):
+    query_norm = normalize_title(query)
+    item_norm = normalize_title(item_name)
+    if not query_norm or not item_norm:
+        return 0.0
+    if query_norm == item_norm:
+        return 1.0
+
+    ratio = SequenceMatcher(None, query_norm, item_norm).ratio()
+    q_words = set(query_norm.split())
+    i_words = set(item_norm.split())
+    jaccard = len(q_words & i_words) / len(q_words | i_words) if q_words | i_words else 0.0
+    score = 0.65 * ratio + 0.35 * jaccard
+
+    if "demo" in i_words and "demo" not in q_words:
+        score -= 0.2
+    for suffix in ("soundtrack", "dlc", "season pass", "artbook", "wallpaper"):
+        if suffix in item_norm and suffix not in query_norm:
+            score -= 0.15
+    return score
+
+
+def steam_search(term):
+    params = urllib.parse.urlencode({"term": term, "l": "english", "cc": "US"})
+    data = http_get_json(f"{STEAM_SEARCH_URL}?{params}")
+    items = data.get("items", []) if isinstance(data, dict) else []
+    return [item for item in items if item.get("type") == "app" and item.get("id")]
+
+
+def steam_app_details(appid):
+    params = urllib.parse.urlencode({"appids": appid, "l": "english", "cc": "US"})
+    data = http_get_json(f"{STEAM_DETAILS_URL}?{params}")
+    entry = data.get(str(appid)) if isinstance(data, dict) else None
+    if not entry or not entry.get("success"):
+        return None
+
+    info = entry.get("data", {})
+    release_date = info.get("release_date") or {}
+    return {
+        "appid": int(appid),
+        "name": info.get("name") or "",
+        "description": clean_html(info.get("short_description") or ""),
+        "developers": [d for d in (info.get("developers") or []) if d],
+        "publishers": [p for p in (info.get("publishers") or []) if p],
+        "genres": [g.get("description") for g in (info.get("genres") or []) if g.get("description")],
+        "release_date": release_date.get("date") or "",
+        "header_image": info.get("header_image") or info.get("capsule_image") or "",
+    }
+
+
+def lookup_steam_game(exe_path, name_override=None, appid=None):
+    if appid:
+        return steam_app_details(appid)
+
+    terms = [name_override] if name_override else title_candidates(exe_path)
+    best = None
+    for term in terms:
+        try:
+            items = steam_search(term)
+        except Exception as exc:
+            print(f"Warning: Steam search failed for {term!r}: {exc}", file=sys.stderr)
+            continue
+        for item in items[:10]:
+            score = title_score(term, item.get("name", ""))
+            if best is None or score > best[0]:
+                best = (score, item)
+
+    if best is None or best[0] < 0.55:
+        return None
+
+    try:
+        return steam_app_details(best[1]["id"])
+    except Exception as exc:
+        print(f"Warning: could not fetch Steam details: {exc}", file=sys.stderr)
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Icon + desktop entry generation
+# ---------------------------------------------------------------------------
+
+def slugify(text):
+    slug = re.sub(r"[^a-z0-9]+", "-", normalize_title(text)).strip("-")
+    return slug or "game"
+
+
+def save_steam_icon(info):
+    """Download the Steam header art and save a square 256x256 PNG icon."""
+    url = info.get("header_image")
+    if not url:
+        return None
+
+    try:
+        raw = http_get(url, timeout=20)
+    except Exception as exc:
+        print(f"Warning: could not download icon from Steam: {exc}", file=sys.stderr)
+        return None
+
+    os.makedirs(ICON_DIR, exist_ok=True)
+    filename = f"steam-{info['appid']}-{slugify(info['name'])}.png"
+    icon_path = os.path.join(ICON_DIR, filename)
+
+    try:
+        from PIL import Image
+        image = Image.open(io.BytesIO(raw)).convert("RGBA")
+        width, height = image.size
+        side = min(width, height)
+        left = (width - side) // 2
+        top = (height - side) // 2
+        image = image.crop((left, top, left + side, top + side))
+        image = image.resize((256, 256), Image.LANCZOS)
+        image.save(icon_path, "PNG")
+    except Exception as exc:
+        # If Pillow is unavailable, keep the original image and reference it directly.
+        print(f"Warning: could not convert icon, saving original image: {exc}", file=sys.stderr)
+        ext = os.path.splitext(urllib.parse.urlparse(url).path)[1] or ".jpg"
+        icon_path = os.path.join(ICON_DIR, f"steam-{info['appid']}-{slugify(info['name'])}{ext}")
+        with open(icon_path, "wb") as f:
+            f.write(raw)
+
+    return icon_path
+
+
+def desktop_string(value, max_length=None):
+    value = re.sub(r"\s+", " ", value or "").strip()
+    if max_length and len(value) > max_length:
+        value = value[:max_length - 1].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
+    return value.replace("\\", "\\\\")
+
+
+def quote_exec_arg(arg):
+    arg = arg.replace("%", "%%")
+    if not arg or re.search(r'[\s"\'\\$`<>~|&;*?#()]', arg):
+        arg = arg.replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`").replace("$", "\\$")
+        return f'"{arg}"'
+    return arg
+
+
+def desktop_filename(game_name):
+    safe = re.sub(r"[^A-Za-z0-9._'-]+", "_", game_name).strip("._")
+    return f"{safe or 'game'}.desktop"
+
+
+def create_desktop_file(exe_path, prefix_path, name_override=None, appid=None, fetch_info=True):
+    fallback_name = split_identifier(os.path.basename(exe_path)).title() or "Game"
+    info = None
+    if fetch_info:
+        info = lookup_steam_game(exe_path, name_override=name_override, appid=appid)
+
+    if info:
+        game_name = info["name"] or name_override or fallback_name
+        comment = info["description"] or "Launched via custom Python launcher"
+    else:
+        game_name = name_override or fallback_name
+        comment = "Launched via custom Python launcher"
+        if fetch_info:
+            print("No Steam match found; using filename-based name and no custom icon.", file=sys.stderr)
+
+    icon_path = save_steam_icon(info) if info else None
     script_path = os.path.abspath(__file__)
-    file_path = os.path.join(DESKTOP_DIR, f"{game_name.replace(' ', '_')}.desktop")
-    
-    content = f"""[Desktop Entry]
-Name={game_name}
-Exec={script_path} "{exe_path}" "{prefix_path}"
-Type=Application
-Terminal=false
-Categories=Game;
-Comment=Launched via custom python script
-"""
-    with open(file_path, 'w') as f:
-        f.write(content)
+    file_path = os.path.join(DESKTOP_DIR, desktop_filename(game_name))
+
+    exec_line = " ".join(quote_exec_arg(part) for part in (script_path, exe_path, prefix_path))
+    lines = [
+        "[Desktop Entry]",
+        f"Name={desktop_string(game_name)}",
+        f"Comment={desktop_string(comment, max_length=220)}",
+        f"Exec={exec_line}",
+        f"Icon={icon_path or 'applications-games'}",
+        "Type=Application",
+        "Terminal=false",
+        "Categories=Game;",
+        "StartupNotify=true",
+    ]
+
+    if info:
+        if info.get("developers"):
+            lines.append(f"X-Game-Launcher-Developer={desktop_string(', '.join(info['developers']))}")
+        if info.get("publishers"):
+            lines.append(f"X-Game-Launcher-Publisher={desktop_string(', '.join(info['publishers']))}")
+        if info.get("genres"):
+            lines.append(f"X-Game-Launcher-Genres={desktop_string(', '.join(info['genres']))}")
+        if info.get("release_date"):
+            lines.append(f"X-Game-Launcher-ReleaseDate={desktop_string(info['release_date'])}")
+        lines.append(f"X-Game-Launcher-SteamAppId={info['appid']}")
+
+    os.makedirs(DESKTOP_DIR, exist_ok=True)
+    with open(file_path, 'w', encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
     os.chmod(file_path, 0o755)
+
+    if info:
+        print(f"Fetched Steam info: {game_name} (App ID {info['appid']})")
+    if icon_path:
+        print(f"Saved icon: {icon_path}")
     print(f"Created desktop entry: {file_path}")
+
 
 def launch_game(exe_path, prefix_arg):
     cfg = load_config()
     env = os.environ.copy()
     prefix = prefix_arg if prefix_arg else cfg["paths"]["default_prefix"]
     env["WINEPREFIX"] = os.path.expanduser(prefix)
-    
+
     if cfg["features"]["use_mangohud"]:
         env["MANGOHUD"] = "1"
-    
-    env.pop("WAYLAND_DISPLAY", None)
 
-    command = [
-        "gamescope",
-        "-f" if cfg["display"]["fullscreen"] else "",
-        "-W", cfg["resolution"]["width"],
-        "-H", cfg["resolution"]["height"],
-        "-r", cfg["display"]["refresh_rate"],
-        "--"
-    ]
-    command = [x for x in command if x]
+    # Bare Wine defaults to its builtin WineD3D (software/llvmpipe here) even when
+    # DXVK's DLLs are installed in the prefix. Force the native DXVK DLLs so the
+    # game renders through Vulkan on the NVIDIA GPU selected by prime-run.
+    overrides = env.get("WINEDLLOVERRIDES", "")
+    dxvk = "d3d8,d3d9,d3d10core,d3d11,dxgi,d3d12,d3d12core,nvapi64=n"
+    env["WINEDLLOVERRIDES"] = f"{overrides};{dxvk}" if overrides else dxvk
 
+    # Do not wrap the game in gamescope here: nested gamescope under MangoWC on
+    # this NVIDIA setup breaks swapchain presentation (black/glitched frames,
+    # VK_ERROR_OUT_OF_DATE_KHR) and destabilises the compositor. Running Wine
+    # directly lets the game's own fullscreen mode fill the focused output.
+    command = []
     if cfg["features"]["use_prime"]: command.append("prime-run")
     if cfg["features"]["use_mangohud"]: command.append("mangohud")
     if cfg["features"]["use_gamemode"]: command.append("gamemoderun")
-        
+
     command.extend([cfg["paths"]["wine_bin"], exe_path])
 
     if cfg["features"]["skip_launcher"]:
@@ -81,17 +350,24 @@ def launch_game(exe_path, prefix_arg):
     except KeyboardInterrupt:
         print("\nSession ended.")
 
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Custom Game Launcher")
     parser.add_argument("exe", help="Path to the game executable")
+    parser.add_argument("prefix", nargs="?", default=None, help="Wine prefix (optional)")
     parser.add_argument("--desktop", action="store_true", help="Create a .desktop file for the game")
-    
+    parser.add_argument("--name", default=None, help="Override game title used for the Steam lookup")
+    parser.add_argument("--appid", type=int, default=None, help="Steam App ID (skips title search)")
+    parser.add_argument("--no-fetch", action="store_true", help="Skip Steam lookup; use filename only")
     args = parser.parse_args()
-    
+
     target_exe = os.path.abspath(args.exe)
-    target_prefix = load_config()["paths"]["default_prefix"]
-    
+    target_prefix = args.prefix if args.prefix else load_config()["paths"]["default_prefix"]
+
     if args.desktop:
-        create_desktop_file(target_exe, target_prefix)
+        create_desktop_file(
+            target_exe, target_prefix,
+            name_override=args.name, appid=args.appid, fetch_info=not args.no_fetch,
+        )
     else:
         launch_game(target_exe, target_prefix)
