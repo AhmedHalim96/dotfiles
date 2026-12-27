@@ -56,6 +56,7 @@ from .pages import (
     CommandsPageMixin,
     DisplaysPageMixin,
     DockPageMixin,
+    DroidCamPageMixin,
     MangoPageMixin,
     SystemPageMixin,
     WallpaperPageMixin,
@@ -148,6 +149,7 @@ class PeelSettingsWindow(
     DisplaysPageMixin,
     AppsPageMixin,
     CommandsPageMixin,
+    DroidCamPageMixin,
     DockPageMixin,
     WallpaperPageMixin,
     SystemPageMixin,
@@ -186,6 +188,7 @@ class PeelSettingsWindow(
 
     def _on_close_request(self, *_args):
         self._shutdown_commands()
+        self._shutdown_droidcam()
         return False
 
     # ---- data ---------------------------------------------------------
@@ -269,6 +272,12 @@ button.peel-nav-subitem {
                 "Displays",
                 "video-display-symbolic",
                 self.build_displays_page,
+            ),
+            (
+                "droidcam",
+                "DroidCam",
+                "camera-web-symbolic",
+                self.build_droidcam_page,
             ),
             (
                 "apps",
@@ -763,6 +772,7 @@ button.peel-nav-subitem {
         self.populate_bar(settings)
         self.populate_mango(settings)
         self.populate_displays(settings)
+        self.populate_droidcam(settings)
         self.populate_apps(settings)
         self.populate_commands(settings)
         self.populate_dock(settings)
@@ -805,6 +815,7 @@ button.peel-nav-subitem {
         self.collect_bar(data)
         self.collect_mango(data)
         self.collect_displays(data)
+        self.collect_droidcam(data)
         self.collect_apps(data)
         self.collect_commands(data)
         self.collect_dock(data)
@@ -1117,6 +1128,9 @@ button.peel-nav-subitem {
 
         if dirty["commands"]:
             summary.append("Peel commands")
+
+        if dirty["droidcam"]:
+            summary.append("DroidCam")
 
         if not summary:
             summary.append("settings")

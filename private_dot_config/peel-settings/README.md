@@ -269,9 +269,12 @@ existing commands and imports working. The implementation is split by concern:
 - `system/` — the one-time root helper installer, the fixed-scope root helper
   and the `peel-system-sync` systemd units.
 - `peelui/widgets.py` — reusable colour/number/text/dropdown rows.
+- `peelui/droidcam.py` — GTK-free DroidCam helpers for reading the DroidCam
+  GUI config, detecting v4l2loopback devices and stream buffers, building
+  `droidcam-cli`/ffmpeg/mpv commands and computing camera recording paths.
 - `peelui/pages/` — one mixin per page (`bar`, `mango`, `displays`, `apps`,
-  `commands`, `dock`, `wallpaper`, `system`) with its `build_*`, `populate_*`
-  and `collect_*` methods.
+  `commands`, `droidcam`, `dock`, `wallpaper`, `system`) with its `build_*`,
+  `populate_*` and `collect_*` methods.
 - `peelui/assets/hicolor/` — the Peel Settings application icon in standard
   freedesktop sizes; `peelui/common.py` exposes it to GTK and `install.sh` /
   `peel bootstrap` install it into the user icon theme.
@@ -317,6 +320,22 @@ a main tab.
   overrides so the hand-written `monitors.conf` takes over again. Changing a
   single output control without dragging only writes that output, so
   untouched live displays keep using the hand-written monitor rules.
+- **DroidCam** — starts the headless, video-only `droidcam-cli` client for a
+  phone on Wi-Fi/LAN or USB (ADB) and writes its stream into a detected
+  v4l2loopback camera. **Start DroidCam** launches the client in the background;
+  **Listen until connected** retries the client and waits for the loopback
+  stream to become active. Blank Wi-Fi IP/video-size values fall back to the
+  read-only `~/.config/droidcam` defaults, and the loopback device dropdown
+  lists detected virtual cameras (Auto prefers `/dev/video0`). Once the camera
+  is connected, **View**, **Record** and **View & Record** start an mpv/ffplay
+  preview, an ffmpeg MP4 recording in the chosen folder, or both at once.
+  **Stop feed** finalizes the recording while leaving the client running;
+  **Stop DroidCam** stops the client, listener and feed. The **View camera feed
+  automatically** and **Record camera feed automatically** switches control
+  what the listener starts on connect and are saved with Apply. Connection and
+  feed status rows show the live device, listener wait/errors and elapsed
+  recording time, and closing the window stops all managed processes and saves
+  an active recording.
 - **Apps** — kitty background opacity, font family and size; fuzzel font, icon
   theme, width, lines and border; the Starship prompt switch; the Yazi theme
   switch; the Neovim/LazyVim colorscheme switch with transparent-background
@@ -438,6 +457,15 @@ only print or copy a command. Dotfiles checks report the chezmoi source tree,
   load their section from it at invocation time. The legacy
   `~/.config/peel/screenshot.toml` is still used as a fallback until the
   generated config exists, and is never modified by Peel Settings.
+- **DroidCam** — connection fields, recording folder and automatic listener
+  switches are stored under `settings.json` `droidcam`; Apply only saves them
+  (no generated files or services are rewritten). The Start/View/Record buttons
+  use the values currently shown on the page and manage their own background
+  processes. Preview uses `mpv` (or `ffplay` fallback), recording uses
+  `ffmpeg` `libx264`/`yuv420p` into `droidcam-<timestamp>.mp4`, and View &
+  Record pipes the same ffmpeg encode to the preview while writing the MP4.
+  Stop sends `SIGINT` so the MP4 is finalized; closing the window also stops
+  and saves it.
 - **Dock** — `config.json`, the palette-driven `theme.css` and
   `peel-dock.service` are generated, then Apply either enables/starts (or
   reloads with `SIGHUP` when already running) the dock service, or disables and
@@ -865,6 +893,14 @@ Selecting a preset applies it immediately across every target.
   `x`, `y`, `scale`, `rr`, `vrr`, `primary`). The Displays page seeds unsaved
   rows from the live session and preserves rules for disconnected outputs so
   docked displays keep their layout.
+- DroidCam settings live under `settings.json` `droidcam` (`mode`, `ip`,
+  `port`, `size`, `device`, `record_dir`, `listen_preview`,
+  `listen_record`). Stream connection is detected through the v4l2loopback
+  `buffers` sysfs attribute; `droidcam-cli` is started video-only
+  (`-nocontrols -v`) and the listener retries when the client exits or never
+  produces a stream. The DroidCam desktop app's `~/.config/droidcam` is only
+  read for default IP/port/size, and camera clips stay in `record_dir` (default
+  `~/Videos/Peel`).
 - Bar modules are assembled from the shared catalog in `peelgen/modules.py` and
   emitted into `modules/bar/_windows.generated.yuck` as `bar_layout_N` widgets.
   The legacy top-level `modules` map is a derived compatibility summary for one

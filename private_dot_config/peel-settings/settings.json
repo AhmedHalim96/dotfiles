@@ -283,6 +283,16 @@
       "terminal": false
     }
   },
+  "droidcam": {
+    "mode": "wifi",
+    "ip": "192.168.1.15",
+    "port": 4747,
+    "size": "",
+    "device": "",
+    "record_dir": "~/Videos/Peel",
+    "listen_preview": true,
+    "listen_record": false
+  },
   "wallpaper": {
     "auto_sync": true,
     "scheme": "scheme-content",

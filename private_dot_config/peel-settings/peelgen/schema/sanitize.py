@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from ..common import (
@@ -17,6 +18,7 @@ from ..modules import MODULE_KEYS, SLOTS, default_layout
 from .defaults import (
     DEFAULT_COMMANDS,
     DEFAULT_DOCK_ITEMS,
+    DEFAULT_DROIDCAM,
     DEFAULTS,
     MANGO_COLOR_KEYS,
     NOTIFY_URGENCIES,
@@ -360,6 +362,43 @@ def _sanitize_displays(raw) -> list[dict]:
     return cleaned
 
 
+def _sanitize_droidcam(raw: dict) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    defaults = DEFAULT_DROIDCAM
+    mode = text(raw.get("mode"), defaults["mode"], 20).strip()
+    if mode not in ("wifi", "adb"):
+        mode = defaults["mode"]
+    ip = text(raw.get("ip"), defaults["ip"], 255).strip()
+    if any(ch.isspace() or ord(ch) < 32 for ch in ip):
+        ip = ""
+    port = clamp_int(raw.get("port"), 1, 65535, defaults["port"])
+    size = text(raw.get("size"), defaults["size"], 32).strip()
+    if not re.match(r"^[1-9][0-9]{1,4}x[1-9][0-9]{1,4}$", size):
+        size = defaults["size"]
+    device = text(raw.get("device"), defaults["device"], 64).strip()
+    if not re.match(r"^/dev/video[0-9]+$", device):
+        device = defaults["device"]
+    record_dir = text(
+        raw.get("record_dir"), defaults["record_dir"], 400
+    ).strip()
+    if not record_dir:
+        record_dir = defaults["record_dir"]
+    return {
+        "mode": mode,
+        "ip": ip,
+        "port": port,
+        "size": size,
+        "device": device,
+        "record_dir": record_dir,
+        "listen_preview": bool(
+            raw.get("listen_preview", defaults["listen_preview"])
+        ),
+        "listen_record": bool(
+            raw.get("listen_record", defaults["listen_record"])
+        ),
+    }
+
+
 def sanitize(settings: dict) -> dict:
     clean = {"version": 4}
 
@@ -567,6 +606,7 @@ def sanitize(settings: dict) -> dict:
     }
 
     clean["commands"] = _sanitize_commands(settings.get("commands") or {})
+    clean["droidcam"] = _sanitize_droidcam(settings.get("droidcam") or {})
 
     raw_wallpaper = settings.get("wallpaper") or {}
     scheme = raw_wallpaper.get("scheme")

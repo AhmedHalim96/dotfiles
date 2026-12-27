@@ -71,6 +71,7 @@ DIRTY_SECTIONS = (
     "displays",
     "apps",
     "commands",
+    "droidcam",
     "dock",
     "wallpaper",
 )

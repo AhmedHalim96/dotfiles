@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import argparse
+import copy
+import getpass
 import html
 import io
 import json
@@ -8,6 +10,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 from difflib import SequenceMatcher
@@ -17,10 +20,19 @@ CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 DESKTOP_DIR = os.path.expanduser("~/.local/share/applications")
 ICON_DIR = os.path.expanduser("~/.local/share/icons/hicolor/256x256/apps")
 
-STEAM_SEARCH_URL = "https://store.steampowered.com/api/storesearch/"
-STEAM_DETAILS_URL = "https://store.steampowered.com/api/appdetails"
+STEAMGRIDDB_API_URL = "https://www.steamgriddb.com/api/v2"
+STEAMGRIDDB_API_KEYS_URL = "https://www.steamgriddb.com/profile/preferences/api"
 HTTP_TIMEOUT = 15
 USER_AGENT = "game-launcher/1.0"
+
+DEFAULT_CONFIG = {
+    "resolution": {"width": "1920", "height": "1080"},
+    "display": {"refresh_rate": "180", "fullscreen": True},
+    "paths": {"default_prefix": "~/.local/share/wineprefixes/default", "wine_bin": "wine"},
+    "features": {"use_prime": True, "use_gamemode": True, "use_mangohud": True, "skip_launcher": False},
+    "steamgriddb": {"api_key": ""},
+    "games": {},
+}
 
 GENERIC_DIR_NAMES = {
     "bin", "x64", "x86", "win64", "win32", "game", "games", "build", "pc",
@@ -30,28 +42,153 @@ GENERIC_DIR_NAMES = {
 }
 
 
-def load_config():
-    defaults = {
-        "resolution": {"width": "1920", "height": "1080"},
-        "display": {"refresh_rate": "180", "fullscreen": True},
-        "paths": {"default_prefix": "~/.local/share/wineprefixes/default", "wine_bin": "wine"},
-        "features": {"use_prime": True, "use_gamemode": True, "use_mangohud": True, "skip_launcher": False}
-    }
+def deep_merge(base, override):
+    result = copy.deepcopy(base)
+    if not isinstance(override, dict):
+        return result
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = deep_merge(result[key], value)
+        else:
+            result[key] = copy.deepcopy(value)
+    return result
 
+
+def save_config(cfg):
+    if not os.path.exists(CONFIG_DIR):
+        os.makedirs(CONFIG_DIR)
+    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=4)
+    try:
+        os.chmod(CONFIG_PATH, 0o600)
+    except OSError:
+        pass
+
+
+def load_config():
     if not os.path.exists(CONFIG_DIR):
         os.makedirs(CONFIG_DIR)
 
     if not os.path.exists(CONFIG_PATH):
-        with open(CONFIG_PATH, 'w') as f:
-            json.dump(defaults, f, indent=4)
-        return defaults
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        save_config(cfg)
+        return cfg
 
-    with open(CONFIG_PATH, 'r') as f:
-        return {**defaults, **json.load(f)}
+    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+        loaded = json.load(f)
+    return deep_merge(DEFAULT_CONFIG, loaded)
 
 
 # ---------------------------------------------------------------------------
-# Steam metadata lookup
+# Per-game setup
+# ---------------------------------------------------------------------------
+
+def is_interactive():
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def prompt_line(label, default=""):
+    prompt = f"{label} [{default}]: " if default else f"{label}: "
+    try:
+        value = input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return default
+    return value or default
+
+
+def prompt_yes_no(label, default=True):
+    suffix = "[Y/n]" if default else "[y/N]"
+    try:
+        answer = input(f"{label} {suffix}: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return default
+    if not answer:
+        return default
+    return answer in ("y", "yes")
+
+
+def steamgriddb_api_key(cfg):
+    env_key = os.environ.get("STEAMGRIDDB_API_KEY") or os.environ.get("SGDB_API_KEY") or ""
+    sgdb_cfg = cfg.get("steamgriddb") or {}
+    return (env_key or sgdb_cfg.get("api_key") or "").strip()
+
+
+def prompt_steamgriddb_api_key(cfg):
+    if steamgriddb_api_key(cfg):
+        return False
+    if not is_interactive():
+        return False
+
+    print(
+        "A SteamGridDB API key is needed to fetch game info and artwork "
+        f"(create one at {STEAMGRIDDB_API_KEYS_URL})."
+    )
+    api_key = prompt_line("SteamGridDB API Key (leave blank to skip)")
+    if not api_key:
+        return False
+
+    cfg.setdefault("steamgriddb", {})
+    cfg["steamgriddb"]["api_key"] = api_key
+    save_config(cfg)
+    print(f"Saved SteamGridDB API key to {CONFIG_PATH}")
+    return True
+
+
+def effective_settings(cfg, exe_path):
+    paths = dict(cfg.get("paths") or {})
+    features = dict(cfg.get("features") or {})
+    entry = (cfg.get("games") or {}).get(os.path.abspath(exe_path))
+    if entry:
+        paths.update(entry.get("paths") or {})
+        features.update(entry.get("features") or {})
+    return {"paths": paths, "features": features}
+
+
+def save_game_setup(cfg, exe_path, settings, desktop_created=None):
+    games = cfg.setdefault("games", {})
+    key = os.path.abspath(exe_path)
+    entry = games.get(key) or {}
+    entry["paths"] = dict(settings["paths"])
+    entry["features"] = dict(settings["features"])
+    if desktop_created is not None:
+        entry["desktop_created"] = bool(desktop_created)
+    games[key] = entry
+    save_config(cfg)
+
+
+def prompt_game_setup(exe_path, cfg):
+    game_name = split_identifier(os.path.basename(exe_path)).title() or "Game"
+    paths = cfg.get("paths") or {}
+    features = cfg.get("features") or {}
+
+    print(f"\nFirst launch setup for {game_name}")
+    print("Press Enter to accept the default shown in brackets.\n")
+
+    prefix = prompt_line("Wine prefix", paths.get("default_prefix", "~/.wine"))
+    wine_bin = prompt_line("Wine binary", paths.get("wine_bin", "wine"))
+    use_prime = prompt_yes_no("Use prime-run (NVIDIA offload)", features.get("use_prime", True))
+    use_mangohud = prompt_yes_no("Use MangoHud", features.get("use_mangohud", True))
+    use_gamemode = prompt_yes_no("Use GameMode (gamemoderun)", features.get("use_gamemode", True))
+    skip_launcher = prompt_yes_no("Pass --skip-launcher", features.get("skip_launcher", False))
+
+    if not steamgriddb_api_key(cfg):
+        prompt_steamgriddb_api_key(cfg)
+
+    return {
+        "paths": {"default_prefix": prefix, "wine_bin": wine_bin},
+        "features": {
+            "use_prime": use_prime,
+            "use_gamemode": use_gamemode,
+            "use_mangohud": use_mangohud,
+            "skip_launcher": skip_launcher,
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# SteamGridDB metadata + artwork lookup (https://www.steamgriddb.com/api/v2)
 # ---------------------------------------------------------------------------
 
 def normalize_title(text):
@@ -139,59 +276,138 @@ def title_score(query, item_name):
     return score
 
 
-def steam_search(term):
-    params = urllib.parse.urlencode({"term": term, "l": "english", "cc": "US"})
-    data = http_get_json(f"{STEAM_SEARCH_URL}?{params}")
-    items = data.get("items", []) if isinstance(data, dict) else []
-    return [item for item in items if item.get("type") == "app" and item.get("id")]
-
-
-def steam_app_details(appid):
-    params = urllib.parse.urlencode({"appids": appid, "l": "english", "cc": "US"})
-    data = http_get_json(f"{STEAM_DETAILS_URL}?{params}")
-    entry = data.get(str(appid)) if isinstance(data, dict) else None
-    if not entry or not entry.get("success"):
+def sgdb_get(cfg, path, params=None):
+    api_key = steamgriddb_api_key(cfg)
+    if not api_key:
         return None
 
-    info = entry.get("data", {})
-    release_date = info.get("release_date") or {}
-    return {
-        "appid": int(appid),
-        "name": info.get("name") or "",
-        "description": clean_html(info.get("short_description") or ""),
-        "developers": [d for d in (info.get("developers") or []) if d],
-        "publishers": [p for p in (info.get("publishers") or []) if p],
-        "genres": [g.get("description") for g in (info.get("genres") or []) if g.get("description")],
-        "release_date": release_date.get("date") or "",
-        "header_image": info.get("header_image") or info.get("capsule_image") or "",
-    }
-
-
-def lookup_steam_game(exe_path, name_override=None, appid=None):
-    if appid:
-        return steam_app_details(appid)
-
-    terms = [name_override] if name_override else title_candidates(exe_path)
-    best = None
-    for term in terms:
-        try:
-            items = steam_search(term)
-        except Exception as exc:
-            print(f"Warning: Steam search failed for {term!r}: {exc}", file=sys.stderr)
-            continue
-        for item in items[:10]:
-            score = title_score(term, item.get("name", ""))
-            if best is None or score > best[0]:
-                best = (score, item)
-
-    if best is None or best[0] < 0.55:
-        return None
-
+    url = f"{STEAMGRIDDB_API_URL}{path}"
+    if params:
+        url = f"{url}?{urllib.parse.urlencode(params, doseq=True)}"
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+    )
     try:
-        return steam_app_details(best[1]["id"])
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:200]
+        if exc.code == 401:
+            raise RuntimeError(
+                "SteamGridDB rejected the API key (401). "
+                f"Check your key at {STEAMGRIDDB_API_KEYS_URL}"
+            )
+        raise RuntimeError(f"SteamGridDB request failed ({exc.code}): {detail}")
     except Exception as exc:
-        print(f"Warning: could not fetch Steam details: {exc}", file=sys.stderr)
+        raise RuntimeError(f"SteamGridDB request failed: {exc}")
+
+    if not isinstance(payload, dict) or not payload.get("success", False):
         return None
+    return payload.get("data")
+
+
+def sgdb_search(cfg, term):
+    items = sgdb_get(cfg, f"/search/autocomplete/{urllib.parse.quote(term, safe='')}")
+    return items if isinstance(items, list) else []
+
+
+def sgdb_game(cfg, sgdb_id):
+    data = sgdb_get(cfg, f"/games/id/{int(sgdb_id)}")
+    return data if isinstance(data, dict) else None
+
+
+def sgdb_icons(cfg, sgdb_id):
+    icons = sgdb_get(cfg, f"/icons/game/{int(sgdb_id)}", params={
+        "styles": "official,custom",
+        "types": "static",
+        "nsfw": "false",
+        "limit": "50",
+    })
+    return icons if isinstance(icons, list) else []
+
+
+def pick_best_icon(icons):
+    if not icons:
+        return None
+
+    def score(icon):
+        style = (icon.get("style") or "").lower()
+        mime = (icon.get("mime") or "").lower()
+        width = icon.get("width") or 0
+        value = 0
+        if style == "official":
+            value += 100
+        if mime == "image/png":
+            value += 50
+        if width:
+            value -= abs(int(width) - 256) / 100.0
+        value += min(int(icon.get("score") or 0), 100) / 1000.0
+        return value
+
+    return max(icons, key=score)
+
+
+def lookup_sgdb_game(cfg, exe_path, name_override=None, sgdb_id=None):
+    if not steamgriddb_api_key(cfg):
+        print(
+            "No SteamGridDB API key configured; skipping metadata/icon lookup. "
+            f"Create one at {STEAMGRIDDB_API_KEYS_URL}, then set it in "
+            "~/.config/game-launcher/config.json or via STEAMGRIDDB_API_KEY.",
+            file=sys.stderr,
+        )
+        return None
+
+    game = None
+    if sgdb_id:
+        try:
+            game = sgdb_game(cfg, sgdb_id)
+        except Exception as exc:
+            print(f"Warning: could not fetch SteamGridDB game ID {sgdb_id}: {exc}", file=sys.stderr)
+            return None
+        if not game:
+            print(f"Warning: SteamGridDB game ID {sgdb_id} was not found.", file=sys.stderr)
+            return None
+    else:
+        terms = [name_override] if name_override else title_candidates(exe_path)
+        best = None
+        for term in terms:
+            try:
+                items = sgdb_search(cfg, term)
+            except Exception as exc:
+                print(f"Warning: SteamGridDB search failed for {term!r}: {exc}", file=sys.stderr)
+                continue
+            for item in items[:10]:
+                score = title_score(term, item.get("name", ""))
+                if best is None or score > best[0]:
+                    best = (score, item)
+
+        if best is None or best[0] < 0.55:
+            return None
+        game = best[1]
+
+    game_id = game.get("id")
+    if not game_id:
+        return None
+
+    icon_url = ""
+    try:
+        icon = pick_best_icon(sgdb_icons(cfg, game_id))
+        if icon:
+            icon_url = icon.get("url") or ""
+    except Exception as exc:
+        print(f"Warning: could not fetch SteamGridDB icons: {exc}", file=sys.stderr)
+
+    return {
+        "sgdb_id": game_id,
+        "name": game.get("name") or name_override or "",
+        "url": f"https://www.steamgriddb.com/game/{game_id}",
+        "icon_url": icon_url,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -203,20 +419,20 @@ def slugify(text):
     return slug or "game"
 
 
-def save_steam_icon(info):
-    """Download the Steam header art and save a square 256x256 PNG icon."""
-    url = info.get("header_image")
+def save_sgdb_icon(info):
+    """Download the SteamGridDB game icon and save a 256x256 PNG."""
+    url = info.get("icon_url")
     if not url:
         return None
 
     try:
         raw = http_get(url, timeout=20)
     except Exception as exc:
-        print(f"Warning: could not download icon from Steam: {exc}", file=sys.stderr)
+        print(f"Warning: could not download icon from SteamGridDB: {exc}", file=sys.stderr)
         return None
 
     os.makedirs(ICON_DIR, exist_ok=True)
-    filename = f"steam-{info['appid']}-{slugify(info['name'])}.png"
+    filename = f"sgdb-{info.get('sgdb_id', 'game')}-{slugify(info['name'])}.png"
     icon_path = os.path.join(ICON_DIR, filename)
 
     try:
@@ -227,13 +443,14 @@ def save_steam_icon(info):
         left = (width - side) // 2
         top = (height - side) // 2
         image = image.crop((left, top, left + side, top + side))
-        image = image.resize((256, 256), Image.LANCZOS)
+        if image.size != (256, 256):
+            image = image.resize((256, 256), Image.LANCZOS)
         image.save(icon_path, "PNG")
     except Exception as exc:
         # If Pillow is unavailable, keep the original image and reference it directly.
         print(f"Warning: could not convert icon, saving original image: {exc}", file=sys.stderr)
-        ext = os.path.splitext(urllib.parse.urlparse(url).path)[1] or ".jpg"
-        icon_path = os.path.join(ICON_DIR, f"steam-{info['appid']}-{slugify(info['name'])}{ext}")
+        ext = os.path.splitext(urllib.parse.urlparse(url).path)[1] or ".png"
+        icon_path = os.path.join(ICON_DIR, f"sgdb-{info.get('sgdb_id', 'game')}-{slugify(info['name'])}{ext}")
         with open(icon_path, "wb") as f:
             f.write(raw)
 
@@ -260,22 +477,22 @@ def desktop_filename(game_name):
     return f"{safe or 'game'}.desktop"
 
 
-def create_desktop_file(exe_path, prefix_path, name_override=None, appid=None, fetch_info=True):
+def create_desktop_file(exe_path, prefix_path, name_override=None, sgdb_id=None, fetch_info=True, cfg=None):
+    cfg = cfg or load_config()
     fallback_name = split_identifier(os.path.basename(exe_path)).title() or "Game"
     info = None
     if fetch_info:
-        info = lookup_steam_game(exe_path, name_override=name_override, appid=appid)
+        info = lookup_sgdb_game(cfg, exe_path, name_override=name_override, sgdb_id=sgdb_id)
 
     if info:
         game_name = info["name"] or name_override or fallback_name
-        comment = info["description"] or "Launched via custom Python launcher"
     else:
         game_name = name_override or fallback_name
-        comment = "Launched via custom Python launcher"
         if fetch_info:
-            print("No Steam match found; using filename-based name and no custom icon.", file=sys.stderr)
+            print("No SteamGridDB match found; using filename-based name and no custom icon.", file=sys.stderr)
 
-    icon_path = save_steam_icon(info) if info else None
+    comment = "Launched via custom Python launcher"
+    icon_path = save_sgdb_icon(info) if info else None
     script_path = os.path.abspath(__file__)
     file_path = os.path.join(DESKTOP_DIR, desktop_filename(game_name))
 
@@ -293,35 +510,35 @@ def create_desktop_file(exe_path, prefix_path, name_override=None, appid=None, f
     ]
 
     if info:
-        if info.get("developers"):
-            lines.append(f"X-Game-Launcher-Developer={desktop_string(', '.join(info['developers']))}")
-        if info.get("publishers"):
-            lines.append(f"X-Game-Launcher-Publisher={desktop_string(', '.join(info['publishers']))}")
-        if info.get("genres"):
-            lines.append(f"X-Game-Launcher-Genres={desktop_string(', '.join(info['genres']))}")
-        if info.get("release_date"):
-            lines.append(f"X-Game-Launcher-ReleaseDate={desktop_string(info['release_date'])}")
-        lines.append(f"X-Game-Launcher-SteamAppId={info['appid']}")
+        if info.get("sgdb_id"):
+            lines.append(f"X-Game-Launcher-SteamGridDBId={info['sgdb_id']}")
+        if info.get("url"):
+            lines.append(f"X-Game-Launcher-SteamGridDBUrl={desktop_string(info['url'])}")
 
     os.makedirs(DESKTOP_DIR, exist_ok=True)
-    with open(file_path, 'w', encoding="utf-8") as f:
+    with open(file_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     os.chmod(file_path, 0o755)
 
     if info:
-        print(f"Fetched Steam info: {game_name} (App ID {info['appid']})")
+        print(f"Fetched SteamGridDB info: {game_name} (Game ID {info['sgdb_id']})")
     if icon_path:
         print(f"Saved icon: {icon_path}")
     print(f"Created desktop entry: {file_path}")
+    return file_path
 
 
-def launch_game(exe_path, prefix_arg):
-    cfg = load_config()
+def launch_game(exe_path, prefix_arg=None, settings=None, cfg=None):
+    cfg = cfg or load_config()
+    settings = settings or effective_settings(cfg, exe_path)
+    paths = settings["paths"]
+    features = settings["features"]
+
     env = os.environ.copy()
-    prefix = prefix_arg if prefix_arg else cfg["paths"]["default_prefix"]
+    prefix = prefix_arg if prefix_arg else paths.get("default_prefix", "~/.wine")
     env["WINEPREFIX"] = os.path.expanduser(prefix)
 
-    if cfg["features"]["use_mangohud"]:
+    if features.get("use_mangohud"):
         env["MANGOHUD"] = "1"
 
     # Bare Wine defaults to its builtin WineD3D (software/llvmpipe here) even when
@@ -336,13 +553,16 @@ def launch_game(exe_path, prefix_arg):
     # VK_ERROR_OUT_OF_DATE_KHR) and destabilises the compositor. Running Wine
     # directly lets the game's own fullscreen mode fill the focused output.
     command = []
-    if cfg["features"]["use_prime"]: command.append("prime-run")
-    if cfg["features"]["use_mangohud"]: command.append("mangohud")
-    if cfg["features"]["use_gamemode"]: command.append("gamemoderun")
+    if features.get("use_prime"):
+        command.append("prime-run")
+    if features.get("use_mangohud"):
+        command.append("mangohud")
+    if features.get("use_gamemode"):
+        command.append("gamemoderun")
 
-    command.extend([cfg["paths"]["wine_bin"], exe_path])
+    command.extend([paths.get("wine_bin", "wine"), exe_path])
 
-    if cfg["features"]["skip_launcher"]:
+    if features.get("skip_launcher"):
         command.append("--skip-launcher")
 
     try:
@@ -356,18 +576,49 @@ if __name__ == "__main__":
     parser.add_argument("exe", help="Path to the game executable")
     parser.add_argument("prefix", nargs="?", default=None, help="Wine prefix (optional)")
     parser.add_argument("--desktop", action="store_true", help="Create a .desktop file for the game")
-    parser.add_argument("--name", default=None, help="Override game title used for the Steam lookup")
-    parser.add_argument("--appid", type=int, default=None, help="Steam App ID (skips title search)")
-    parser.add_argument("--no-fetch", action="store_true", help="Skip Steam lookup; use filename only")
+    parser.add_argument("--name", default=None, help="Override game title used for the SteamGridDB lookup")
+    parser.add_argument("--sgdb-id", type=int, default=None, help="SteamGridDB game ID (skips title search)")
+    parser.add_argument("--no-fetch", action="store_true", help="Skip SteamGridDB lookup; use filename only")
+    parser.add_argument("--reconfigure", action="store_true", help="Re-run first-launch setup for this game")
     args = parser.parse_args()
 
     target_exe = os.path.abspath(args.exe)
-    target_prefix = args.prefix if args.prefix else load_config()["paths"]["default_prefix"]
+    cfg = load_config()
+    interactive = is_interactive()
+    game_key = os.path.abspath(target_exe)
+    existing_entry = (cfg.get("games") or {}).get(game_key)
+    first_launch = existing_entry is None
 
     if args.desktop:
+        settings = effective_settings(cfg, target_exe)
+        target_prefix = args.prefix if args.prefix else settings["paths"]["default_prefix"]
+        if not args.no_fetch and interactive:
+            prompt_steamgriddb_api_key(cfg)
         create_desktop_file(
             target_exe, target_prefix,
-            name_override=args.name, appid=args.appid, fetch_info=not args.no_fetch,
+            name_override=args.name, sgdb_id=args.sgdb_id,
+            fetch_info=not args.no_fetch, cfg=cfg,
         )
+        save_game_setup(cfg, target_exe, settings, desktop_created=True)
     else:
-        launch_game(target_exe, target_prefix)
+        settings = effective_settings(cfg, target_exe)
+
+        if interactive and (first_launch or args.reconfigure):
+            settings = prompt_game_setup(target_exe, cfg)
+            save_game_setup(
+                cfg, target_exe, settings,
+                desktop_created=bool(existing_entry and existing_entry.get("desktop_created")),
+            )
+
+            default_desktop = not (existing_entry and existing_entry.get("desktop_created"))
+            if prompt_yes_no("Create a desktop entry for this game?", default=default_desktop):
+                target_prefix = args.prefix if args.prefix else settings["paths"]["default_prefix"]
+                create_desktop_file(
+                    target_exe, target_prefix,
+                    name_override=args.name, sgdb_id=args.sgdb_id,
+                    fetch_info=not args.no_fetch, cfg=cfg,
+                )
+                save_game_setup(cfg, target_exe, settings, desktop_created=True)
+
+        target_prefix = args.prefix if args.prefix else settings["paths"]["default_prefix"]
+        launch_game(target_exe, target_prefix, settings=settings, cfg=cfg)

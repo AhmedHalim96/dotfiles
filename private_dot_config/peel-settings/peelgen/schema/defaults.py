@@ -158,6 +158,16 @@ DEFAULT_COMMANDS = {
         "terminal": False,
     },
 }
+DEFAULT_DROIDCAM = {
+    "mode": "wifi",
+    "ip": "",
+    "port": 4747,
+    "size": "",
+    "device": "",
+    "record_dir": "~/Videos/Peel",
+    "listen_preview": True,
+    "listen_record": False,
+}
 DEFAULT_DOCK_ITEMS = [
     {"type": "app", "id": "floorp.desktop"},
     {"type": "app", "id": "org.gnome.Nautilus.desktop"},
@@ -311,6 +321,7 @@ DEFAULTS = {
         },
     },
     "commands": DEFAULT_COMMANDS,
+    "droidcam": DEFAULT_DROIDCAM,
     "wallpaper": {
         "auto_sync": False,
         "scheme": "scheme-tonal-spot",
