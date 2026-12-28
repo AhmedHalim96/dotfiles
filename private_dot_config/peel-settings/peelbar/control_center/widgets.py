@@ -48,6 +48,7 @@ class ControlCenterWidgetsMixin:
             if name:
                 button.add_css_class(name)
         button.set_focus_on_click(False)
+        button.set_valign(Gtk.Align.CENTER)
         if tooltip:
             button.set_tooltip_text(tooltip)
         return button

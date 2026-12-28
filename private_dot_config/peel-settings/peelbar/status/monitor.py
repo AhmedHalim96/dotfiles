@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import threading
 
 from .audio import audio_icon, brightness_icon, read_audio, read_brightness
@@ -83,6 +84,10 @@ class StatusMonitor:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._state_lock = threading.Lock()
+        # Keep the last detailed MPRIS snapshot so non-detailed polls (and a
+        # fresh control-center open) do not wipe the now-playing card before
+        # the next detailed probe finishes.
+        self._mpris_cache: dict | None = None
 
     def start(self) -> None:
         if self._thread is not None:
@@ -113,6 +118,20 @@ class StatusMonitor:
         if changed:
             self._wake.set()
 
+    def _collect(self, detailed: bool, selected_player: str | None) -> dict:
+        state = collect_status(
+            detailed=detailed,
+            selected_player=selected_player,
+            fetch_art=detailed,
+        )
+        if detailed:
+            self._mpris_cache = copy.deepcopy(
+                state.get("mpris") or empty_mpris()
+            )
+        elif self._mpris_cache is not None:
+            state["mpris"] = copy.deepcopy(self._mpris_cache)
+        return state
+
     def _run(self) -> None:
         while not self._stop.is_set():
             self._wake.clear()
@@ -120,11 +139,7 @@ class StatusMonitor:
                 detailed = self._detailed
                 selected_player = self._selected_player
             try:
-                state = collect_status(
-                    detailed=detailed,
-                    selected_player=selected_player,
-                    fetch_art=detailed,
-                )
+                state = self._collect(detailed, selected_player)
             except Exception as exc:  # noqa: BLE001 - keep the poller alive
                 print(f"peel-bar: status probe failed: {exc}")
                 state = None

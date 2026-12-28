@@ -623,7 +623,6 @@ class PeelBarApplication(Gtk.Application):
             count = int(tag.get("client_count") or 0)
             button = Gtk.Button()
             button.add_css_class("peel-tag")
-            button.set_size_request(10, 10)
             button.set_valign(Gtk.Align.CENTER)
             button.set_focus_on_click(False)
             if active:
@@ -631,6 +630,10 @@ class PeelBarApplication(Gtk.Application):
             if urgent:
                 button.add_css_class("urgent")
             button.add_css_class("occupied" if count > 0 else "empty")
+            label = Gtk.Label(label=str(index))
+            label.add_css_class("peel-tag-index")
+            label.set_valign(Gtk.Align.CENTER)
+            button.set_child(label)
             tooltip = f"Workspace {index}"
             if active:
                 tooltip += " · active"

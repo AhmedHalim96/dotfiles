@@ -66,6 +66,7 @@ def build_layout_popup(
         button = Gtk.Button()
         button.add_css_class("peel-layout-item")
         button.set_focus_on_click(False)
+        button.set_valign(Gtk.Align.CENTER)
         if symbol and symbol == active_symbol:
             button.add_css_class("active")
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)

@@ -17,7 +17,7 @@
     "bt_blue": "#6a9ce7"
   },
   "bar": {
-    "runtime": "eww"
+    "runtime": "gtk"
   },
   "appearance": {
     "height": 30,

@@ -59,12 +59,17 @@ class ContextMenuMixin:
             return None
         monitor_name = str(client.get("monitor") or "")
         remembered = getattr(self, "remembered_client_tags", {}).get(client_id)
+        entry = None
+        desktop_id = self.desktop_id_for_client(client)
+        if desktop_id:
+            entry = self.entries.get(desktop_id)
         return client_context_data(
             client,
             icon=self.client_icon_name(client.get("appid")),
             tag_indices=self.tag_indices_for(monitor_name),
             monitor_names=list(self.monitors.keys()),
             remembered_tags=remembered,
+            entry=entry,
         )
 
     def _load_menu_icon(self, icon_name: str, pixel: int = MENU_ICON_SIZE):
@@ -397,7 +402,11 @@ class ContextMenuMixin:
 
     def _on_context_menu_action(self, _button, action: str, argument: str) -> None:
         client_id = getattr(self, "menu_client_id", None)
-        self.close_context_menu()
+        from_preview = bool(getattr(self, "menu_from_preview", False))
+        # Running an action from a preview's context menu should not dismiss
+        # the remaining preview cards (closing the last window still closes
+        # the preview through the normal client refresh).
+        self.close_context_menu(keep_preview=from_preview)
         if isinstance(client_id, int):
             self.perform_client_action(client_id, action, argument)
 

@@ -35,17 +35,22 @@ class ControlCenterHomePageMixin:
         now = time.localtime()
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         titles.set_hexpand(True)
-        titles.append(
-            self._label(time.strftime("%H:%M", now), "peel-cc-hero-time", xalign=0.0, ellipsize=False)
+        time_label = self._label(
+            time.strftime("%H:%M", now),
+            "peel-cc-hero-time",
+            xalign=0.0,
+            ellipsize=False,
         )
-        titles.append(
-            self._label(
-                time.strftime("%A, %b %d", now),
-                "peel-cc-hero-date",
-                xalign=0.0,
-                ellipsize=False,
-            )
+        date_label = self._label(
+            time.strftime("%A, %b %d", now),
+            "peel-cc-hero-date",
+            xalign=0.0,
+            ellipsize=False,
         )
+        self._hero_time_label = time_label
+        self._hero_date_label = date_label
+        titles.append(time_label)
+        titles.append(date_label)
         hero.append(titles)
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         buttons.add_css_class("peel-cc-header-buttons")
@@ -191,10 +196,117 @@ class ControlCenterHomePageMixin:
             )
         )
         box.append(grid)
-        mpris = self._mpris_card()
-        if mpris is not None:
-            box.append(mpris)
+        box.append(self._mpris_slot())
         return box
+
+    def _apply_clock(self) -> None:
+        time_label = getattr(self, "_hero_time_label", None)
+        date_label = getattr(self, "_hero_date_label", None)
+        if time_label is None and date_label is None:
+            return
+        now = time.localtime()
+        if time_label is not None:
+            text = time.strftime("%H:%M", now)
+            if time_label.get_label() != text:
+                time_label.set_label(text)
+        if date_label is not None:
+            text = time.strftime("%A, %b %d", now)
+            if date_label.get_label() != text:
+                date_label.set_label(text)
+
+    def _mpris_slot(self) -> Gtk.Widget:
+        slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        slot.add_css_class("peel-cc-mpris-slot")
+        slot.set_visible(False)
+        self.mpris_slot = slot
+        self._mpris_signature = None
+        self._mpris_refs = None
+        self._apply_mpris_slot(force=True)
+        return slot
+
+    @staticmethod
+    def _mpris_signature_for(mpris: dict) -> tuple:
+        players = mpris.get("players") or []
+        return (
+            str(mpris.get("title") or ""),
+            str(mpris.get("artist") or ""),
+            str(mpris.get("album") or ""),
+            str(mpris.get("art") or ""),
+            str(mpris.get("player") or ""),
+            str(mpris.get("player_icon") or ""),
+            bool(mpris.get("shuffle")),
+            str(mpris.get("loop") or "None"),
+            bool(mpris.get("can_seek")),
+            round(float(mpris.get("length") or 0.0), 1),
+            tuple(
+                (
+                    str(item.get("player") or ""),
+                    str(item.get("label") or ""),
+                    bool(item.get("active")),
+                )
+                for item in players
+            ),
+        )
+
+    def _apply_mpris_slot(self, *, force: bool = False) -> None:
+        slot = getattr(self, "mpris_slot", None)
+        if slot is None:
+            return
+        mpris = self.state.get("mpris") or {}
+        if not mpris.get("visible"):
+            if self._mpris_signature is not None or force:
+                self._clear_box(slot)
+            self._mpris_signature = None
+            self._mpris_refs = None
+            slot.set_visible(False)
+            return
+        signature = self._mpris_signature_for(mpris)
+        if (
+            force
+            or signature != self._mpris_signature
+            or slot.get_first_child() is None
+        ):
+            self._mpris_signature = signature
+            self._mpris_refs = None
+            self._clear_box(slot)
+            card = self._mpris_card()
+            if card is None:
+                slot.set_visible(False)
+                return
+            slot.append(card)
+            slot.set_visible(True)
+            return
+        self._update_mpris_card(mpris)
+        slot.set_visible(True)
+
+    def _update_mpris_card(self, mpris: dict) -> None:
+        refs = self._mpris_refs
+        if not refs:
+            return
+        position = max(0.0, float(mpris.get("position") or 0.0))
+        length = max(0.0, float(mpris.get("length") or 0.0))
+        seek = refs.get("seek")
+        if seek is not None:
+            seek.set_value(min(position, max(1.0, length)))
+        position_label = refs.get("position")
+        if position_label is not None:
+            text = str(mpris.get("position_text") or "0:00")
+            if position_label.get_label() != text:
+                position_label.set_label(text)
+        length_label = refs.get("length")
+        if length_label is not None:
+            text = str(mpris.get("length_text") or "0:00")
+            if length_label.get_label() != text:
+                length_label.set_label(text)
+        playing = mpris.get("status") == "playing"
+        play_button = refs.get("play")
+        if play_button is not None:
+            play_button.set_tooltip_text("Pause" if playing else "Play")
+            play_label = play_button.get_child()
+            if play_label is not None:
+                text = "󰏤" if playing else "󰐊"
+                if play_label.get_label() != text:
+                    play_label.set_label(text)
 
     def _mpris_art(self, mpris: dict) -> Gtk.Widget:
         art_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
@@ -278,14 +390,13 @@ class ControlCenterHomePageMixin:
             )
         )
         playing = mpris.get("status") == "playing"
-        controls.append(
-            self._mpris_button(
-                "󰏤" if playing else "󰐊",
-                "Pause" if playing else "Play",
-                lambda: self._player_action(player, "play-pause"),
-                "play",
-            )
+        play_button = self._mpris_button(
+            "󰏤" if playing else "󰐊",
+            "Pause" if playing else "Play",
+            lambda: self._player_action(player, "play-pause"),
+            "play",
         )
+        controls.append(play_button)
         controls.append(
             self._mpris_button(
                 "󰒭",
@@ -318,23 +429,21 @@ class ControlCenterHomePageMixin:
 
         times = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         times.add_css_class("peel-cc-mpris-times")
-        times.append(
-            self._label(
-                str(mpris.get("position_text") or "0:00"),
-                "peel-cc-mpris-time",
-                ellipsize=False,
-            )
+        position_label = self._label(
+            str(mpris.get("position_text") or "0:00"),
+            "peel-cc-mpris-time",
+            ellipsize=False,
         )
+        times.append(position_label)
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
         times.append(spacer)
-        times.append(
-            self._label(
-                str(mpris.get("length_text") or "0:00"),
-                "peel-cc-mpris-time",
-                ellipsize=False,
-            )
+        length_label = self._label(
+            str(mpris.get("length_text") or "0:00"),
+            "peel-cc-mpris-time",
+            ellipsize=False,
         )
+        times.append(length_label)
         box.append(times)
 
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -379,4 +488,10 @@ class ControlCenterHomePageMixin:
         )
         footer.append(loop_button)
         box.append(footer)
+        self._mpris_refs = {
+            "seek": seek,
+            "position": position_label,
+            "length": length_label,
+            "play": play_button,
+        }
         return box

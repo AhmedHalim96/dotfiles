@@ -5,10 +5,22 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from peelbar import data, status
+from peelbar.status.monitor import StatusMonitor
 from peelgen.generators.bar_gtk import bar_style
 from tests.support import minimal_settings
+
+try:
+    from peelbar.control_center import ControlCenter
+    from peelbar.control_center.constants import PAGE_HOME
+
+    HAVE_GTK_BINDINGS = True
+except Exception:  # noqa: BLE001 - optional GI dependency in the pipx venv
+    ControlCenter = None
+    PAGE_HOME = 0
+    HAVE_GTK_BINDINGS = False
 
 
 class StatusParserTests(unittest.TestCase):
@@ -178,6 +190,88 @@ class StatusParserTests(unittest.TestCase):
         )
         self.assertEqual(state["profile"]["active"], "balanced")
         self.assertEqual(len(state["profile"]["profiles"]), 3)
+
+    def test_status_monitor_caches_detailed_mpris_for_light_polls(self) -> None:
+        monitor = StatusMonitor(lambda _state: None)
+        detailed = status.empty_status()
+        detailed["mpris"] = {"visible": True, "title": "Song"}
+        light = status.empty_status()
+        with mock.patch(
+            "peelbar.status.monitor.collect_status",
+            side_effect=[detailed, light],
+        ):
+            first = monitor._collect(True, None)
+            second = monitor._collect(False, None)
+        self.assertTrue(first["mpris"]["visible"])
+        self.assertEqual(second["mpris"]["title"], "Song")
+        # Callback consumers must not be able to mutate the cached snapshot.
+        second["mpris"]["title"] = "Changed"
+        with mock.patch(
+            "peelbar.status.monitor.collect_status",
+            return_value=status.empty_status(),
+        ):
+            third = monitor._collect(False, None)
+        self.assertEqual(third["mpris"]["title"], "Song")
+
+
+@unittest.skipUnless(HAVE_GTK_BINDINGS, "GTK bindings unavailable")
+class ControlCenterUpdateTests(unittest.TestCase):
+    def _center(self):
+        center = object.__new__(ControlCenter)
+        center.state = status.empty_status()
+        center.page = PAGE_HOME
+        return center
+
+    def test_home_signature_ignores_mpris_progress_and_clock(self) -> None:
+        center = self._center()
+        initial = center._signature()
+        mpris = status.empty_mpris()
+        mpris.update(
+            {
+                "visible": True,
+                "title": "Song",
+                "artist": "Artist",
+                "status": "playing",
+                "position": 10.0,
+                "length": 180.0,
+                "position_text": "0:10",
+            }
+        )
+        center.state["mpris"] = mpris
+        # MPRIS progress and status are updated in place in the slot, so they
+        # must not trigger a full panel rebuild/flash.
+        self.assertEqual(center._signature(), initial)
+        mpris["position"] = 42.0
+        mpris["status"] = "paused"
+        self.assertEqual(center._signature(), initial)
+        # Real tile data changes still invalidate the page signature.
+        center.state["wifi"]["ssid"] = "Home"
+        center.state["wifi"]["connected"] = True
+        self.assertNotEqual(center._signature(), initial)
+
+    def test_mpris_slot_signature_ignores_progress_but_tracks_track(self) -> None:
+        mpris = status.empty_mpris()
+        mpris.update(
+            {
+                "visible": True,
+                "title": "Song",
+                "artist": "Artist",
+                "art": "/tmp/art.png",
+                "position": 10.0,
+                "status": "playing",
+            }
+        )
+        signature = ControlCenter._mpris_signature_for(mpris)
+        changed = dict(mpris, position=55.0, status="paused")
+        self.assertEqual(ControlCenter._mpris_signature_for(changed), signature)
+        self.assertNotEqual(
+            ControlCenter._mpris_signature_for(dict(mpris, title="Next")),
+            signature,
+        )
+        self.assertNotEqual(
+            ControlCenter._mpris_signature_for(dict(mpris, art="/tmp/next.png")),
+            signature,
+        )
 
 
 class BarPopupStyleTests(unittest.TestCase):

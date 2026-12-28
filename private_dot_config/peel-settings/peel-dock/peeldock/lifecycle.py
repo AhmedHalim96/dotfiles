@@ -38,6 +38,14 @@ class LifecycleMixin:
         if not self.running:
             return
         self.running = False
+        self.cancel_monitor_retry()
+        cancel_check = getattr(self, "monitor_check_id", None)
+        if cancel_check is not None:
+            try:
+                GLib.source_remove(cancel_check)
+            except Exception:
+                pass
+            self.monitor_check_id = None
         if self.context_menu_open:
             self.close_context_menu(schedule_hide=False)
         self.close_preview(schedule_panel_hide=False)
@@ -88,15 +96,18 @@ class LifecycleMixin:
         self.load_theme()
         self.load_entries()
         self.initial_state()
-        self.ready = False
-        if not self.sync_panels():
-            return False
-        self.ready = True
         try:
             self.display.connect("monitor-added", lambda *_: self.schedule_monitor_check())
             self.display.connect("monitor-removed", lambda *_: self.schedule_monitor_check())
         except Exception:
             pass
+        self.ready = False
+        built = self.sync_panels()
+        self.ready = True
+        if not built:
+            # A clean start can race the compositor's first monitor/DPI update
+            # or mmsg output. Keep running and retry instead of exiting.
+            self.schedule_monitor_retry()
 
         signal_add = (
             GLibUnix.signal_add

@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
+
+
+@dataclass(frozen=True)
+class DesktopAction:
+    id: str
+    name: str
+    exec: str
+    icon: str = ""
 
 
 @dataclass(frozen=True)
@@ -18,6 +27,7 @@ class DesktopEntry:
     terminal: bool
     startup_wm_class: str
     no_display: bool
+    actions: tuple[DesktopAction, ...] = ()
 
 
 def application_dirs() -> list[Path]:
@@ -48,7 +58,7 @@ def _desktop_id(root: Path, path: Path) -> str:
 
 
 def _parse_entry(desktop_id: str, path: Path) -> DesktopEntry | None:
-    data: dict[str, str] = {}
+    sections: dict[str, dict[str, str]] = {}
     section = ""
     try:
         with path.open(encoding="utf-8", errors="replace") as handle:
@@ -58,21 +68,42 @@ def _parse_entry(desktop_id: str, path: Path) -> DesktopEntry | None:
                     continue
                 if line.startswith("[") and line.endswith("]"):
                     section = line[1:-1]
+                    sections.setdefault(section, {})
                     continue
-                if section != "Desktop Entry" or "=" not in line:
+                if "=" not in line:
                     continue
                 key, value = line.split("=", 1)
                 key = key.strip()
                 if "[" in key:
                     # Prefer the untranslated key; localized names are optional.
                     continue
-                data.setdefault(key, value.strip())
+                if not section:
+                    continue
+                sections.setdefault(section, {}).setdefault(key, value.strip())
     except OSError:
         return None
+    data = sections.get("Desktop Entry", {})
     if data.get("Type", "Application") != "Application":
         return None
     if data.get("Hidden", "").lower() == "true":
         return None
+    actions: list[DesktopAction] = []
+    for raw_action in data.get("Actions", "").split(";"):
+        action_id = raw_action.strip()
+        if not action_id:
+            continue
+        action_data = sections.get(f"Desktop Action {action_id}") or {}
+        action_exec = action_data.get("Exec", "").strip()
+        if not action_exec:
+            continue
+        actions.append(
+            DesktopAction(
+                id=action_id,
+                name=action_data.get("Name") or action_id,
+                exec=action_exec,
+                icon=action_data.get("Icon", "").strip(),
+            )
+        )
     return DesktopEntry(
         id=desktop_id,
         path=path,
@@ -82,6 +113,7 @@ def _parse_entry(desktop_id: str, path: Path) -> DesktopEntry | None:
         terminal=data.get("Terminal", "").lower() == "true",
         startup_wm_class=data.get("StartupWMClass", "").strip(),
         no_display=data.get("NoDisplay", "").lower() == "true",
+        actions=tuple(actions),
     )
 
 
@@ -125,6 +157,23 @@ def installed_desktop_entries(
         (entry for entry in entries.values() if not entry.no_display),
         key=lambda entry: (entry.name.casefold(), entry.id.casefold()),
     )
+
+
+_FIELD_CODE_RE = re.compile(r"%[fFuUdDnNickvm]")
+
+
+def desktop_exec_argv(exec_line: str) -> list[str]:
+    """Turn a desktop Exec line into an argv list without field codes."""
+    if not isinstance(exec_line, str):
+        return []
+    cleaned = exec_line.replace("%%", "\0")
+    cleaned = _FIELD_CODE_RE.sub("", cleaned)
+    cleaned = cleaned.replace("\0", "%")
+    try:
+        tokens = shlex.split(cleaned)
+    except ValueError:
+        tokens = cleaned.split()
+    return [token for token in tokens if token != ""]
 
 
 def executable_basename(command: str) -> str:

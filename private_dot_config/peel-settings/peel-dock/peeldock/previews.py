@@ -31,6 +31,7 @@ from peelgen.dock_clients import (
     PREVIEW_THUMB_PAD,
     client_window_id,
     dock_item_identity,
+    merge_preview_clients,
     preview_card_size,
     preview_control_layout,
     preview_grid_layout,
@@ -65,6 +66,109 @@ class PreviewMixin:
             client_window_id(window) for window in self.preview_clients
         ]
 
+    def _preview_anchor_x(self, panel, index: int) -> float:
+        try:
+            layout = panel.compute_layout(panel.offset)
+            entries = layout["entries"]
+            if 0 <= index < len(entries):
+                return float(panel.left_margin) + float(entries[index]["center"])
+        except Exception:
+            pass
+        return (
+            float(getattr(panel, "left_margin", 0.0))
+            + float(getattr(panel, "win_w", 1)) / 2.0
+        )
+
+    def _preview_geometry(
+        self,
+        panel,
+        count: int,
+        anchor_x: float,
+        monitor_w: int | None = None,
+        monitor_h: int | None = None,
+    ) -> tuple[int, int, dict, int, int, int, int]:
+        if monitor_w is None or monitor_h is None:
+            monitor_w, monitor_h = self._preview_monitor_size(panel)
+        card = preview_card_size(monitor_w, monitor_h)
+        layout = preview_grid_layout(
+            count,
+            monitor_w,
+            card_w=int(card["card_w"]),
+            card_h=int(card["card_h"]),
+        )
+        width = max(1, int(layout["width"]))
+        height = max(1, int(layout["height"]))
+        left = self._preview_left_for(anchor_x, width, monitor_w)
+
+        floor = panel.compute_layout(panel.offset)
+        icon = float(panel.icon_size)
+        max_scale = max(1.0, float(panel.metrics.get("max_scale", 1.0)))
+        icon_top = float(floor["icon_bottom"]) - icon * max_scale
+        bottom = int(round(float(panel.win_h) - icon_top + 10.0))
+        bottom = max(0, bottom)
+        if height + PREVIEW_CARD_MARGIN + bottom > monitor_h:
+            bottom = max(0, int(monitor_h - height - PREVIEW_CARD_MARGIN))
+        return monitor_w, monitor_h, layout, width, height, left, bottom
+
+    def _update_preview_window_set(
+        self, panel, windows: list[dict], target_index: int
+    ) -> None:
+        """Update the open preview in place when its window set changes."""
+        if self.preview_win is None or self.preview_panel is not panel:
+            return
+        ordered = merge_preview_clients(self.preview_clients, windows)
+        if not ordered:
+            self.close_preview()
+            return
+        anchor_x = self._preview_anchor_x(panel, target_index)
+        monitor_w, monitor_h, layout, width, height, left, bottom = (
+            self._preview_geometry(panel, len(ordered), anchor_x)
+        )
+        self.preview_clients = ordered
+        self.preview_suppress_leave_until = time.monotonic() + 0.35
+        self.preview_layout = layout
+        self.preview_monitor_w = monitor_w
+        self.preview_monitor_h = monitor_h
+        self.preview_width = width
+        self.preview_height = height
+        self.preview_left = left
+        self.preview_bottom = bottom
+        hover = getattr(self, "preview_hover", None)
+        if isinstance(hover, tuple) and len(hover) == 2:
+            index = hover[1]
+            if not isinstance(index, int) or index < 0 or index >= len(ordered):
+                self.preview_hover = None
+        area = self.preview_area
+        if area is not None:
+            area.set_size_request(width, height)
+        win = self.preview_win
+        if win is not None:
+            try:
+                win.set_default_size(width, height)
+                win.resize(width, height)
+            except Exception:
+                pass
+            try:
+                GtkLayerShell.set_margin(win, GtkLayerShell.Edge.LEFT, int(left))
+                GtkLayerShell.set_margin(
+                    win, GtkLayerShell.Edge.BOTTOM, int(bottom)
+                )
+            except Exception:
+                pass
+        current_ids = {client_window_id(client) for client in ordered}
+        self.preview_pixbufs = {
+            cid: pixbuf
+            for cid, pixbuf in (self.preview_pixbufs or {}).items()
+            if cid in current_ids
+        }
+        self.preview_unavailable = {
+            cid
+            for cid in (getattr(self, "preview_unavailable", set()) or set())
+            if cid in current_ids
+        }
+        self._request_preview_thumbnails()
+        self._queue_preview_draw()
+
     def open_preview(self, panel, index: int, anchor_x: float) -> None:
         if not self.running or panel is None or panel.destroying:
             return
@@ -86,43 +190,27 @@ class PreviewMixin:
             self.preview_win is not None
             and self.preview_panel is panel
             and self.preview_identity == identity
-            and [
-                client_window_id(window) for window in self.preview_clients
-            ]
-            == [client_window_id(window) for window in windows]
         ):
             self.cancel_preview_close()
-            self.preview_clients = [dict(window) for window in windows]
-            self._move_preview_left(panel, anchor_x)
-            self._request_preview_thumbnails()
+            if [
+                client_window_id(window) for window in self.preview_clients
+            ] != [client_window_id(window) for window in windows]:
+                self._update_preview_window_set(panel, windows, index)
+            else:
+                self.preview_clients = [dict(window) for window in windows]
+                self._move_preview_left(panel, anchor_x)
+                self._request_preview_thumbnails()
+                self._queue_preview_draw()
             self._start_preview_refresh()
-            self._queue_preview_draw()
             return
 
         if self.context_menu_open:
             self.close_context_menu(schedule_hide=False)
 
         self._destroy_preview_window()
-        monitor_w, monitor_h = self._preview_monitor_size(panel)
-        card = preview_card_size(monitor_w, monitor_h)
-        layout = preview_grid_layout(
-            len(windows),
-            monitor_w,
-            card_w=int(card["card_w"]),
-            card_h=int(card["card_h"]),
+        monitor_w, monitor_h, layout, width, height, left, bottom = (
+            self._preview_geometry(panel, len(windows), anchor_x)
         )
-        width = max(1, int(layout["width"]))
-        height = max(1, int(layout["height"]))
-        left = self._preview_left_for(anchor_x, width, monitor_w)
-
-        floor = panel.compute_layout(panel.offset)
-        icon = float(panel.icon_size)
-        max_scale = max(1.0, float(panel.metrics.get("max_scale", 1.0)))
-        icon_top = float(floor["icon_bottom"]) - icon * max_scale
-        bottom = int(round(float(panel.win_h) - icon_top + 10.0))
-        bottom = max(0, bottom)
-        if height + PREVIEW_CARD_MARGIN + bottom > monitor_h:
-            bottom = max(0, int(monitor_h - height - PREVIEW_CARD_MARGIN))
 
         win = create_layer_window(
             panel.monitor,
@@ -210,15 +298,7 @@ class PreviewMixin:
                 self._queue_preview_draw()
                 return
         if old_ids != new_ids:
-            layout = panel.compute_layout(panel.offset)
-            entries = layout["entries"]
-            if target_index < len(entries):
-                anchor_x = float(panel.left_margin) + float(
-                    entries[target_index]["center"]
-                )
-            else:
-                anchor_x = float(panel.left_margin) + float(panel.win_w) / 2.0
-            self.open_preview(panel, target_index, anchor_x)
+            self._update_preview_window_set(panel, windows, target_index)
             return
         self.preview_clients = [dict(window) for window in windows]
         self._request_preview_thumbnails()
@@ -966,6 +1046,12 @@ class PreviewMixin:
         self.cancel_preview_focus()
         self.preview_focus_client_id = None
         self._queue_preview_draw()
+        # Shrinking the preview after a card is closed can synthesize a leave
+        # event under the stationary pointer; keep the remaining cards open.
+        if time.monotonic() < float(
+            getattr(self, "preview_suppress_leave_until", 0.0)
+        ):
+            return False
         if not self.context_menu_open:
             self.schedule_close_preview(200)
         return False
@@ -1017,7 +1103,6 @@ class PreviewMixin:
                 )
             return True
         if event.button == 2:
-            self.close_preview()
             self.close_client_middle(client_id)
             return True
         if event.button != 1:
@@ -1036,7 +1121,8 @@ class PreviewMixin:
             self.perform_client_action(client_id, "minimize")
             return True
         if kind == "close":
-            self.close_preview()
+            # Keep the preview open while other windows remain; the next
+            # client refresh removes this card in place.
             self.perform_client_action(client_id, "close")
             return True
         self.close_preview()

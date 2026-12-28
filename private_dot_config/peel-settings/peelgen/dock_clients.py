@@ -6,7 +6,10 @@ compositor. The dock mixes these with its GTK/layer-shell code.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable
+
+from .dock_entries import DesktopEntry, desktop_exec_argv, executable_basename
 
 
 CLIENT_ACTION_FUNCTIONS = {
@@ -45,6 +48,104 @@ def _client_id(client: dict) -> int:
         return int(value)
     except (TypeError, ValueError):
         return 0
+
+
+def _monitor_geometry(source: Any) -> tuple[int, int, int, int] | None:
+    if not isinstance(source, dict):
+        return None
+    try:
+        x = int(round(float(source.get("x", 0))))
+        y = int(round(float(source.get("y", 0))))
+        width = int(round(float(source.get("width", 0))))
+        height = int(round(float(source.get("height", 0))))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    return (x, y, width, height)
+
+
+def pair_monitor_names(
+    gdk_geometries: Iterable[Any],
+    monitors: dict[str, Any],
+    *,
+    tolerance_px: int = 4,
+    tolerance_ratio: float = 0.02,
+    position_tolerance: int = 8,
+) -> list[str | None]:
+    """Pair GDK monitor geometries with Mango monitor names.
+
+    Wayland compositors and GDK can disagree by a pixel or two after scaling
+    (for example Mango reporting 1599x899 while GDK reports 1600x900), so an
+    exact geometry match is too brittle. Match by position/size within a small
+    tolerance, then fall back to size-only and finally a sole remaining pair.
+    """
+    geometries: list[tuple[int, int, int, int] | None] = []
+    for raw in gdk_geometries:
+        try:
+            values = tuple(int(round(float(value))) for value in raw)
+        except (TypeError, ValueError, OverflowError):
+            values = ()
+        if len(values) != 4 or values[2] <= 0 or values[3] <= 0:
+            geometries.append(None)
+        else:
+            geometries.append(values)  # type: ignore[arg-type]
+
+    candidates: dict[str, tuple[int, int, int, int]] = {}
+    for name, source in (monitors or {}).items():
+        if not isinstance(name, str) or not name:
+            continue
+        geometry = _monitor_geometry(source)
+        if geometry is not None:
+            candidates[name] = geometry
+
+    result: list[str | None] = [None] * len(geometries)
+    used: set[str] = set()
+
+    def tolerance(a: int, b: int) -> int:
+        return max(int(tolerance_px), int(round(max(a, b) * tolerance_ratio)))
+
+    def assign_pass(use_position: bool) -> None:
+        pairs: list[tuple[int, int, str]] = []
+        for gdk_index, geometry in enumerate(geometries):
+            if geometry is None or result[gdk_index] is not None:
+                continue
+            gx, gy, gw, gh = geometry
+            for name, candidate in candidates.items():
+                if name in used:
+                    continue
+                mx, my, mw, mh = candidate
+                dx = abs(gx - mx)
+                dy = abs(gy - my)
+                dw = abs(gw - mw)
+                dh = abs(gh - mh)
+                if dw > tolerance(gw, mw) or dh > tolerance(gh, mh):
+                    continue
+                if use_position:
+                    if dx > position_tolerance or dy > position_tolerance:
+                        continue
+                    score = dx + dy + dw + dh
+                else:
+                    score = (dw + dh) * 4 + dx + dy
+                pairs.append((score, gdk_index, name))
+        pairs.sort(key=lambda item: (item[0], item[1], item[2]))
+        for _score, gdk_index, name in pairs:
+            if result[gdk_index] is None and name not in used:
+                result[gdk_index] = name
+                used.add(name)
+
+    assign_pass(True)
+    assign_pass(False)
+
+    unmatched = [
+        index
+        for index, geometry in enumerate(geometries)
+        if geometry is not None and result[index] is None
+    ]
+    unused = [name for name in candidates if name not in used]
+    if len(unmatched) == 1 and len(unused) == 1:
+        result[unmatched[0]] = unused[0]
+    return result
 
 
 def parse_all_tags(payload: Any) -> tuple[dict[str, frozenset[int]], dict[str, tuple[int, ...]]]:
@@ -209,6 +310,7 @@ def client_context_data(
     tag_indices: Iterable[int] | None,
     monitor_names: Iterable[str] | None,
     remembered_tags: Iterable[int] | None = None,
+    entry: DesktopEntry | None = None,
 ) -> dict:
     """Build the same snapshot the eww context menu used."""
     appid = str(client.get("appid") or "").strip() or "unknown"
@@ -238,7 +340,314 @@ def client_context_data(
         "is_minimized": bool(client.get("is_minimized")),
         "tags": tags,
         "monitors": monitors,
+        "app_tasks": app_context_tasks(client, entry),
     }
+
+
+CHROMIUM_BROWSER_NAMES = {
+    "chromium",
+    "chromium-browser",
+    "google-chrome",
+    "google-chrome-stable",
+    "chrome",
+    "brave",
+    "brave-browser",
+    "thorium",
+    "thorium-browser",
+    "microsoft-edge",
+    "microsoft-edge-stable",
+    "msedge",
+    "vivaldi",
+    "vivaldi-stable",
+    "opera",
+    "opera-stable",
+    "yandex-browser",
+    "ungoogled-chromium",
+}
+FIREFOX_BROWSER_NAMES = {
+    "floorp",
+    "firefox",
+    "firefox-esr",
+    "librewolf",
+    "waterfox",
+    "zen",
+    "zen-browser",
+    "mullvad-browser",
+    "tor-browser",
+    "palemoon",
+}
+TERMINAL_NAMES = {
+    "kitty",
+    "alacritty",
+    "foot",
+    "footclient",
+    "wezterm",
+    "wezterm-gui",
+    "konsole",
+    "gnome-terminal",
+    "gnome-terminal-server",
+    "kgx",
+    "xfce4-terminal",
+    "tilix",
+    "terminator",
+    "urxvt",
+    "rxvt",
+    "st",
+    "sakura",
+    "qterminal",
+    "lxterminal",
+    "mate-terminal",
+    "ghostty",
+}
+APP_TASK_LABELS = {
+    "new-window": ("New Window", "Open a new window"),
+    "new-tab": ("New Tab", "Open a new tab"),
+    "new-private-window": ("New Private Window", "Open a new private window"),
+    "new-incognito-window": ("New Incognito Window", "Open a new incognito window"),
+    "new-document": ("New Document", "Open a new document"),
+    "new-workspace": ("New Workspace", "Open a new workspace"),
+}
+
+
+def _identity_tokens(client: Any, entry: DesktopEntry | None) -> set[str]:
+    tokens: set[str] = set()
+    if isinstance(client, dict):
+        appid = str(client.get("appid") or "").strip().casefold()
+        if appid:
+            tokens.add(appid)
+    if entry is not None:
+        desktop_id = str(getattr(entry, "id", "") or "").strip().casefold()
+        if desktop_id:
+            tokens.add(desktop_id)
+            tokens.add(desktop_id.removesuffix(".desktop"))
+        exec_line = str(getattr(entry, "exec", "") or "")
+        executable = executable_basename(exec_line).casefold()
+        if executable:
+            tokens.add(executable)
+        wm_class = str(getattr(entry, "startup_wm_class", "") or "").strip().casefold()
+        if wm_class:
+            tokens.add(wm_class)
+    return {token for token in tokens if token}
+
+
+def browser_family(client: Any, entry: DesktopEntry | None = None) -> str | None:
+    tokens = _identity_tokens(client, entry)
+    if tokens & CHROMIUM_BROWSER_NAMES:
+        return "chromium"
+    if tokens & FIREFOX_BROWSER_NAMES:
+        return "firefox"
+    for token in tokens:
+        if token.startswith(
+            (
+                "chromium",
+                "google-chrome",
+                "brave",
+                "thorium",
+                "microsoft-edge",
+                "vivaldi",
+                "opera",
+            )
+        ):
+            return "chromium"
+        if token.startswith(("floorp", "firefox", "librewolf", "waterfox", "zen", "mullvad")):
+            return "firefox"
+    return None
+
+
+def is_terminal_app(client: Any, entry: DesktopEntry | None = None) -> bool:
+    tokens = _identity_tokens(client, entry)
+    return bool(tokens & TERMINAL_NAMES)
+
+
+def _canonical_task(action_id: str, action_name: str = "") -> str | None:
+    raw_id = str(action_id or "").strip().casefold()
+    normalized = re.sub(r"[^a-z0-9]", "", raw_id)
+    name = str(action_name or "").strip().casefold()
+    if normalized in ("newwindow", "newemptywindow", "newblankwindow"):
+        return "new-window"
+    if normalized in ("newtab", "newtabwindow"):
+        return "new-tab"
+    if normalized in (
+        "newprivatewindow",
+        "privatewindow",
+        "newprivatebrowsingwindow",
+    ):
+        return "new-private-window"
+    if normalized in ("newincognitowindow", "incognitowindow"):
+        return "new-incognito-window"
+    if normalized == "newdocument":
+        return "new-document"
+    if normalized in ("newworkspace", "newproject"):
+        return "new-workspace"
+    if "new window" in name or "new empty window" in name:
+        return "new-window"
+    if "new tab" in name:
+        return "new-tab"
+    if "incognito" in name and "window" in name:
+        return "new-incognito-window"
+    if "private" in name and "window" in name:
+        return "new-private-window"
+    if "new document" in name:
+        return "new-document"
+    return None
+
+
+def _desktop_task_specs(entry: DesktopEntry | None) -> list[dict]:
+    specs: list[dict] = []
+    if entry is None:
+        return specs
+    seen: set[str] = set()
+    for action in getattr(entry, "actions", ()) or ():
+        action_id = str(getattr(action, "id", "") or "").strip()
+        action_name = str(getattr(action, "name", "") or "")
+        if not action_id:
+            continue
+        task = _canonical_task(action_id, action_name)
+        if task is None or task in seen:
+            continue
+        seen.add(task)
+        label, tooltip = APP_TASK_LABELS.get(task, (action_name or action_id, action_name or action_id))
+        if "incognito" in action_name.casefold() and task == "new-private-window":
+            label = "New Incognito Window"
+            tooltip = "Open a new incognito window"
+        specs.append(
+            {
+                "task": task,
+                "label": label,
+                "tooltip": tooltip,
+                "action": "app-task",
+                "argument": f"desktop:{action_id}",
+            }
+        )
+    return specs
+
+
+def app_context_tasks(client: dict, entry: DesktopEntry | None = None) -> list[dict]:
+    """Build app-specific context-menu tasks (new window/tab/private/etc.)."""
+    if not isinstance(client, dict):
+        return []
+    desktop_specs = _desktop_task_specs(entry)
+    by_task = {spec["task"]: spec for spec in desktop_specs}
+    family = browser_family(client, entry)
+    terminal = is_terminal_app(client, entry)
+    result: list[dict] = []
+    used_arguments: set[str] = set()
+
+    def add_builtin(task: str, label: str | None = None, tooltip: str | None = None) -> None:
+        default_label, default_tooltip = APP_TASK_LABELS[task]
+        spec = {
+            "task": task,
+            "label": label or default_label,
+            "tooltip": tooltip or default_tooltip,
+            "action": "app-task",
+            "argument": f"builtin:{task}",
+        }
+        if spec["argument"] not in used_arguments:
+            used_arguments.add(spec["argument"])
+            result.append(spec)
+
+    def add_spec(spec: dict, *, label: str | None = None, tooltip: str | None = None) -> None:
+        item = dict(spec)
+        if label:
+            item["label"] = label
+        if tooltip:
+            item["tooltip"] = tooltip
+        if item["argument"] not in used_arguments:
+            used_arguments.add(item["argument"])
+            result.append(item)
+
+    if family:
+        if "new-window" in by_task:
+            add_spec(by_task["new-window"])
+        else:
+            add_builtin("new-window")
+        if "new-tab" in by_task:
+            add_spec(by_task["new-tab"])
+        else:
+            add_builtin("new-tab")
+        private_spec = by_task.get("new-private-window") or by_task.get("new-incognito-window")
+        if family == "chromium":
+            private_label = "New Incognito Window"
+            private_tooltip = "Open a new incognito window"
+        else:
+            private_label = "New Private Window"
+            private_tooltip = "Open a new private window"
+        if private_spec is not None:
+            add_spec(
+                private_spec,
+                label=private_label,
+                tooltip=private_tooltip,
+            )
+        else:
+            add_builtin(
+                "new-private-window",
+                label=private_label,
+                tooltip=private_tooltip,
+            )
+    elif terminal:
+        if "new-window" in by_task:
+            add_spec(by_task["new-window"])
+        else:
+            add_builtin("new-window")
+
+    for task in (
+        "new-window",
+        "new-tab",
+        "new-private-window",
+        "new-incognito-window",
+        "new-document",
+        "new-workspace",
+    ):
+        spec = by_task.get(task)
+        if spec is not None and spec["argument"] not in used_arguments:
+            add_spec(spec)
+    return result
+
+
+def app_task_argv(
+    client: dict,
+    entry: DesktopEntry | None,
+    argument: str,
+) -> list[str]:
+    """Resolve a context-menu app task argument to an argv list."""
+    if not isinstance(argument, str):
+        return []
+    if argument.startswith("desktop:"):
+        action_id = argument.split(":", 1)[1]
+        if entry is not None:
+            for action in getattr(entry, "actions", ()) or ():
+                if str(getattr(action, "id", "")) == action_id:
+                    return desktop_exec_argv(str(getattr(action, "exec", "") or ""))
+        return []
+    if not argument.startswith("builtin:"):
+        return []
+    task = argument.split(":", 1)[1]
+    base: list[str] = []
+    if entry is not None:
+        base = desktop_exec_argv(str(getattr(entry, "exec", "") or ""))
+    if not base:
+        appid = str(client.get("appid") or "").strip() if isinstance(client, dict) else ""
+        if not appid:
+            return []
+        base = [appid]
+    family = browser_family(client, entry)
+    if task == "new-window":
+        if family:
+            return [*base, "--new-window"]
+        if is_terminal_app(client, entry):
+            return base
+        return []
+    if task == "new-tab":
+        if family:
+            return [*base, "--new-tab"]
+        return []
+    if task == "new-private-window":
+        if family == "firefox":
+            return [*base, "--private-window"]
+        if family == "chromium":
+            return [*base, "--incognito"]
+        return []
+    return []
 
 
 CLIENT_STATE_MENU = (
@@ -259,6 +668,26 @@ CLIENT_ACTION_MENU = (
 
 def client_context_menu_sections(data: dict) -> list[dict]:
     """Build vertical GTK menu sections and submenus from a client snapshot."""
+    sections: list[dict] = []
+    task_sections: list[dict] = []
+    for task in data.get("app_tasks") or []:
+        if not isinstance(task, dict):
+            continue
+        label = str(task.get("label") or "").strip()
+        if not label:
+            continue
+        task_sections.append(
+            {
+                "label": label,
+                "tooltip": str(task.get("tooltip") or label),
+                "action": "app-task",
+                "argument": str(task.get("argument") or ""),
+            }
+        )
+    if task_sections:
+        sections.extend(task_sections)
+        sections.append({"separator": True})
+
     state_items: list[dict] = []
     for entry in CLIENT_STATE_MENU:
         if entry is None:
@@ -274,13 +703,13 @@ def client_context_menu_sections(data: dict) -> list[dict]:
                 "argument": "",
             }
         )
-    sections: list[dict] = [
+    sections.append(
         {
             "label": "Window State",
             "submenu": "window-state",
             "items": state_items,
         }
-    ]
+    )
 
     tag_items: list[dict] = []
     for tag in data.get("tags") or []:
@@ -421,6 +850,43 @@ def client_window_id(client: Any) -> int | None:
     return number
 
 
+def merge_preview_clients(
+    existing: Iterable[Any], windows: Iterable[Any]
+) -> list[dict]:
+    """Merge a refreshed window list into open preview cards in place.
+
+    Cards for windows that remain open keep their current order so closing
+    one preview never reshuffles the others; removed windows are dropped and
+    newly opened ones are appended.
+    """
+    by_id: dict[int, dict] = {}
+    ordered_new: list[dict] = []
+    for window in windows or []:
+        if not isinstance(window, dict):
+            continue
+        cid = client_window_id(window)
+        if not isinstance(cid, int) or cid in by_id:
+            continue
+        copy = dict(window)
+        by_id[cid] = copy
+        ordered_new.append(copy)
+    result: list[dict] = []
+    seen: set[int] = set()
+    for old in existing or []:
+        if not isinstance(old, dict):
+            continue
+        cid = client_window_id(old)
+        if isinstance(cid, int) and cid in by_id and cid not in seen:
+            result.append(by_id[cid])
+            seen.add(cid)
+    for window in ordered_new:
+        cid = client_window_id(window)
+        if isinstance(cid, int) and cid not in seen:
+            result.append(window)
+            seen.add(cid)
+    return result
+
+
 def client_group_key(client: Any) -> tuple:
     """Group a window into a macOS-like dock app icon."""
     if not isinstance(client, dict):
@@ -516,6 +982,9 @@ def dock_item_identity(item: Any) -> tuple:
         pin_source = item.get("pin_source_index")
         if isinstance(pin_source, int) and not isinstance(pin_source, bool):
             return ("pin", pin_source)
+        appid = str(item.get("appid") or "").strip().casefold()
+        if appid:
+            return ("client-app", appid)
         return ("client", item.get("client_id"))
     source = item.get("source_index")
     if isinstance(source, int) and not isinstance(source, bool):

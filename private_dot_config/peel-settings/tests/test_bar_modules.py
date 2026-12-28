@@ -6,9 +6,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from peelbar import data
-from peelgen import dock_clients, modules
+from peelgen import dock_clients, dock_entries, modules
 from peelgen.generators.bar_gtk import bar_style
 from peelgen.generators.dock import dock_config, dock_theme
 from tests.support import minimal_settings
@@ -81,16 +82,23 @@ class BarModuleLayoutTests(unittest.TestCase):
             self.assertNotIn("clients", layout["left"])
             self.assertEqual(layout["left"][0], "workspaces")
 
-    def test_gtk_style_uses_label_free_circle_tags(self) -> None:
+    def test_gtk_style_restores_eww_numeric_tags(self) -> None:
         style = bar_style(minimal_settings())
+        self.assertIn(".peel-tags", style)
         self.assertIn("button.peel-tag", style)
-        self.assertIn("border-radius: 999px", style)
-        self.assertIn("button.peel-tag.empty", style)
+        self.assertIn("border: 4px double transparent", style)
+        self.assertIn("padding: 0 7px", style)
+        self.assertIn(".peel-tag-index", style)
         self.assertIn("button.peel-tag.occupied", style)
         self.assertIn("button.peel-tag.active", style)
         self.assertIn("button.peel-tag.urgent", style)
-        # The circle tags should not reserve a fixed numeric label width.
-        self.assertNotIn("button.peel-tag {\n  min-width: 14px", style)
+        self.assertIn("button.peel-tag:hover", style)
+        tag_block = style.split("button.peel-tag {", 1)[1].split(
+            ".peel-tag-index", 1
+        )[0]
+        # Workspace tags use the eww double-border chip, not circular dots.
+        self.assertNotIn("border-radius: 999px", tag_block)
+        self.assertIn("border-radius: 8px", tag_block)
 
     def test_dock_config_carries_active_clients_switch(self) -> None:
         settings = minimal_settings()
@@ -233,20 +241,30 @@ class DockClientLogicTests(unittest.TestCase):
             monitor_names=["HDMI-A-1", "eDP-1"],
         )
         sections = dock_clients.client_context_menu_sections(data)
-        labels = [section.get("label") for section in sections if not section.get("separator")]
+        labels = [
+            section.get("label")
+            for section in sections
+            if not section.get("separator") and not section.get("submenu")
+        ]
         self.assertEqual(
             labels,
             [
-                "Window State",
-                "Move to Tag",
-                "Move to Monitor",
+                "New Window",
                 "Copy Window Title",
                 "Close Window",
                 "Force Kill Window",
             ],
         )
-        self.assertTrue(sections[3].get("separator"))
-        state = sections[0]
+        self.assertTrue(sections[0].get("separator") is None)
+        self.assertEqual(sections[0]["action"], "app-task")
+        self.assertEqual(sections[0]["argument"], "builtin:new-window")
+        self.assertTrue(sections[1].get("separator"))
+        by_label = {
+            section.get("label"): section
+            for section in sections
+            if section.get("label")
+        }
+        state = by_label["Window State"]
         self.assertEqual(state["submenu"], "window-state")
         state_by_label = {
             item["label"]: item for item in state["items"] if not item.get("separator")
@@ -254,13 +272,13 @@ class DockClientLogicTests(unittest.TestCase):
         self.assertTrue(state_by_label["Maximize"]["active"])
         self.assertTrue(state_by_label["Floating"]["active"])
         self.assertFalse(state_by_label["Global"]["active"])
-        tags = sections[1]
+        tags = by_label["Move to Tag"]
         self.assertEqual(tags["submenu"], "move-tag")
         self.assertEqual(
             [(item["label"], item["active"]) for item in tags["items"]],
             [("Tag 1", False), ("Tag 2", True), ("Tag 3", False)],
         )
-        monitors = sections[2]
+        monitors = by_label["Move to Monitor"]
         self.assertEqual(monitors["submenu"], "move-monitor")
         self.assertEqual(
             [(item["label"], item["active"]) for item in monitors["items"]],
@@ -277,6 +295,228 @@ class DockClientLogicTests(unittest.TestCase):
         self.assertNotIn(
             "Move to Monitor",
             [section.get("label") for section in single_monitor],
+        )
+
+    def test_client_context_menu_adds_app_specific_window_and_tab_tasks(self) -> None:
+        floorp_entry = dock_entries.DesktopEntry(
+            id="floorp.desktop",
+            path=Path("/usr/share/applications/floorp.desktop"),
+            name="Floorp",
+            icon="floorp",
+            exec="floorp %u",
+            terminal=False,
+            startup_wm_class="floorp",
+            no_display=False,
+            actions=(
+                dock_entries.DesktopAction(
+                    id="new-window",
+                    name="Open a New Window",
+                    exec="floorp --new-window %u",
+                ),
+                dock_entries.DesktopAction(
+                    id="new-private-window",
+                    name="Open a New Private Window",
+                    exec="floorp --private-window %u",
+                ),
+            ),
+        )
+        floorp = self._client(20, "eDP-1", [1], appid="floorp", title="Floorp")
+        data = dock_clients.client_context_data(
+            floorp,
+            icon="floorp",
+            tag_indices=(1,),
+            monitor_names=["eDP-1"],
+            entry=floorp_entry,
+        )
+        tasks = data["app_tasks"]
+        self.assertEqual(
+            [task["label"] for task in tasks],
+            ["New Window", "New Tab", "New Private Window"],
+        )
+        self.assertEqual(
+            [task["argument"] for task in tasks],
+            [
+                "desktop:new-window",
+                "builtin:new-tab",
+                "desktop:new-private-window",
+            ],
+        )
+        self.assertEqual(
+            dock_clients.app_task_argv(
+                floorp, floorp_entry, "desktop:new-window"
+            ),
+            ["floorp", "--new-window"],
+        )
+        self.assertEqual(
+            dock_clients.app_task_argv(floorp, floorp_entry, "builtin:new-tab"),
+            ["floorp", "--new-tab"],
+        )
+        self.assertEqual(
+            dock_clients.app_task_argv(
+                floorp, floorp_entry, "desktop:new-private-window"
+            ),
+            ["floorp", "--private-window"],
+        )
+        sections = dock_clients.client_context_menu_sections(data)
+        self.assertEqual(
+            [section.get("label") for section in sections[:3]],
+            ["New Window", "New Tab", "New Private Window"],
+        )
+
+        chromium = self._client(21, "eDP-1", [1], appid="chromium", title="Chrome")
+        chromium_entry = dock_entries.DesktopEntry(
+            id="chromium.desktop",
+            path=Path("/usr/share/applications/chromium.desktop"),
+            name="Chromium",
+            icon="chromium",
+            exec="/usr/bin/chromium %U",
+            terminal=False,
+            startup_wm_class="chromium",
+            no_display=False,
+        )
+        chromium_data = dock_clients.client_context_data(
+            chromium,
+            icon="chromium",
+            tag_indices=(1,),
+            monitor_names=["eDP-1"],
+            entry=chromium_entry,
+        )
+        self.assertEqual(
+            [task["label"] for task in chromium_data["app_tasks"]],
+            ["New Window", "New Tab", "New Incognito Window"],
+        )
+        self.assertEqual(
+            dock_clients.app_task_argv(
+                chromium, chromium_entry, "builtin:new-private-window"
+            ),
+            ["/usr/bin/chromium", "--incognito"],
+        )
+
+        nautilus_entry = dock_entries.DesktopEntry(
+            id="org.gnome.Nautilus.desktop",
+            path=Path("/usr/share/applications/org.gnome.Nautilus.desktop"),
+            name="Files",
+            icon="system-file-manager",
+            exec="nautilus --new-window %U",
+            terminal=False,
+            startup_wm_class="org.gnome.Nautilus",
+            no_display=False,
+            actions=(
+                dock_entries.DesktopAction(
+                    id="new-window",
+                    name="New Window",
+                    exec="nautilus --new-window",
+                ),
+            ),
+        )
+        nautilus = self._client(
+            22, "eDP-1", [1], appid="org.gnome.Nautilus", title="Home"
+        )
+        nautilus_data = dock_clients.client_context_data(
+            nautilus,
+            icon="system-file-manager",
+            tag_indices=(1,),
+            monitor_names=["eDP-1"],
+            entry=nautilus_entry,
+        )
+        self.assertEqual(
+            [task["label"] for task in nautilus_data["app_tasks"]],
+            ["New Window"],
+        )
+        self.assertEqual(
+            dock_clients.app_task_argv(
+                nautilus, nautilus_entry, "desktop:new-window"
+            ),
+            ["nautilus", "--new-window"],
+        )
+
+    def test_desktop_entry_parses_actions_and_exec_field_codes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            apps = Path(tmp) / "applications"
+            apps.mkdir()
+            (apps / "demo.desktop").write_text(
+                "\n".join(
+                    [
+                        "[Desktop Entry]",
+                        "Type=Application",
+                        "Name=Demo",
+                        "Exec=demo %U %%done",
+                        "Actions=new-window;new-tab;",
+                        "",
+                        "[Desktop Action new-window]",
+                        "Name=New Window",
+                        "Exec=demo --new-window %u",
+                        "",
+                        "[Desktop Action new-tab]",
+                        "Name=New Tab",
+                        "Exec=demo --new-tab %u",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.object(
+                dock_entries, "application_dirs", return_value=[apps]
+            ):
+                entries = dock_entries.desktop_entries()
+            entry = entries["demo.desktop"]
+            self.assertEqual(
+                [(action.id, action.name) for action in entry.actions],
+                [("new-window", "New Window"), ("new-tab", "New Tab")],
+            )
+            self.assertEqual(
+                dock_entries.desktop_exec_argv(entry.exec),
+                ["demo", "%done"],
+            )
+            self.assertEqual(
+                dock_entries.desktop_exec_argv(entry.actions[0].exec),
+                ["demo", "--new-window"],
+            )
+
+    def test_pair_monitor_names_tolerates_scaled_geometry(self) -> None:
+        monitors = {
+            "HDMI-A-1": {"x": 0, "y": 0, "width": 1920, "height": 1080},
+            "eDP-1": {"x": 1920, "y": 0, "width": 1599, "height": 899},
+        }
+        paired = dock_clients.pair_monitor_names(
+            [(0, 0, 1920, 1080), (1920, 0, 1600, 900)], monitors
+        )
+        self.assertEqual(paired, ["HDMI-A-1", "eDP-1"])
+        swapped = dock_clients.pair_monitor_names(
+            [(1920, 0, 1600, 900), (0, 0, 1920, 1080)], monitors
+        )
+        self.assertEqual(swapped, ["eDP-1", "HDMI-A-1"])
+        self.assertEqual(
+            dock_clients.pair_monitor_names([(10, 10, 800, 600)], {}),
+            [None],
+        )
+
+    def test_unpinned_client_identity_and_preview_merge_stay_stable(self) -> None:
+        first = {"type": "client", "client_id": 1, "appid": "floorp"}
+        replacement = {"type": "client", "client_id": 3, "appid": "floorp"}
+        self.assertEqual(
+            dock_clients.dock_item_identity(first),
+            dock_clients.dock_item_identity(replacement),
+        )
+        existing = [
+            {"client_id": 1, "appid": "floorp", "title": "A"},
+            {"client_id": 2, "appid": "floorp", "title": "B"},
+            {"client_id": 3, "appid": "floorp", "title": "C"},
+        ]
+        refreshed = [
+            {"client_id": 3, "appid": "floorp", "title": "C2"},
+            {"client_id": 2, "appid": "floorp", "title": "B2"},
+            {"client_id": 4, "appid": "floorp", "title": "D"},
+        ]
+        merged = dock_clients.merge_preview_clients(existing, refreshed)
+        # Closed window 1 drops out, remaining cards keep their order and
+        # metadata updates, and new window 4 is appended.
+        self.assertEqual(
+            [(window["client_id"], window["title"]) for window in merged],
+            [(2, "B2"), (3, "C2"), (4, "D")],
+        )
+        self.assertEqual(
+            dock_clients.merge_preview_clients(existing, []),
+            [],
         )
 
     def test_client_action_mapping(self) -> None:

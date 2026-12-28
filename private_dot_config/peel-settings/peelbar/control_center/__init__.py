@@ -61,6 +61,11 @@ class ControlCenter(
         self.page = PAGE_HOME
         self.panel_box: Gtk.Box | None = None
         self.panel_signature: tuple | None = None
+        self.mpris_slot: Gtk.Box | None = None
+        self._mpris_signature: tuple | None = None
+        self._mpris_refs: dict | None = None
+        self._hero_time_label: Gtk.Label | None = None
+        self._hero_date_label: Gtk.Label | None = None
         self.last_action = 0.0
         self._pending: dict[str, int] = {}
         self._pending_values: dict[str, object] = {}

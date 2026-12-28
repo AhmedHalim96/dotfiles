@@ -16,7 +16,11 @@ except (ImportError, ValueError):
     GioUnix = None
 
 from peelgen.common import DEFAULT_SETTINGS, atomic_write
-from peelgen.dock_clients import client_action_function, update_dock_pins
+from peelgen.dock_clients import (
+    app_task_argv,
+    client_action_function,
+    update_dock_pins,
+)
 from peelgen.dock_entries import DesktopEntry, entry_match_keys, find_desktop_entry
 from peelgen.generators.dock import dock_config
 from peelgen.schema.sanitize import sanitize
@@ -165,8 +169,10 @@ class ActionsMixin:
             return False
         return result.returncode == 0
 
-    def launch_command(self, command: str) -> None:
-        argv = ["/bin/sh", "-c", command]
+    def launch_argv(self, argv: list[str]) -> None:
+        """Launch an argv detached from the dock's service cgroup."""
+        if not isinstance(argv, list) or not argv:
+            return
         runner = shutil.which("systemd-run")
         if runner:
             try:
@@ -187,7 +193,7 @@ class ActionsMixin:
                 )
                 return
             except OSError as exc:
-                log(f"systemd-run scope failed for custom command: {exc}")
+                log(f"systemd-run scope failed for command: {exc}")
         try:
             subprocess.Popen(
                 argv,
@@ -197,7 +203,10 @@ class ActionsMixin:
                 start_new_session=True,
             )
         except OSError as exc:
-            log(f"custom command failed to start: {exc}")
+            log(f"command failed to start: {exc}")
+
+    def launch_command(self, command: str) -> None:
+        self.launch_argv(["/bin/sh", "-c", command])
 
     def launch_entry(self, entry: DesktopEntry) -> None:
         gio = shutil.which("gio")
@@ -424,6 +433,13 @@ class ActionsMixin:
                 self.restore_or_focus_client(client)
             else:
                 self.mmsg_dispatch("minimized", client_id)
+            return
+        if action == "app-task":
+            desktop_id = self.desktop_id_for_client(client)
+            entry = self.entries.get(desktop_id) if desktop_id else None
+            argv = app_task_argv(client, entry, argument)
+            if argv:
+                self.launch_argv(argv)
             return
         function = client_action_function(action)
         if function:

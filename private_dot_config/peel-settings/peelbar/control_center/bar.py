@@ -19,6 +19,8 @@ class ControlCenterBarMixin:
         button.add_css_class("peel-pill")
         button.add_css_class("peel-cc-bar")
         button.set_focus_on_click(False)
+        button.set_valign(Gtk.Align.CENTER)
+        button.set_halign(Gtk.Align.CENTER)
         button.set_tooltip_text("Quick Settings")
 
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)

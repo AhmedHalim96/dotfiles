@@ -12,6 +12,7 @@ from gi.repository import Gdk, GLib
 from peelgen.dock_clients import (
     compose_dock_items,
     current_tag_clients,
+    pair_monitor_names,
     parse_all_tags,
     refresh_remembered_tags,
     remember_minimized_guesses,
@@ -394,11 +395,40 @@ class MangoMixin:
             return
         self.monitor_check_id = GLib.idle_add(self.monitor_check)
 
+    def schedule_monitor_retry(self, delay_ms: int = 1000) -> None:
+        if not self.running:
+            return
+        if getattr(self, "monitor_retry_id", None) is not None:
+            return
+        self.monitor_retry_id = GLib.timeout_add(
+            max(100, int(delay_ms)), self._monitor_retry_timeout
+        )
+
+    def _monitor_retry_timeout(self) -> bool:
+        self.monitor_retry_id = None
+        if not self.running:
+            return False
+        self.monitor_check()
+        return False
+
+    def cancel_monitor_retry(self) -> None:
+        retry_id = getattr(self, "monitor_retry_id", None)
+        if retry_id is not None:
+            try:
+                GLib.source_remove(retry_id)
+            except Exception:
+                pass
+            self.monitor_retry_id = None
+
     def monitor_check(self) -> bool:
         self.monitor_check_id = None
         if not self.running or not self.ready:
             return False
         self.sync_panels()
+        if self.panels:
+            self.cancel_monitor_retry()
+        else:
+            self.schedule_monitor_retry()
         return False
 
     def monitor_entries(self) -> list[tuple[object, str | None, int]]:
@@ -409,49 +439,19 @@ class MangoMixin:
             return []
         count = self.display.get_n_monitors()
         gdk_monitors = [self.display.get_monitor(index) for index in range(count)]
-        entries: list[tuple[object, str | None, int]] = []
-        used: set[str] = set()
-        for index, monitor in enumerate(gdk_monitors):
+        if not gdk_monitors:
+            return []
+        geometries: list[tuple[int, int, int, int]] = []
+        for monitor in gdk_monitors:
             geometry = monitor.get_geometry()
-            match = None
-            for name, source in self.monitors.items():
-                if name in used or not isinstance(source, dict):
-                    continue
-                try:
-                    want = (
-                        int(source.get("x", 0)),
-                        int(source.get("y", 0)),
-                        int(source.get("width", 0)),
-                        int(source.get("height", 0)),
-                    )
-                except (TypeError, ValueError):
-                    continue
-                if (
-                    geometry.x,
-                    geometry.y,
-                    geometry.width,
-                    geometry.height,
-                ) == want:
-                    match = name
-                    break
-            if match is None:
-                for name, source in self.monitors.items():
-                    if name in used or not isinstance(source, dict):
-                        continue
-                    try:
-                        want = (
-                            int(source.get("width", 0)),
-                            int(source.get("height", 0)),
-                        )
-                    except (TypeError, ValueError):
-                        continue
-                    if (geometry.width, geometry.height) == want:
-                        match = name
-                        break
-            if match is not None:
-                used.add(match)
-            entries.append((monitor, match, index))
-        return entries
+            geometries.append(
+                (geometry.x, geometry.y, geometry.width, geometry.height)
+            )
+        names = pair_monitor_names(geometries, self.monitors)
+        return [
+            (monitor, names[index] if index < len(names) else None, index)
+            for index, monitor in enumerate(gdk_monitors)
+        ]
 
     def resolve_monitors(self) -> list[tuple[object, tuple]]:
         """Return (Gdk.Monitor, panel key) pairs for the current dock mode."""
@@ -480,35 +480,19 @@ class MangoMixin:
                 chosen = next((item for item in entries if item[1] == target), None)
                 source = self.monitors.get(target)
                 if chosen is None and isinstance(source, dict):
-                    try:
-                        want = (
-                            int(source.get("x", 0)),
-                            int(source.get("y", 0)),
-                            int(source.get("width", 0)),
-                            int(source.get("height", 0)),
+                    geometries = []
+                    for item in entries:
+                        geometry = item[0].get_geometry()
+                        geometries.append(
+                            (geometry.x, geometry.y, geometry.width, geometry.height)
                         )
-                    except (TypeError, ValueError):
-                        want = None
-                    if want is not None:
-                        for item in entries:
-                            geometry = item[0].get_geometry()
-                            if (
-                                geometry.x,
-                                geometry.y,
-                                geometry.width,
-                                geometry.height,
-                            ) == want:
-                                chosen = item
-                                break
-                        if chosen is None:
-                            for item in entries:
-                                geometry = item[0].get_geometry()
-                                if (geometry.width, geometry.height) == (
-                                    want[2],
-                                    want[3],
-                                ):
-                                    chosen = item
-                                    break
+                    matched = pair_monitor_names(
+                        geometries, {target: source}
+                    )
+                    for item, matched_name in zip(entries, matched):
+                        if matched_name == target:
+                            chosen = item
+                            break
             if chosen is None:
                 primary = self.display.get_primary_monitor() if self.display else None
                 chosen = next(

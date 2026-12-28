@@ -18,9 +18,7 @@ class ControlCenterSoundPageMixin:
                 str(audio.get("active_sink") or "Unknown"),
             )
         )
-        mpris = self._mpris_card()
-        if mpris is not None:
-            box.append(mpris)
+        box.append(self._mpris_slot())
 
         slider = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         slider.add_css_class("peel-cc-slider-block")

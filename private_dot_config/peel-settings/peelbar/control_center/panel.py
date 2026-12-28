@@ -30,6 +30,8 @@ class ControlCenterPanelMixin:
         if now - self.last_action < 0.8:
             self._defer("render", 900, self._render_after_action)
             return
+        self._apply_clock()
+        self._apply_mpris_slot()
         self._render_panel()
 
     def _render_after_action(self) -> None:
@@ -38,7 +40,9 @@ class ControlCenterPanelMixin:
         if time.monotonic() - self.last_action < 0.5:
             self._defer("render", 600, self._render_after_action)
             return
-        self._render_panel(force=True)
+        self._apply_clock()
+        self._apply_mpris_slot()
+        self._render_panel()
 
     def toggle(self, monitor_name: str, anchor: Gtk.Widget) -> None:
         if self.app.popups.is_open_for("control_center", monitor_name):
@@ -89,6 +93,11 @@ class ControlCenterPanelMixin:
         self.page = PAGE_HOME
         self.panel_box = None
         self.panel_signature = None
+        self.mpris_slot = None
+        self._mpris_signature = None
+        self._mpris_refs = None
+        self._hero_time_label = None
+        self._hero_date_label = None
         self.app.status_monitor.set_detailed(False)
 
     def cancel_pending(self) -> None:
@@ -132,13 +141,61 @@ class ControlCenterPanelMixin:
             self.app.status_monitor.refresh()
         self._render_panel(force=True)
 
+    def _page_state(self) -> dict:
+        state = self.state or {}
+        if self.page == PAGE_HOME:
+            def subset(key: str, fields: tuple[str, ...]) -> dict:
+                value = state.get(key) or {}
+                return {field: value.get(field) for field in fields}
+
+            return {
+                "wifi": subset(
+                    "wifi", ("enabled", "connected", "ssid", "signal", "icon")
+                ),
+                "bluetooth": subset(
+                    "bluetooth",
+                    (
+                        "enabled",
+                        "connected",
+                        "discovering",
+                        "connected_name",
+                        "icon",
+                    ),
+                ),
+                "audio": subset(
+                    "audio", ("volume", "is_muted", "active_sink", "icon")
+                ),
+                "brightness": subset("brightness", ("pct", "icon")),
+                "battery": subset("battery", ("capacity", "state", "icon")),
+                "profile": subset("profile", ("active", "icon")),
+                "swaync": subset(
+                    "swaync", ("icon", "count", "dnd", "tooltip")
+                ),
+            }
+        if self.page == PAGE_WIFI:
+            return {"wifi": state.get("wifi")}
+        if self.page == PAGE_BLUETOOTH:
+            return {"bluetooth": state.get("bluetooth")}
+        if self.page == PAGE_SOUND:
+            return {"audio": state.get("audio")}
+        if self.page == PAGE_BRIGHTNESS:
+            return {"brightness": state.get("brightness")}
+        if self.page == PAGE_BATTERY:
+            return {
+                "battery": state.get("battery"),
+                "profile": state.get("profile"),
+            }
+        if self.page == PAGE_NOTIFICATIONS:
+            return {"swaync": state.get("swaync")}
+        return {}
+
     def _signature(self) -> tuple:
+        page_state = self._page_state()
         try:
-            payload = json.dumps(self.state, sort_keys=True, default=str)
+            payload = json.dumps(page_state, sort_keys=True, default=str)
         except (TypeError, ValueError):
-            payload = repr(self.state)
-        minute = time.strftime("%H:%M") if self.page == PAGE_HOME else ""
-        return (self.page, minute, payload)
+            payload = repr(page_state)
+        return (self.page, payload)
 
     def _render_panel(self, *, force: bool = False) -> None:
         if not self.active or self.panel_box is None:
@@ -147,6 +204,11 @@ class ControlCenterPanelMixin:
         if not force and signature == self.panel_signature:
             return
         self.panel_signature = signature
+        self.mpris_slot = None
+        self._mpris_signature = None
+        self._mpris_refs = None
+        self._hero_time_label = None
+        self._hero_date_label = None
         self._clear_box(self.panel_box)
         self.panel_box.append(self._build_page())
 

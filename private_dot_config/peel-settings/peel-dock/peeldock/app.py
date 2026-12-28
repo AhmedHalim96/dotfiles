@@ -83,6 +83,7 @@ class PeelDock(
 
         self.display = None
         self.monitor_check_id = None
+        self.monitor_retry_id = None
         self.panels: dict[tuple, DockPanel] = {}
 
         self.stop_event = threading.Event()
