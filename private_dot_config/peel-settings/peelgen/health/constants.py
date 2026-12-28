@@ -83,6 +83,7 @@ _OUTPUT_LABELS = {
     "bar_gtk_config": "GTK bar config",
     "bar_gtk_style": "GTK bar style",
     "bar_service": "GTK bar service",
+    "notify_service": "Notification service",
     "mango": "Mango config",
     "mango_displays": "Mango displays config",
     "kitty": "kitty theme",

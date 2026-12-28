@@ -104,7 +104,7 @@ class BarRuntimeTests(unittest.TestCase):
         dirs = env.target_dirs()
         self.assertEqual(
             [unit.name for unit in health._expected_units(env.load_settings(), dirs)],
-            ["peel-bar.service"],
+            ["peel-bar.service", "peel-notify.service"],
         )
         state = env.systemctl_state()
         state["units"]["peel-bar.service"].update(

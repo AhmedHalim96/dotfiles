@@ -34,6 +34,18 @@ class ControlCenterPanelMixin:
         self._apply_mpris_slot()
         self._render_panel()
 
+    def apply_notification_status(self, status: dict) -> None:
+        """Apply an immediate snapshot pushed by the notification client."""
+        self.state["notifications"] = dict(status or {})
+        for entry in list(self.bar_widgets):
+            self._apply_bar_entry(entry, self.state)
+        if not self.active or self.panel_box is None:
+            return
+        self.panel_signature = None
+        self._apply_clock()
+        self._apply_mpris_slot()
+        self._render_panel(force=True)
+
     def _render_after_action(self) -> None:
         if not self.active:
             return
@@ -168,8 +180,8 @@ class ControlCenterPanelMixin:
                 "brightness": subset("brightness", ("pct", "icon")),
                 "battery": subset("battery", ("capacity", "state", "icon")),
                 "profile": subset("profile", ("active", "icon")),
-                "swaync": subset(
-                    "swaync", ("icon", "count", "dnd", "tooltip")
+                "notifications": subset(
+                    "notifications", ("icon", "count", "dnd", "tooltip")
                 ),
             }
         if self.page == PAGE_WIFI:
@@ -186,7 +198,7 @@ class ControlCenterPanelMixin:
                 "profile": state.get("profile"),
             }
         if self.page == PAGE_NOTIFICATIONS:
-            return {"swaync": state.get("swaync")}
+            return {"notifications": state.get("notifications")}
         return {}
 
     def _signature(self) -> tuple:

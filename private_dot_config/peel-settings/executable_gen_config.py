@@ -119,6 +119,7 @@ from peelgen.generators.kvantum import (  # noqa: F401
 )
 from peelgen.generators.limine import limine_keys  # noqa: F401
 from peelgen.generators.mango import mango_conf  # noqa: F401
+from peelgen.generators.notify import notify_service  # noqa: F401
 from peelgen.generators.neovim import (  # noqa: F401
     NEOVIM_LOADER,
     neovim_colorscheme,

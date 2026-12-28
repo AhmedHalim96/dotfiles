@@ -32,6 +32,14 @@ def _expected_units(settings: dict, dirs: TargetDirs) -> list[_ExpectedUnit]:
                 description="Hand-written unit that supervises eww and the bar",
             )
         ]
+    units.append(
+        _ExpectedUnit(
+            name="peel-notify.service",
+            unit_path=dirs.systemd_user / "peel-notify.service",
+            title="Notification daemon service",
+            description="Owns freedesktop notifications for the Peel bar",
+        )
+    )
     if settings["dock"]["enabled"]:
         units.append(
             _ExpectedUnit(
@@ -195,6 +203,7 @@ def _service_unit_check(
             "peel-dock.service",
             "peel-lock.service",
             "peel-bar.service",
+            "peel-notify.service",
         )
         fix_id = "fix_regenerate" if generated else None
         if unit.name == "peel-wallpaper.path":

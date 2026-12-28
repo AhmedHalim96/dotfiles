@@ -54,6 +54,7 @@ def desired_units(ctx: BootstrapContext) -> list[str]:
     add("chezmoi-sync.timer", local_unit("chezmoi-sync.timer"))
     add(bar_unit, local_unit(bar_unit))
     dock = bool((settings.get("dock") or {}).get("enabled", False))
+    add("peel-notify.service", local_unit("peel-notify.service"))
     add("peel-dock.service", dock and local_unit("peel-dock.service"))
     apps = settings.get("apps") or {}
     gtklock = bool((apps.get("gtklock") or {}).get("enabled", False))
@@ -65,7 +66,6 @@ def desired_units(ctx: BootstrapContext) -> list[str]:
         "peel-wallpaper.path",
         wallpaper and local_unit("peel-wallpaper.path"),
     )
-    add("swaync.service", dry or bool(ctx.runner.which("swaync")))
     add(
         "gallery-manager.service",
         local_unit("gallery-manager.service"),

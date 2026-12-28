@@ -188,7 +188,7 @@ class StatusParserTests(unittest.TestCase):
         state = status.empty_status()
         self.assertEqual(
             set(state),
-            {"wifi", "bluetooth", "audio", "brightness", "battery", "profile", "swaync", "mpris"},
+            {"wifi", "bluetooth", "audio", "brightness", "battery", "profile", "notifications", "mpris"},
         )
         self.assertEqual(state["profile"]["active"], "balanced")
         self.assertEqual(len(state["profile"]["profiles"]), 3)

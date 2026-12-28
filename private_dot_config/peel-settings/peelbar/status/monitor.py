@@ -6,12 +6,13 @@ import copy
 import threading
 
 from .audio import audio_icon, brightness_icon, read_audio, read_brightness
-from .battery import read_battery, read_power_profile, read_swaync
+from .battery import read_battery, read_power_profile
 from .bluetooth import _empty_bluetooth, read_bluetooth
 from .common import empty_mpris
 from .constants import PROFILE_ICONS, PROFILES
 from .mpris import read_mpris
 from .mpris_dbus import MprisWatcher
+from .notifications import read_notifications
 from .wifi import _empty_wifi, read_wifi
 
 
@@ -28,7 +29,7 @@ def collect_status(
         "brightness": read_brightness(),
         "battery": read_battery(),
         "profile": read_power_profile(),
-        "swaync": read_swaync(),
+        "notifications": read_notifications(),
         "mpris": (
             read_mpris(selected_player, fetch_art=fetch_art and detailed)
             if detailed and include_mpris
@@ -63,7 +64,7 @@ def empty_status() -> dict:
             "icon": PROFILE_ICONS["balanced"],
             "profiles": [dict(item) for item in PROFILES],
         },
-        "swaync": {
+        "notifications": {
             "icon": "",
             "count": 0,
             "dnd": False,

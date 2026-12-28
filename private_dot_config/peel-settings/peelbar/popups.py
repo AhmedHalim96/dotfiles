@@ -124,6 +124,9 @@ class PopupManager:
             self.close()
             return
         self.close()
+        notifications_ui = getattr(self.app, "notifications_ui", None)
+        if notifications_ui is not None and notifications_ui.drawer_open:
+            notifications_ui.close_drawer()
 
         bar_window = getattr(self.app, "monitor_windows", {}).get(monitor_name)
         if bar_window is None and getattr(self.app, "windows", None):

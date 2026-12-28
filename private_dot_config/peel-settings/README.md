@@ -24,6 +24,8 @@ generated fragments for every part of the desktop:
 ~/.config/gtklock/config.ini
 ~/.config/gtklock/style.css
 ~/.config/systemd/user/peel-lock.service
+~/.config/systemd/user/peel-bar.service
+~/.config/systemd/user/peel-notify.service
 ~/.config/peel-dock/config.json
 ~/.config/peel-dock/theme.css
 ~/.config/peel/config.toml
@@ -169,9 +171,11 @@ Stages performed:
    fixed-scope SDDM/Limine/systemd integration (warns if `sddm-astronaut-theme`
    is missing).
 9. **User services** — reloads systemd user units and enables the units that
-   exist. The bar unit follows `settings.json`: `eww-bar.service` for the
-   default eww runtime, `peel-bar.service` when `bar.runtime` is `gtk`; the GTK
-   bar remains optional and switching stays reversible.
+   exist. `peel-notify.service` is enabled as the notification daemon, and the
+   bar unit follows `settings.json`: `peel-bar.service` when `bar.runtime` is
+   `gtk` or `eww-bar.service` for the legacy eww runtime. `swaync.service` is
+   no longer installed or enabled by bootstrap; the legacy SwayNC config
+   generator remains available for compatibility.
 10. **Login shell** — changes the login shell to `zsh` with `chsh` when needed.
 
 Useful flags: `--distro auto|arch|fedora|debian`, `--dry-run`, `-y`/`--yes`,
@@ -222,12 +226,17 @@ existing commands and imports working. The implementation is split by concern:
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
   `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `zed`, `starship`, `floorp`,
   `copyq`,
-  `swaync`, `gtklock`, `gtk`, `sddm`, `limine`, `dock`, `commands`, `bar_gtk`),
-  plus `floorp_ext` for packaging and registering the local page-theme
-  extension. `bar_gtk/` is a package split into `config.py`, `style.py`,
-  `popup/` sections and `service.py`.
+  `swaync`, `gtklock`, `gtk`, `sddm`, `limine`, `dock`, `commands`, `bar_gtk`,
+  `notify`), plus `floorp_ext` for packaging and registering the local
+  page-theme extension. `bar_gtk/` is a package split into `config.py`,
+  `style.py`, `popup/` sections and `service.py`; `notify.py` generates the
+  `peel-notify.service` unit.
 - `peelgen/dock_entries.py` — freedesktop `.desktop` entry parser shared by the
   dock daemon and for resolving installed applications and their icons.
+- `peelgen/notifications.py` — stdlib notification history store (title/body,
+  icons/images, actions, timeouts, replacement, DND, paused expiry deadlines,
+  history cap and image cleanup), status snapshots and grouping/time helpers
+  shared by the daemon, bar and tests.
 - `peel-dock/peel_dock.py` — executable entry point for the GTK3 +
   gtk-layer-shell dock daemon. The implementation lives in the
   `peel-dock/peeldock/` package (`config`, `loaders`, `mango`, `render`,
@@ -247,12 +256,14 @@ existing commands and imports working. The implementation is split by concern:
   write pipeline.
 - `peelgen/bar_runtime.py` — stdlib-only service lifecycle helpers for the
   experimental GTK bar and the eww/GTK runtime switch.
-- `peelbar/` — experimental native GTK4 layer-shell bar: per-monitor surface,
-  generated palette, clock, ready marker, status probes (`status/`, split by
-  Wi-Fi, Bluetooth, audio, battery, MPRIS, layouts and the background monitor),
-  shared overlay popups (`popups.py`) and the ported quick-settings panel
-  (`control_center/`, assembled from bar/widgets/panel/actions mixins plus
-  `pages/`).
+- `peelbar/` — native GTK4 layer-shell bar: per-monitor surface, generated
+  palette, clock, ready marker, status probes (`status/`, split by Wi-Fi,
+  Bluetooth, audio, battery, MPRIS, layouts, notifications and the background
+  monitor), shared overlay popups (`popups.py`), the ported quick-settings
+  panel (`control_center/`, assembled from bar/widgets/panel/actions mixins
+  plus `pages/`), native notifications (`notifications/`: D-Bus daemon, client
+  and toast/drawer/HUD surfaces) and transient system HUD watchers
+  (`hud.py`).
 - `peelgen/health/` — the GTK-free health-check model shared by `peel doctor`
   and the System page: runtime/config/service/system/environment/font/dotfile
   checks (`checks/`), allowlisted fixes (`fixes/`), result models and a
@@ -301,7 +312,10 @@ a main tab.
   ordered layout editor with Left, Centre and Right columns. Modules can be
   dragged between or within columns, added from the catalogue, removed, copied
   to all monitors or reset independently. The system tray is always pinned at
-  the far right and is not draggable.
+  the far right and is not draggable. The Bar page also selects the bar
+  runtime (eww or GTK); in the GTK bar the control-center cluster includes the
+  notification bell with an unread badge (left click opens the drawer, right
+  click toggles Do Not Disturb).
 - **Mango** — border width/radius, inner and outer gaps, focused/unfocused
   opacity, blur and shadows, plus every window color (focus, urgent, drop,
   split, maximized, scratchpad, global, overlay, root, shadow).
@@ -340,8 +354,10 @@ a main tab.
   theme, width, lines and border; the Starship prompt switch; the Yazi theme
   switch; the Neovim/LazyVim colorscheme switch with transparent-background
   control; the Zed theme switch; the CopyQ theme
-  switch with its accent choice; SwayNC colors, position, size, timeout and
-  opacity; the Strata Peel theme switch; the GTK “Use generated Peel theme”
+  switch with its accent choice; legacy SwayNC colors, position, size, timeout
+  and opacity (kept for compatibility with the old bar; native notifications
+  are owned by `peel-notify.service`); the Strata Peel theme switch; the GTK
+  “Use generated Peel theme”
   switch, theme picker (locked to Peel-Dark while generation is on), icon
   theme, font and dark-mode preference; the Kvantum “Use generated Peel Qt
   theme” switch; the gtklock switch and logind bridge; the SDDM Astronaut theme
@@ -420,8 +436,9 @@ overwritten. The current fix registry is:
 
 - `fix_create_dirs` (`safe`) — create missing Peel config/runtime directories.
 - `fix_services` (`safe`) — reload user units, enable and start expected
-  services such as `eww-bar.service`, `peel-dock.service`, `peel-lock.service`
-  and `peel-wallpaper.path`.
+  services such as the active bar unit (`peel-bar.service` or
+  `eww-bar.service`), `peel-notify.service`, `peel-dock.service`,
+  `peel-lock.service` and `peel-wallpaper.path`.
 - `fix_age_key_perms` (`safe`) — restrict `~/.config/chezmoi/key.txt` to mode
   `600`.
 - `fix_regenerate` (`needs_apply`) — run the generator to refresh mismatched or
@@ -445,12 +462,15 @@ only print or copy a command. Dotfiles checks report the chezmoi source tree,
 
 ## How applying works
 
-- **Bar** — color, appearance, layout and wallpaper changes are regenerated,
-  compile-checked in an isolated eww instance, and then applied by restarting
-  `eww-bar.service`. Every monitor's generated layout and window are validated,
-  all configured windows are reopened, and the loaded revision is verified
-  before the apply is reported as successful. The bar is stopped before writing
-  generated fragments so eww never hot-reloads them in place.
+- **Bar** — color, appearance, layout and wallpaper changes are regenerated
+  and applied to the active runtime. In the eww runtime they are compile-checked
+  in an isolated eww instance and applied by restarting `eww-bar.service`; every
+  monitor's generated layout and window are validated, all configured windows
+  are reopened, and the loaded revision is verified before the apply succeeds.
+  With `bar.runtime` set to `gtk`, `~/.config/peel-bar/config.json` and
+  `style.css` are rewritten, `peel-bar.service` is restarted and its ready
+  marker is verified. The running bar is stopped before writing generated
+  fragments so eww never hot-reloads them in place.
 - **Commands** — `~/.config/peel/config.toml` is regenerated from the shared
   `settings.json` and validated as TOML before anything is applied. The
   `peel` CLI modules (`screenshot`, `notify`, `record`, `bin`, `desktop`)
@@ -743,7 +763,60 @@ and close on `Escape`. Status comes from stdlib probes in `peelbar/status/`
 so the parsers stay testable without a display.
 
 The GTK bar is still experimental: the system tray (`StatusNotifier`) is not
-ported yet, so eww remains the recommended fallback while those pieces settle.
+ported yet, so eww remains available as a fallback when the tray is required.
+The native notification overlays (toasts, drawer and HUDs) and the migrated
+control-center notifications UI live in the GTK bar, so they require
+`bar.runtime` to be `gtk`; the hand-written legacy eww control center still
+calls `swaync-client` and expects SwayNC, which the native setup keeps masked.
+
+## Notifications and system HUDs
+
+`~/.config/systemd/user/peel-notify.service` runs the native Peel notification
+daemon (`peelbar/notifications/daemon.py`) with the system Python. It owns
+`org.freedesktop.Notifications` and exposes the Peel control API
+`dev.ahmed.PeelNotify` at `/dev/ahmed/PeelNotify` (`GetState`, `SetDnd`,
+`ClearAll`, `Dismiss`, `Activate`, `InvokeAction`, `Pause`, `Resume`,
+`Refresh`, plus the `Changed` signal). The generated unit declares
+`Conflicts=swaync.service`, and bootstrap no longer installs or enables SwayNC.
+
+- Freedesktop notifications support summary and body text (including basic
+  markup), app icons, `image-data`/`image-path` images (stored as PNG files
+  under the state directory), default-click activation, action buttons,
+  urgency, timeouts, `replaces_id` replacement and `CloseNotification`.
+- History and Do Not Disturb are written atomically to
+  `$XDG_STATE_HOME/peel-notify/state.json` (default
+  `~/.local/state/peel-notify/state.json`; override with `PEEL_NOTIFY_STATE`),
+  so they survive daemon restarts and reboots. Up to 80 notifications are kept;
+  the oldest entries and their stored images are evicted first. Closing or
+  expiring a popup keeps the notification in history marked inactive, while
+  dismissing or clearing removes it. A replacement reuses the id and becomes
+  active again. Enabling DND pauses expiry deadlines until DND is turned off.
+  Transient HUDs are never stored in history.
+- The GTK bar renders notifications as macOS-style top-right toasts (up to four
+  stacked) and a top-right drawer opened from the bell in the control-center
+  cluster or from the control center's Notifications page. The bell badge shows
+  the unread count, left-click opens the drawer and right-click toggles DND.
+  Drawer cards are grouped by application and show the icon, title, body,
+  relative time, action buttons, dismiss and clear controls.
+- Top-center transient HUDs appear on the active monitor for keyboard layout
+  (`mmsg watch keyboardlayout`), volume/mute and output-device changes
+  (`pactl subscribe`) and Bluetooth adapter/device changes (BlueZ D-Bus
+  signals). Events are debounced and coalesced with status-poll fallbacks, the
+  initial state is suppressed, and each HUD hides itself after 1.8 s. “Sound”
+  HUDs refer only to output volume/mute; Peel does not play notification
+  sounds.
+
+The daemon runs independently of the bar, but the drawer, toasts and HUDs are
+part of the GTK bar process and require `bar.runtime` to be `gtk` (see above).
+
+```sh
+systemctl --user status peel-notify.service
+journalctl --user -u peel-notify.service
+gdbus call --session --dest dev.ahmed.PeelNotify \
+  --object-path /dev/ahmed/PeelNotify \
+  --method dev.ahmed.PeelNotify.GetState
+peel notify "Title" "Body"
+```
 
 ## Dock supervision
 

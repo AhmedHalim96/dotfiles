@@ -236,10 +236,12 @@ class BootstrapEngineTests(unittest.TestCase):
         enabled = [c for c in commands if c[:3] == ["/usr/bin/systemctl", "--user", "enable"]]
         enabled_units = [c[-1] for c in enabled]
         self.assertIn("eww-bar.service", enabled_units)
+        self.assertIn("peel-notify.service", enabled_units)
         self.assertIn("peel-dock.service", enabled_units)
         self.assertIn("peel-lock.service", enabled_units)
         self.assertIn("peel-wallpaper.path", enabled_units)
         self.assertNotIn("peel-bar.service", enabled_units)
+        self.assertNotIn("swaync.service", enabled_units)
 
     @staticmethod
     def commands_with_env(runner: FakeRunner) -> list[dict]:
@@ -268,7 +270,9 @@ class BootstrapEngineTests(unittest.TestCase):
         self.assertIn("mangowm", report.read_text(encoding="utf-8"))
         enabled = [c[-1] for c in commands if c[:3] == ["/usr/bin/systemctl", "--user", "enable"]]
         self.assertIn("peel-bar.service", enabled)
+        self.assertIn("peel-notify.service", enabled)
         self.assertNotIn("eww-bar.service", enabled)
+        self.assertNotIn("swaync.service", enabled)
 
     def test_skip_flags_avoid_all_commands(self) -> None:
         runner = FakeRunner(tools=self._tools(), responder=self._responder)

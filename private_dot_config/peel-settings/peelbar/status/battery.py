@@ -1,8 +1,7 @@
-"""Battery, power-profile and SwayNC notification probes."""
+"""Battery and power-profile probes."""
 
 from __future__ import annotations
 
-import re
 import shutil
 from pathlib import Path
 
@@ -106,26 +105,4 @@ def read_power_profile() -> dict:
         "active": active,
         "icon": PROFILE_ICONS.get(active, "󰾅"),
         "profiles": [dict(item) for item in PROFILES],
-    }
-
-
-def read_swaync() -> dict:
-    if shutil.which("swaync-client") is None:
-        return {
-            "icon": "",
-            "count": 0,
-            "dnd": False,
-            "tooltip": "swaync-client missing",
-        }
-    dnd_text = run_command(["swaync-client", "-D", "-sw"], timeout=1.0).strip().lower()
-    count_text = run_command(["swaync-client", "-c", "-sw"], timeout=1.0).strip()
-    match = re.search(r"\d+", count_text)
-    count = int(match.group()) if match else 0
-    dnd = dnd_text == "true" or dnd_text.startswith("true")
-    tooltip = "Do Not Disturb" if dnd else f"{count} unread"
-    return {
-        "icon": "" if dnd else "",
-        "count": count,
-        "dnd": dnd,
-        "tooltip": tooltip,
     }

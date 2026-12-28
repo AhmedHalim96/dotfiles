@@ -11,6 +11,7 @@ from .cc_detail import cc_detail_style
 from .cc_home import cc_home_style
 from .cc_mpris import cc_mpris_style
 from .cc_pages import cc_pages_style
+from .notifications import notifications_style
 
 
 def popup_style(settings: dict, radius: int, card_radius: int) -> list[str]:
@@ -62,6 +63,7 @@ def popup_style(settings: dict, radius: int, card_radius: int) -> list[str]:
     lines.extend(cc_controls_style(tokens))
     lines.extend(cc_pages_style(tokens))
     lines.extend(cc_mpris_style(tokens))
+    lines.extend(notifications_style(tokens))
     return lines
 
 

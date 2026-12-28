@@ -296,7 +296,9 @@ class HealthTests(unittest.TestCase):
         minimal_names = [
             unit.name for unit in health._expected_units(minimal_settings(), dirs)
         ]
-        self.assertEqual(minimal_names, ["eww-bar.service"])
+        self.assertEqual(
+            minimal_names, ["eww-bar.service", "peel-notify.service"]
+        )
 
         settings = sanitize(json.loads(json.dumps(DEFAULTS)))
         settings["wallpaper"]["auto_sync"] = True
@@ -305,6 +307,7 @@ class HealthTests(unittest.TestCase):
             names,
             [
                 "eww-bar.service",
+                "peel-notify.service",
                 "peel-dock.service",
                 "peel-lock.service",
                 "peel-wallpaper.path",

@@ -148,6 +148,7 @@ def _write_user_units(home: Path) -> None:
         "peel-bar.service",
         "peel-dock.service",
         "peel-lock.service",
+        "peel-notify.service",
         "peel-wallpaper.path",
         "gallery-manager.service",
         "timer-daemon.service",

@@ -15,6 +15,39 @@ class ControlCenterBarMixin:
         return label
 
     def build_bar(self, monitor_name: str) -> Gtk.Widget:
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        root.set_valign(Gtk.Align.CENTER)
+        root.set_halign(Gtk.Align.CENTER)
+
+        bell = Gtk.Button()
+        bell.add_css_class("peel-pill")
+        bell.add_css_class("peel-notify-bell-button")
+        bell.set_focus_on_click(False)
+        bell.set_valign(Gtk.Align.CENTER)
+        bell.set_halign(Gtk.Align.CENTER)
+        bell.set_tooltip_text("Notifications")
+        bell_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
+        bell_row.set_valign(Gtk.Align.CENTER)
+        notif = self._bar_icon("", "notif")
+        count = Gtk.Label(label="")
+        count.add_css_class("peel-cc-bar-count")
+        count.set_valign(Gtk.Align.CENTER)
+        bell_row.append(notif)
+        bell_row.append(count)
+        bell.set_child(bell_row)
+        bell.connect(
+            "clicked",
+            lambda _button, monitor=monitor_name: self._toggle_notification_drawer(
+                monitor
+            ),
+        )
+        self.app._on_click(
+            bell,
+            self._toggle_dnd,
+            button=3,
+        )
+        root.append(bell)
+
         button = Gtk.Button()
         button.add_css_class("peel-pill")
         button.add_css_class("peel-cc-bar")
@@ -30,10 +63,6 @@ class ControlCenterBarMixin:
         vol = self._bar_icon("󰕿", "vol")
         battery = self._bar_icon("󰂑", "battery")
         profile = self._bar_icon("󰾅", "profile")
-        notif = self._bar_icon("", "notif")
-        count = Gtk.Label(label="")
-        count.add_css_class("peel-cc-bar-count")
-        count.set_valign(Gtk.Align.CENTER)
         chevron = Gtk.Label(label="󰅂")
         chevron.add_css_class("peel-cc-bar-chevron")
         chevron.set_valign(Gtk.Align.CENTER)
@@ -43,15 +72,15 @@ class ControlCenterBarMixin:
             vol,
             battery,
             profile,
-            notif,
-            count,
             chevron,
         ):
             row.append(widget)
         button.set_child(row)
+        root.append(button)
 
         entry = {
             "monitor": monitor_name,
+            "bell": bell,
             "button": button,
             "wifi": wifi,
             "bt": bt,
@@ -79,7 +108,7 @@ class ControlCenterBarMixin:
         self.app._on_scroll(button, self._volume_scroll)
         self.bar_widgets.append(entry)
         self._apply_bar_entry(entry, self.state)
-        return button
+        return root
 
     def _apply_bar_entry(self, entry: dict, state: dict) -> None:
         wifi = state.get("wifi") or {}
@@ -87,7 +116,7 @@ class ControlCenterBarMixin:
         audio = state.get("audio") or {}
         battery = state.get("battery") or {}
         profile = state.get("profile") or {}
-        swaync = state.get("swaync") or {}
+        notifications = state.get("notifications") or {}
 
         wifi_label = entry.get("wifi")
         if wifi_label is not None:
@@ -152,17 +181,29 @@ class ControlCenterBarMixin:
             profile_label.add_css_class(active_profile)
         notif_label = entry.get("notif")
         if notif_label is not None:
-            dnd = bool(swaync.get("dnd"))
-            count = int(swaync.get("count") or 0)
-            notif_label.set_label(str(swaync.get("icon") or ""))
+            dnd = bool(notifications.get("dnd"))
+            count = int(notifications.get("count") or 0)
+            notif_label.set_label(str(notifications.get("icon") or ""))
             self._replace_state_classes(
                 notif_label,
                 {"muted": dnd, "unread": (not dnd and count > 0)},
             )
-            notif_label.set_tooltip_text(str(swaync.get("tooltip") or ""))
+            tooltip = str(notifications.get("tooltip") or "Notifications")
+            notif_label.set_tooltip_text(tooltip)
+            bell = entry.get("bell")
+            if bell is not None:
+                bell.set_tooltip_text(
+                    f"{tooltip} · Click for notifications · Right-click for Do Not Disturb"
+                )
+                bell.remove_css_class("dnd")
+                bell.remove_css_class("unread")
+                if dnd:
+                    bell.add_css_class("dnd")
+                elif count > 0:
+                    bell.add_css_class("unread")
         count_label = entry.get("count")
         if count_label is not None:
-            count = int(swaync.get("count") or 0)
+            count = int(notifications.get("count") or 0)
             count_label.set_label(str(count) if count > 0 else "")
             count_label.set_visible(count > 0)
 

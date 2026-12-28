@@ -21,8 +21,8 @@ from .battery import (
     _read_text,
     read_battery,
     read_power_profile,
-    read_swaync,
 )
+from .notifications import read_notifications
 from .bluetooth import (
     BT_ICON_MAP,
     _empty_bluetooth,
@@ -118,8 +118,8 @@ __all__ = [
     "read_brightness",
     "read_layouts",
     "read_mpris",
+    "read_notifications",
     "read_power_profile",
-    "read_swaync",
     "read_wifi",
     "run_command",
     "split_nmcli_terse",

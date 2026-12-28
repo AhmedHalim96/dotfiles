@@ -26,7 +26,7 @@ class ControlCenterHomePageMixin:
         brightness = self.state.get("brightness") or {}
         battery = self.state.get("battery") or {}
         profile = self.state.get("profile") or {}
-        swaync = self.state.get("swaync") or {}
+        notifications = self.state.get("notifications") or {}
 
         box = self._page("peel-cc-home")
 
@@ -56,10 +56,10 @@ class ControlCenterHomePageMixin:
         buttons.add_css_class("peel-cc-header-buttons")
         notif_button = self._button(
             "peel-cc-header-button",
-            tooltip=str(swaync.get("tooltip") or "Notifications"),
+            tooltip=str(notifications.get("tooltip") or "Notifications"),
         )
         notif_button.set_child(
-            self._label(str(swaync.get("icon") or ""), "peel-cc-header-icon")
+            self._label(str(notifications.get("icon") or ""), "peel-cc-header-icon")
         )
         notif_button.connect(
             "clicked", lambda *_args: self.set_page(PAGE_NOTIFICATIONS)
@@ -177,18 +177,22 @@ class ControlCenterHomePageMixin:
                     lambda: self.set_page(PAGE_BATTERY),
                 ),
                 self._tile(
-                    str(swaync.get("icon") or ""),
+                    str(notifications.get("icon") or ""),
                     "Notifications",
                     (
                         "Do Not Disturb"
-                        if swaync.get("dnd")
-                        else f"{int(swaync.get('count') or 0)} unread"
+                        if notifications.get("dnd")
+                        else f"{int(notifications.get('count') or 0)} unread"
                     ),
                     "notifications",
                     (
                         "active"
-                        if swaync.get("dnd")
-                        else ("on" if int(swaync.get("count") or 0) > 0 else "off")
+                        if notifications.get("dnd")
+                        else (
+                            "on"
+                            if int(notifications.get("count") or 0) > 0
+                            else "off"
+                        )
                     ),
                     lambda: self.set_page(PAGE_NOTIFICATIONS),
                     on_right=self._toggle_dnd,

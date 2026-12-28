@@ -352,6 +352,35 @@ def pick_best_icon(icons):
     return max(icons, key=score)
 
 
+def prompt_sgdb_search(cfg, exe_path, name_override=None):
+    if not is_interactive():
+        return None
+
+    fallback = name_override or split_identifier(os.path.basename(exe_path)).title()
+    while True:
+        print(f"No SteamGridDB match found automatically for '{fallback}'.")
+        term = prompt_line("Enter a search term (leave blank to skip)")
+        if not term:
+            return None
+        try:
+            items = sgdb_search(cfg, term)
+        except Exception as exc:
+            print(f"Warning: SteamGridDB search failed for {term!r}: {exc}", file=sys.stderr)
+            continue
+        if not items:
+            print("No SteamGridDB results found. Try a different search term.")
+            continue
+
+        best = None
+        for item in items[:10]:
+            score = title_score(term, item.get("name", ""))
+            if best is None or score > best[0]:
+                best = (score, item)
+        game = best[1]
+        print(f"Using SteamGridDB match: {game.get('name', term)}")
+        return game
+
+
 def lookup_sgdb_game(cfg, exe_path, name_override=None, sgdb_id=None):
     if not steamgriddb_api_key(cfg):
         print(
@@ -387,8 +416,11 @@ def lookup_sgdb_game(cfg, exe_path, name_override=None, sgdb_id=None):
                     best = (score, item)
 
         if best is None or best[0] < 0.55:
+            game = prompt_sgdb_search(cfg, exe_path, name_override)
+        else:
+            game = best[1]
+        if not game:
             return None
-        game = best[1]
 
     game_id = game.get("id")
     if not game_id:

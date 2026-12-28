@@ -220,9 +220,10 @@ class PeelTestEnv:
             "peel-wallpaper.service",
         ):
             (unit_dir / name).write_text("[Unit]\n", encoding="utf-8")
-        peel_bar = unit_dir / "peel-bar.service"
-        if not peel_bar.exists():
-            peel_bar.write_text("[Unit]\n", encoding="utf-8")
+        for name in ("peel-bar.service", "peel-notify.service"):
+            unit = unit_dir / name
+            if not unit.exists():
+                unit.write_text("[Unit]\n", encoding="utf-8")
 
     def write_sync_status(
         self, revision: int | None, errors: list[str] | None = None
@@ -283,6 +284,7 @@ class PeelTestEnv:
                 },
                 "peel-dock.service": dict(unit),
                 "peel-lock.service": dict(unit),
+                "peel-notify.service": dict(unit),
                 "peel-wallpaper.path": {
                     **unit,
                     "SubState": "waiting",

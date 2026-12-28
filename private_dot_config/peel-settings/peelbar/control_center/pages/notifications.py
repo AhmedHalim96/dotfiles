@@ -7,14 +7,14 @@ from ..gtk import Gdk, GLib, Gtk, Pango  # noqa: E402
 
 class ControlCenterNotificationsPageMixin:
     def _notifications_page(self) -> Gtk.Widget:
-        swaync = self.state.get("swaync") or {}
-        dnd = bool(swaync.get("dnd"))
+        notifications = self.state.get("notifications") or {}
+        dnd = bool(notifications.get("dnd"))
         box = self._page()
         box.append(
             self._page_header(
-                str(swaync.get("icon") or ""),
+                str(notifications.get("icon") or ""),
                 "Notifications",
-                str(swaync.get("tooltip") or ""),
+                str(notifications.get("tooltip") or ""),
             )
         )
         box.append(
@@ -23,8 +23,8 @@ class ControlCenterNotificationsPageMixin:
         box.append(
             self._action_row(
                 "󰂚",
-                "Notification center",
-                "Open the swaync panel",
+                "Notification drawer",
+                "Open the Peel notification sidebar",
                 self._open_notification_center,
             )
         )
@@ -40,7 +40,7 @@ class ControlCenterNotificationsPageMixin:
         card.add_css_class("peel-cc-notif-card")
         card.append(
             self._label(
-                str(int(swaync.get("count") or 0)),
+                str(int(notifications.get("count") or 0)),
                 "peel-cc-notif-count",
                 xalign=0.5,
                 ellipsize=False,

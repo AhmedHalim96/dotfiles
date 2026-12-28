@@ -67,15 +67,32 @@ class ControlCenterActionsMixin:
         if sink_id:
             self._action(["pactl", "set-default-sink", sink_id])
 
+    def _notification_client(self):
+        return getattr(self.app, "notification_client", None)
+
     def _toggle_dnd(self) -> None:
-        self._action(["swaync-client", "-d", "-sw"])
+        client = self._notification_client()
+        if client is None or not client.connected:
+            return
+        dnd = bool((self.state.get("notifications") or {}).get("dnd"))
+        client.set_dnd(not dnd)
+
+    def _toggle_notification_drawer(self, monitor_name: str | None = None) -> None:
+        toggle = getattr(self.app, "toggle_notification_drawer", None)
+        if toggle is not None:
+            toggle(monitor_name or self.monitor_name)
 
     def _open_notification_center(self) -> None:
-        spawn(["swaync-client", "-t", "-sw"])
-        self.app.popups.close()
+        open_drawer = getattr(self.app, "open_notification_drawer", None)
+        if open_drawer is not None:
+            open_drawer(self.monitor_name)
+        else:
+            self.app.popups.close()
 
     def _clear_notifications(self) -> None:
-        self._action(["swaync-client", "--close-all"])
+        client = self._notification_client()
+        if client is not None and client.connected:
+            client.clear_all()
 
     def _queue_volume(self, value: float) -> None:
         volume = max(0, min(150, int(round(value))))
