@@ -94,6 +94,7 @@ class PointerMixin:
             monitor_height = float(geometry.height or self.win_h)
             cursor_x = float(self.left_margin) + float(event.x)
             cursor_y = monitor_height - float(self.win_h) + float(event.y)
+            self.cancel_preview_timer()
             self.app.open_client_context_menu(
                 client_id, self, cursor_x, cursor_y
             )

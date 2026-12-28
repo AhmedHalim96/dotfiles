@@ -17,7 +17,7 @@
     "bt_blue": "#6a9ce7"
   },
   "bar": {
-    "runtime": "gtk"
+    "runtime": "eww"
   },
   "appearance": {
     "height": 30,
@@ -136,7 +136,12 @@
     "running_dots": true,
     "show_clients": true,
     "show_previews": true,
-    "items": []
+    "items": [
+      {
+        "type": "app",
+        "id": "floorp.desktop"
+      }
+    ]
   },
   "mango": {
     "border_width": 4,

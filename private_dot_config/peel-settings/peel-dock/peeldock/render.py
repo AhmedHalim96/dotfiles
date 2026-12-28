@@ -11,9 +11,15 @@ import gi
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
+gi.require_version("Pango", "1.0")
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo
 
-from peelgen.dock_clients import dock_item_identity, dock_row_positions
+from peelgen.dock_clients import (
+    dock_item_identity,
+    dock_row_positions,
+    window_count_badge_text,
+)
 
 def ease_out_cubic(value: float) -> float:
     return 1.0 - (1.0 - value) ** 3
@@ -301,6 +307,54 @@ class RenderMixin:
             cr.set_source_rgba(red, green, blue, alpha)
             cr.fill()
 
+    def draw_window_count_badge(self, cr, item: dict, ix: float, iy: float, draw_size: float) -> None:
+        """Draw a compact count badge on grouped app icons."""
+        count = item.get("window_count")
+        if not count:
+            windows = item.get("windows")
+            if isinstance(windows, list):
+                count = len(windows)
+        text = window_count_badge_text(count)
+        if not text:
+            return
+
+        layout = PangoCairo.create_layout(cr)
+        desc = Pango.FontDescription()
+        desc.set_family("Sans")
+        desc.set_weight(Pango.Weight.BOLD)
+        desc.set_absolute_size(max(8.0, draw_size * 0.20) * Pango.SCALE)
+        layout.set_font_description(desc)
+        layout.set_text(text, -1)
+        text_w, text_h = layout.get_pixel_size()
+        text_w = max(1, text_w)
+        text_h = max(1, text_h)
+
+        pad = max(1.0, draw_size * 0.02)
+        pill_h = max(text_h + draw_size * 0.10, draw_size * 0.30)
+        pill_w = max(pill_h, text_w + 2.0 * max(4.0, draw_size * 0.08))
+        x = ix + draw_size + pad - pill_w
+        y = iy - pad
+        radius = pill_h / 2.0
+
+        background = self.colors.get(
+            "dock_background", (0.1, 0.1, 0.1, 1.0)
+        )
+        contrast = (background[0], background[1], background[2], 1.0)
+
+        rounded_rect(cr, x, y, pill_w, pill_h, radius)
+        set_rgba(cr, self.colors["dock_indicator"])
+        cr.fill_preserve()
+        cr.set_source_rgba(*contrast)
+        cr.set_line_width(max(1.1, draw_size * 0.025))
+        cr.stroke()
+
+        cr.set_source_rgba(*contrast)
+        cr.move_to(
+            x + (pill_w - text_w) / 2.0,
+            y + (pill_h - text_h) / 2.0,
+        )
+        PangoCairo.show_layout(cr, layout)
+
     def on_dock_draw(self, _widget, cr):
         cr.save()
         cr.set_operator(cairo.OPERATOR_SOURCE)
@@ -444,6 +498,8 @@ class RenderMixin:
                 rounded_rect(cr, ix, iy, draw_size, draw_size, max(8.0, icon * 0.22))
                 set_rgba(cr, self.colors["dock_secondary"], 0.75 * icon_alpha)
                 cr.fill()
+
+            self.draw_window_count_badge(cr, item, ix, iy, draw_size)
 
             if item.get("type") == "client":
                 if self.dock["running_dots"]:

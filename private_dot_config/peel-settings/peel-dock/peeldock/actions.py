@@ -390,9 +390,42 @@ class ActionsMixin:
             daemon=True,
         ).start()
 
+    @staticmethod
+    def client_ids_argument(argument: str, fallback: int | None = None) -> list[int]:
+        ids: list[int] = []
+        for part in str(argument or "").split(","):
+            try:
+                number = int(part.strip())
+            except (TypeError, ValueError):
+                continue
+            if number > 0 and number not in ids:
+                ids.append(number)
+        if not ids and isinstance(fallback, int) and not isinstance(fallback, bool):
+            ids.append(fallback)
+        return ids
+
     def client_action_worker(self, client_id: int, action: str, argument: str) -> None:
+        if action in ("minimize-all", "restore-all", "close-all"):
+            for target_id in self.client_ids_argument(argument, client_id):
+                if action == "close-all":
+                    self.mmsg_dispatch("killclient", target_id)
+                    continue
+                client = self.clients.get(target_id)
+                if not isinstance(client, dict) or not client.get("id"):
+                    client = self.mmsg_json("get", "client", str(target_id))
+                if not isinstance(client, dict) or not client.get("id"):
+                    continue
+                if action == "minimize-all":
+                    if not client.get("is_minimized"):
+                        self.mmsg_dispatch("minimized", target_id)
+                elif client.get("is_minimized"):
+                    self.restore_or_focus_client(client)
+            return
         client = self.mmsg_json("get", "client", str(client_id))
         if not isinstance(client, dict) or not client.get("id"):
+            return
+        if action == "pin":
+            self.toggle_client_pin_worker(client_id)
             return
         if action == "copy":
             title = str(client.get("title") or "")

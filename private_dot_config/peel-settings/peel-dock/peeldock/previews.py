@@ -66,6 +66,22 @@ class PreviewMixin:
             client_window_id(window) for window in self.preview_clients
         ]
 
+    def client_is_global(self, client: dict) -> bool:
+        cid = client_window_id(client)
+        if isinstance(cid, int):
+            source = getattr(self, "clients", {}).get(cid)
+            if isinstance(source, dict):
+                return bool(source.get("is_global"))
+        return bool(client.get("is_global"))
+
+    def client_is_floating(self, client: dict) -> bool:
+        cid = client_window_id(client)
+        if isinstance(cid, int):
+            source = getattr(self, "clients", {}).get(cid)
+            if isinstance(source, dict):
+                return bool(source.get("is_floating"))
+        return bool(client.get("is_floating"))
+
     def _preview_anchor_x(self, panel, index: int) -> float:
         try:
             layout = panel.compute_layout(panel.offset)
@@ -172,6 +188,8 @@ class PreviewMixin:
     def open_preview(self, panel, index: int, anchor_x: float) -> None:
         if not self.running or panel is None or panel.destroying:
             return
+        if self.context_menu_open:
+            return
         self.cancel_preview_close()
         if not self.dock.get("show_previews", True):
             return
@@ -203,9 +221,6 @@ class PreviewMixin:
                 self._queue_preview_draw()
             self._start_preview_refresh()
             return
-
-        if self.context_menu_open:
-            self.close_context_menu(schedule_hide=False)
 
         self._destroy_preview_window()
         monitor_w, monitor_h, layout, width, height, left, bottom = (
@@ -691,7 +706,8 @@ class PreviewMixin:
                     "controls": controls,
                     "close": controls["close"]["rect"],
                     "close_center": controls["close"]["center"],
-                    "pinned": self.client_is_pinned(client),
+                    "global": self.client_is_global(client),
+                    "floating": self.client_is_floating(client),
                     "footer_y": footer_y,
                 }
             )
@@ -815,17 +831,18 @@ class PreviewMixin:
         cr.arc(cx, cy, radius, 0.0, 2.0 * math.pi)
         if hovered:
             if kind == "close":
-                set_rgba(cr, error, 0.94)
+                background = (error[0], error[1], error[2], 0.94)
                 icon = fg
             else:
-                set_rgba(cr, primary, 0.90)
+                background = (primary[0], primary[1], primary[2], 0.90)
                 icon = surface
         elif active:
-            set_rgba(cr, primary, 0.86)
+            background = (primary[0], primary[1], primary[2], 0.86)
             icon = surface
         else:
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.62)
+            background = (0.0, 0.0, 0.0, 0.62)
             icon = (fg[0], fg[1], fg[2], 0.92)
+        cr.set_source_rgba(*background)
         cr.fill()
         set_rgba(cr, icon)
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
@@ -847,22 +864,30 @@ class PreviewMixin:
             cr.move_to(cx - 4.5, cy + 2.5)
             cr.line_to(cx + 4.5, cy + 2.5)
             cr.stroke()
-        elif kind == "pin":
-            cr.translate(cx, cy)
-            cr.rotate(-math.pi / 4.0)
-            cr.set_line_width(1.3)
-            cr.move_to(0.0, 1.6)
-            cr.line_to(0.0, 6.8)
+        elif kind == "global":
+            # Globe: outer circle, meridian ellipse and equator.
+            globe_r = 4.8
+            cr.set_line_width(1.35)
+            cr.arc(cx, cy, globe_r, 0.0, 2.0 * math.pi)
             cr.stroke()
-            cr.move_to(-3.3, -2.5)
-            cr.line_to(3.3, -2.5)
-            cr.line_to(2.2, 1.8)
-            cr.line_to(-2.2, 1.8)
-            cr.close_path()
-            cr.fill()
-            cr.set_line_width(1.8)
-            cr.move_to(-4.8, -4.2)
-            cr.line_to(4.8, -4.2)
+            cr.save()
+            cr.translate(cx, cy)
+            cr.scale(globe_r * 0.46, globe_r)
+            cr.arc(0.0, 0.0, 1.0, 0.0, 2.0 * math.pi)
+            cr.restore()
+            cr.stroke()
+            cr.move_to(cx - globe_r, cy)
+            cr.line_to(cx + globe_r, cy)
+            cr.stroke()
+        elif kind == "floating":
+            # Two overlapping windows: back outline plus a cut-out front card.
+            cr.set_line_width(1.3)
+            rounded_rect(cr, cx - 6.2, cy - 5.2, 8.2, 7.2, 1.8)
+            cr.stroke()
+            rounded_rect(cr, cx - 2.0, cy - 1.5, 8.2, 7.2, 1.8)
+            cr.set_source_rgba(*background)
+            cr.fill_preserve()
+            set_rgba(cr, icon)
             cr.stroke()
         cr.restore()
 
@@ -970,7 +995,7 @@ class PreviewMixin:
                     ccy,
                     float(control["radius"]),
                     self.preview_hover == (kind, index),
-                    kind == "pin" and bool(card.get("pinned")),
+                    kind == "global" and bool(card.get("global")),
                     fg,
                     surface,
                     primary,
@@ -988,7 +1013,7 @@ class PreviewMixin:
                 title,
                 x + 37,
                 footer_y,
-                card_w - 37 - 10,
+                card_w - 37 - 28,
                 PREVIEW_FOOTER_HEIGHT,
                 fg if focused else (fg[0], fg[1], fg[2], 0.86),
                 size=10.5,
@@ -1108,9 +1133,13 @@ class PreviewMixin:
         if event.button != 1:
             return False
         kind = hit[0]
-        if kind == "pin":
+        if kind == "global":
             self.close_preview()
-            self.toggle_client_pin(client_id)
+            self.perform_client_action(client_id, "global")
+            return True
+        if kind == "floating":
+            self.close_preview()
+            self.perform_client_action(client_id, "float")
             return True
         if kind == "maximize":
             self.close_preview()

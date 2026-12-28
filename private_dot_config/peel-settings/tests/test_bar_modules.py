@@ -224,6 +224,115 @@ class DockClientLogicTests(unittest.TestCase):
             [("HDMI-A-1", False), ("eDP-1", True)],
         )
 
+    def test_client_context_menu_offers_group_actions_and_badge_count(self) -> None:
+        client = self._client(12, "eDP-1", [1], title="Tab A", appid="floorp")
+        windows = [
+            {"type": "client", "client_id": 12, "title": "Tab A", "focused": True},
+            {
+                "type": "client",
+                "client_id": 15,
+                "title": "Tab B",
+                "focused": False,
+                "minimized": True,
+            },
+            {"type": "client", "client_id": 12, "title": "Duplicate"},
+        ]
+        data = dock_clients.client_context_data(
+            client,
+            icon="floorp",
+            tag_indices=(1,),
+            monitor_names=["eDP-1"],
+            windows=windows,
+        )
+        self.assertEqual(data["window_count"], 2)
+        self.assertEqual(
+            [window["client_id"] for window in data["windows"]], [12, 15]
+        )
+        self.assertFalse(data["pinned"])
+        sections = dock_clients.client_context_menu_sections(data)
+        labels = [section.get("label") for section in sections if section.get("label")]
+        self.assertIn("New Window", labels)
+        self.assertIn("Pin to Dock", labels)
+        self.assertNotIn("Window State", labels)
+        self.assertNotIn("Move to Tag", labels)
+        self.assertNotIn("Move to Monitor", labels)
+        self.assertNotIn("Close Window", labels)
+        self.assertNotIn("Force Kill Window", labels)
+        self.assertNotIn("Windows (2)", labels)
+        self.assertFalse(
+            any(section.get("submenu") for section in sections)
+        )
+        by_action = {
+            section.get("action"): section
+            for section in sections
+            if section.get("action")
+        }
+        self.assertEqual(by_action["pin"]["label"], "Pin to Dock")
+        self.assertEqual(by_action["minimize-all"]["label"], "Minimize All Windows")
+        self.assertEqual(by_action["minimize-all"]["argument"], "12,15")
+        self.assertFalse(by_action["minimize-all"].get("danger"))
+        self.assertEqual(by_action["close-all"]["label"], "Close All Windows")
+        self.assertEqual(by_action["close-all"]["argument"], "12,15")
+        self.assertTrue(by_action["close-all"]["danger"])
+
+        pinned_sections = dock_clients.client_context_menu_sections(
+            data | {"pinned": True}
+        )
+        pinned = next(
+            section for section in pinned_sections if section.get("action") == "pin"
+        )
+        self.assertEqual(pinned["label"], "Unpin from Dock")
+
+        all_minimized = {
+            **data,
+            "windows": [
+                {**window, "minimized": True} for window in data["windows"]
+            ],
+        }
+        restore_sections = dock_clients.client_context_menu_sections(all_minimized)
+        restore = next(
+            section
+            for section in restore_sections
+            if section.get("action") == "restore-all"
+        )
+        self.assertEqual(restore["label"], "Restore All Windows")
+
+        single = dock_clients.client_context_menu_sections(data | {"windows": []})
+        single_labels = [
+            section.get("label") for section in single if section.get("label")
+        ]
+        self.assertIn("Pin to Dock", single_labels)
+        self.assertNotIn("Window State", single_labels)
+        self.assertNotIn("Move to Tag", single_labels)
+        self.assertNotIn("Close Window", single_labels)
+        self.assertNotIn("Close All Windows", single_labels)
+        self.assertFalse(
+            any(
+                section.get("action") in ("minimize-all", "restore-all", "close-all")
+                for section in single
+            )
+        )
+
+        preview_sections = dock_clients.client_context_menu_sections(
+            data | {"from_preview": True}
+        )
+        preview_labels = [
+            section.get("label")
+            for section in preview_sections
+            if section.get("label")
+        ]
+        self.assertIn("Window State", preview_labels)
+        self.assertIn("Move to Tag", preview_labels)
+        self.assertIn("Copy Window Title", preview_labels)
+        self.assertIn("Close Window", preview_labels)
+        self.assertNotIn("Minimize All Windows", preview_labels)
+        self.assertNotIn("Close All Windows", preview_labels)
+        self.assertEqual(dock_clients.window_count_badge_text(None), "")
+        self.assertEqual(dock_clients.window_count_badge_text(1), "")
+        self.assertEqual(dock_clients.window_count_badge_text(2), "2")
+        self.assertEqual(dock_clients.window_count_badge_text(9), "9")
+        self.assertEqual(dock_clients.window_count_badge_text(10), "9+")
+
     def test_client_context_menu_builds_vertical_sections_and_submenus(self) -> None:
         client = self._client(
             12,
@@ -239,6 +348,7 @@ class DockClientLogicTests(unittest.TestCase):
             icon="kitty",
             tag_indices=(1, 2, 3),
             monitor_names=["HDMI-A-1", "eDP-1"],
+            from_preview=True,
         )
         sections = dock_clients.client_context_menu_sections(data)
         labels = [
@@ -250,6 +360,7 @@ class DockClientLogicTests(unittest.TestCase):
             labels,
             [
                 "New Window",
+                "Pin to Dock",
                 "Copy Window Title",
                 "Close Window",
                 "Force Kill Window",
@@ -264,6 +375,7 @@ class DockClientLogicTests(unittest.TestCase):
             for section in sections
             if section.get("label")
         }
+        self.assertEqual(by_label["Pin to Dock"]["action"], "pin")
         state = by_label["Window State"]
         self.assertEqual(state["submenu"], "window-state")
         state_by_label = {
@@ -717,7 +829,7 @@ class DockClientLogicTests(unittest.TestCase):
         self.assertEqual((layout["cols"], layout["rows"]), (4, 2))
         self.assertEqual((layout["width"], layout["height"]), (924, 366))
 
-    def test_preview_controls_place_pin_left_and_actions_right(self) -> None:
+    def test_preview_controls_place_global_left_actions_right_and_floating_bottom_right(self) -> None:
         controls = dock_clients.preview_control_layout(216, 172)
         centers = {
             name: controls[name]["center"]
@@ -725,18 +837,25 @@ class DockClientLogicTests(unittest.TestCase):
         }
         self.assertEqual(
             list(centers),
-            ["pin", "maximize", "minimize", "close"],
+            ["global", "maximize", "minimize", "close", "floating"],
         )
-        self.assertLess(centers["pin"][0], centers["maximize"][0])
+        self.assertLess(centers["global"][0], centers["maximize"][0])
         self.assertLess(centers["maximize"][0], centers["minimize"][0])
         self.assertLess(centers["minimize"][0], centers["close"][0])
-        self.assertEqual(centers["pin"][1], centers["close"][1])
+        self.assertEqual(centers["global"][1], centers["close"][1])
+        self.assertEqual(centers["floating"][0], centers["close"][0])
+        self.assertGreater(centers["floating"][1], centers["close"][1])
         rects = [controls[name]["rect"] for name in dock_clients.PREVIEW_CONTROLS]
         self.assertLessEqual(rects[0][0] + rects[0][2], rects[1][0])
         self.assertLessEqual(rects[1][0] + rects[1][2], rects[2][0])
         self.assertLessEqual(rects[2][0] + rects[2][2], rects[3][0])
         self.assertGreaterEqual(rects[0][0], 0)
         self.assertLessEqual(rects[3][0] + rects[3][2], 216)
+        floating_rect = controls["floating"]["rect"]
+        self.assertGreater(floating_rect[1], controls["close"]["rect"][1])
+        self.assertGreaterEqual(floating_rect[0], 0)
+        self.assertLessEqual(floating_rect[0] + floating_rect[2], 216)
+        self.assertLessEqual(floating_rect[1] + floating_rect[3], 172)
 
     def test_dock_pin_toggle_adds_and_removes_app_items(self) -> None:
         client = {"appid": "kitty"}

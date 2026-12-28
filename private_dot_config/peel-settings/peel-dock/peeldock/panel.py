@@ -322,6 +322,8 @@ class DockPanel(
 
     def schedule_hover_preview(self) -> None:
         self.cancel_preview_timer()
+        if self.app.context_menu_open:
+            return
         if not self.dock.get("show_previews", True):
             self.app.close_preview_for_panel(self)
             return
@@ -346,6 +348,7 @@ class DockPanel(
         if (
             not self.running
             or self.destroying
+            or self.app.context_menu_open
             or not self.pointer_inside
             or self.hover_index is None
         ):

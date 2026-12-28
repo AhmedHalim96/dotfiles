@@ -303,6 +303,33 @@ def current_tag_clients(
     return result
 
 
+def dock_window_snapshot(windows: Iterable[Any] | None) -> list[dict]:
+    """Normalize grouped dock windows for the context-menu window switcher."""
+    result: list[dict] = []
+    seen: set[int] = set()
+    for window in windows or []:
+        if not isinstance(window, dict):
+            continue
+        client_id = client_window_id(window)
+        if not isinstance(client_id, int) or client_id in seen:
+            continue
+        seen.add(client_id)
+        result.append(
+            {
+                "client_id": client_id,
+                "title": str(window.get("title") or "Untitled"),
+                "appid": str(window.get("appid") or ""),
+                "focused": bool(
+                    window.get("focused") or window.get("is_focused")
+                ),
+                "minimized": bool(
+                    window.get("minimized") or window.get("is_minimized")
+                ),
+            }
+        )
+    return result
+
+
 def client_context_data(
     client: dict,
     *,
@@ -311,6 +338,9 @@ def client_context_data(
     monitor_names: Iterable[str] | None,
     remembered_tags: Iterable[int] | None = None,
     entry: DesktopEntry | None = None,
+    windows: Iterable[Any] | None = None,
+    pinned: bool = False,
+    from_preview: bool = False,
 ) -> dict:
     """Build the same snapshot the eww context menu used."""
     appid = str(client.get("appid") or "").strip() or "unknown"
@@ -327,6 +357,7 @@ def client_context_data(
     monitors = [
         {"name": name, "active": name == client_monitor} for name in names
     ]
+    grouped_windows = dock_window_snapshot(windows)
 
     return {
         "id": client.get("id"),
@@ -340,6 +371,10 @@ def client_context_data(
         "is_minimized": bool(client.get("is_minimized")),
         "tags": tags,
         "monitors": monitors,
+        "windows": grouped_windows,
+        "window_count": max(1, len(grouped_windows)),
+        "pinned": bool(pinned),
+        "from_preview": bool(from_preview),
         "app_tasks": app_context_tasks(client, entry),
     }
 
@@ -669,6 +704,16 @@ CLIENT_ACTION_MENU = (
 def client_context_menu_sections(data: dict) -> list[dict]:
     """Build vertical GTK menu sections and submenus from a client snapshot."""
     sections: list[dict] = []
+    grouped_windows = [
+        window
+        for window in (data.get("windows") or [])
+        if isinstance(window, dict)
+        and isinstance(window.get("client_id", window.get("id")), int)
+        and not isinstance(window.get("client_id", window.get("id")), bool)
+    ]
+    from_preview = bool(data.get("from_preview"))
+    is_group = len(grouped_windows) > 1 and not from_preview
+
     task_sections: list[dict] = []
     for task in data.get("app_tasks") or []:
         if not isinstance(task, dict):
@@ -688,6 +733,61 @@ def client_context_menu_sections(data: dict) -> list[dict]:
         sections.extend(task_sections)
         sections.append({"separator": True})
 
+    pinned = bool(data.get("pinned"))
+    sections.append(
+        {
+            "label": "Unpin from Dock" if pinned else "Pin to Dock",
+            "tooltip": (
+                "Remove this app from the dock"
+                if pinned
+                else "Pin this app to the dock"
+            ),
+            "action": "pin",
+            "argument": "",
+        }
+    )
+
+    if is_group:
+        sections.append({"separator": True})
+        ids = ",".join(
+            str(window.get("client_id", window.get("id")))
+            for window in grouped_windows
+        )
+        count = len(grouped_windows)
+        all_minimized = all(
+            bool(window.get("minimized")) for window in grouped_windows
+        )
+        sections.append(
+            {
+                "label": (
+                    "Restore All Windows"
+                    if all_minimized
+                    else "Minimize All Windows"
+                ),
+                "tooltip": (
+                    f"Restore all {count} grouped windows"
+                    if all_minimized
+                    else f"Minimize all {count} grouped windows"
+                ),
+                "action": "restore-all" if all_minimized else "minimize-all",
+                "argument": ids,
+            }
+        )
+        sections.append(
+            {
+                "label": "Close All Windows",
+                "tooltip": f"Close all {count} grouped windows",
+                "action": "close-all",
+                "argument": ids,
+                "danger": True,
+            }
+        )
+        return sections
+
+    if not from_preview:
+        return sections
+
+    sections.append({"separator": True})
     state_items: list[dict] = []
     for entry in CLIENT_STATE_MENU:
         if entry is None:
@@ -1032,6 +1132,19 @@ def dock_row_positions(
     return row_w, entries
 
 
+def window_count_badge_text(count: Any) -> str:
+    """Return the short count label shown on a grouped dock icon."""
+    try:
+        number = int(count)
+    except (TypeError, ValueError, OverflowError):
+        return ""
+    if number <= 1:
+        return ""
+    if number > 9:
+        return "9+"
+    return str(number)
+
+
 PREVIEW_CARD_WIDTH = 216
 PREVIEW_CARD_HEIGHT = 172
 PREVIEW_CARD_GAP = 12
@@ -1046,7 +1159,7 @@ PREVIEW_THUMB_MAX_HEIGHT = 184
 PREVIEW_CONTROL_RADIUS = 10
 PREVIEW_CONTROL_INSET = 14
 PREVIEW_CONTROL_GAP = 4
-PREVIEW_CONTROLS = ("pin", "maximize", "minimize", "close")
+PREVIEW_CONTROLS = ("global", "maximize", "minimize", "close", "floating")
 
 
 def preview_control_layout(
@@ -1057,18 +1170,22 @@ def preview_control_layout(
     inset: int = PREVIEW_CONTROL_INSET,
     gap: int = PREVIEW_CONTROL_GAP,
 ) -> dict:
-    """Place pin on the left and maximize/minimize/close on the right."""
-    del card_h
+    """Place global on the left, window actions on the right, floating at bottom-right."""
     width = max(1, int(card_w))
+    height = max(1, int(card_h))
     r = max(1, int(radius))
     center_y = int(inset)
     close_x = width - int(inset)
+    floating_y = int(
+        round(height - PREVIEW_THUMB_PAD - PREVIEW_FOOTER_HEIGHT / 2.0)
+    )
     step = 2 * r + int(gap)
     centers = {
-        "pin": (int(inset), center_y),
+        "global": (int(inset), center_y),
         "maximize": (close_x - 2 * step, center_y),
         "minimize": (close_x - step, center_y),
         "close": (close_x, center_y),
+        "floating": (close_x, floating_y),
     }
     half = r + 1
     return {

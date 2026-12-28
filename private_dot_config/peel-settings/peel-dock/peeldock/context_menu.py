@@ -15,12 +15,12 @@ from peelgen.dock_clients import (
 from .windows import create_layer_window
 
 
-MENU_PAD = 10
+MENU_PAD = 8
 MENU_GAP = 4
 MENU_MARGIN = 14
-MENU_ICON_SIZE = 32
-MAIN_MENU_MIN_WIDTH = 252
-SUBMENU_MIN_WIDTH = 188
+MENU_ICON_SIZE = 28
+MAIN_MENU_MIN_WIDTH = 220
+SUBMENU_MIN_WIDTH = 164
 
 
 class ContextMenuMixin:
@@ -53,7 +53,34 @@ class ContextMenuMixin:
             count = 0
         return tuple(range(1, count + 1))
 
-    def context_menu_data_for_client(self, client_id: int) -> dict | None:
+    def grouped_windows_for_client(self, client_id: int) -> list[dict]:
+        """Return the dock item's grouped windows containing ``client_id``."""
+        for panel in list(getattr(self, "panels", {}).values()):
+            try:
+                items = panel.items()
+            except Exception:
+                continue
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                windows = item.get("windows")
+                if not isinstance(windows, list):
+                    continue
+                for window in windows:
+                    if not isinstance(window, dict):
+                        continue
+                    window_id = window.get("client_id", window.get("id"))
+                    if (
+                        isinstance(window_id, int)
+                        and not isinstance(window_id, bool)
+                        and window_id == client_id
+                    ):
+                        return [dict(entry) for entry in windows if isinstance(entry, dict)]
+        return []
+
+    def context_menu_data_for_client(
+        self, client_id: int, from_preview: bool = False
+    ) -> dict | None:
         client = self.clients.get(client_id)
         if not isinstance(client, dict):
             return None
@@ -63,6 +90,11 @@ class ContextMenuMixin:
         desktop_id = self.desktop_id_for_client(client)
         if desktop_id:
             entry = self.entries.get(desktop_id)
+        pinned = False
+        try:
+            pinned = bool(self.client_is_pinned(client))
+        except Exception:
+            pinned = False
         return client_context_data(
             client,
             icon=self.client_icon_name(client.get("appid")),
@@ -70,6 +102,9 @@ class ContextMenuMixin:
             monitor_names=list(self.monitors.keys()),
             remembered_tags=remembered,
             entry=entry,
+            windows=self.grouped_windows_for_client(client_id),
+            pinned=pinned,
+            from_preview=from_preview,
         )
 
     def _load_menu_icon(self, icon_name: str, pixel: int = MENU_ICON_SIZE):
@@ -149,9 +184,9 @@ class ContextMenuMixin:
         if spec.get("submenu"):
             style.add_class("submenu")
 
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         symbol_slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        symbol_slot.set_size_request(16, 16)
+        symbol_slot.set_size_request(14, 14)
         if spec.get("active"):
             check = Gtk.Label(label="✓")
             check.set_valign(Gtk.Align.CENTER)
@@ -162,7 +197,7 @@ class ContextMenuMixin:
         label = self._menu_label(
             str(spec.get("label") or ""),
             "peel-menu-item-label",
-            max_chars=38,
+            max_chars=30,
             ellipsize=True,
         )
         label.set_hexpand(True)
@@ -195,7 +230,7 @@ class ContextMenuMixin:
         content.set_size_request(MAIN_MENU_MIN_WIDTH, -1)
 
         # ---- header ---------------------------------------------------
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         header.get_style_context().add_class("peel-menu-header")
         icon = Gtk.Image()
         pixbuf = self._load_menu_icon(data.get("icon"), MENU_ICON_SIZE)
@@ -214,7 +249,7 @@ class ContextMenuMixin:
             self._menu_label(
                 data.get("title", ""),
                 "peel-menu-title",
-                max_chars=34,
+                max_chars=26,
                 ellipsize=True,
                 tooltip=data.get("title", ""),
             ),
@@ -222,11 +257,22 @@ class ContextMenuMixin:
             False,
             0,
         )
+        subtitle = str(data.get("appid") or "")
+        try:
+            window_count = int(data.get("window_count") or 0)
+        except (TypeError, ValueError):
+            window_count = 0
+        if window_count > 1:
+            subtitle = (
+                f"{subtitle} · {window_count} windows"
+                if subtitle
+                else f"{window_count} windows"
+            )
         title_box.pack_start(
             self._menu_label(
-                data.get("appid", ""),
+                subtitle,
                 "peel-menu-sub",
-                max_chars=34,
+                max_chars=26,
                 ellipsize=True,
             ),
             False,
@@ -402,11 +448,11 @@ class ContextMenuMixin:
 
     def _on_context_menu_action(self, _button, action: str, argument: str) -> None:
         client_id = getattr(self, "menu_client_id", None)
-        from_preview = bool(getattr(self, "menu_from_preview", False))
-        # Running an action from a preview's context menu should not dismiss
-        # the remaining preview cards (closing the last window still closes
-        # the preview through the normal client refresh).
-        self.close_context_menu(keep_preview=from_preview)
+        # Acting on a window from its preview's context menu should dismiss
+        # the preview instead of leaving stale cards behind after the window
+        # state/title/tag changes.
+        self.close_context_menu(keep_preview=False)
+        self.close_preview()
         if isinstance(client_id, int):
             self.perform_client_action(client_id, action, argument)
 
@@ -466,10 +512,23 @@ class ContextMenuMixin:
     ) -> None:
         if not isinstance(client_id, int):
             return
+        # A context menu owns the pointer until it closes: cancel any pending
+        # hover-preview timers so a preview cannot pop up and dismiss the menu.
+        for dock_panel in list(getattr(self, "panels", {}).values()):
+            try:
+                dock_panel.cancel_preview_timer()
+            except Exception:
+                pass
+        self.cancel_preview_close()
         self.close_context_menu(schedule_hide=False, keep_preview=True)
         if not preserve_preview:
             self.close_preview(schedule_panel_hide=False)
-        data = self.context_menu_data_for_client(client_id)
+        if preserve_preview:
+            data = self.context_menu_data_for_client(
+                client_id, from_preview=True
+            )
+        else:
+            data = self.context_menu_data_for_client(client_id)
         if data is None:
             return
 
