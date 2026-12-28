@@ -1,0 +1,409 @@
+"""Transient system HUDs: keyboard layout, volume/mute and Bluetooth.
+
+The pure :class:`HudTracker` suppresses the initial state and only emits a HUD
+when a meaningful property changes.  The watchers are background event
+sources (``pactl subscribe`` and BlueZ D-Bus signals) with debouncing; the
+status poller also feeds the same tracker as a fallback, so duplicate events
+collapse into a single HUD update.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import select
+import shutil
+import subprocess
+import threading
+import time
+
+from . import data
+
+AUDIO_DEBOUNCE = 0.14
+BLUETOOTH_DEBOUNCE = 0.35
+
+_BLUETOOTH_IGNORED_TITLES = {"", "connected", "disconnected", "disabled", "unknown"}
+
+
+def keyboard_hud(full_layout: str) -> dict:
+    full = " ".join(str(full_layout or "English (US)").split()) or "English (US)"
+    return {
+        "kind": "keyboard",
+        "icon": "󰌌",
+        "title": full,
+        "subtitle": f"Keyboard Layout · {data.short_layout(full)}",
+    }
+
+
+def audio_hud(state: dict) -> dict:
+    audio = state if isinstance(state, dict) else {}
+    volume = max(0, min(150, int(audio.get("volume") or 0)))
+    muted = bool(audio.get("is_muted"))
+    icon = str(audio.get("icon") or ("󰝟" if muted else "󰕿"))
+    sink = str(audio.get("active_sink") or "").strip()
+    subtitle = sink if sink and sink.lower() != "unknown" else "Volume"
+    return {
+        "kind": "volume",
+        "icon": icon,
+        "title": "Muted" if muted else f"{volume}%",
+        "subtitle": subtitle,
+        "progress": max(0.0, min(1.0, volume / 100.0)),
+        "muted": muted,
+    }
+
+
+def bluetooth_hud(state: dict) -> dict:
+    bt = state if isinstance(state, dict) else {}
+    enabled = bool(bt.get("enabled"))
+    connected = bool(bt.get("connected"))
+    name = str(bt.get("connected_name") or "").strip()
+    battery = str(bt.get("connected_battery") or "").strip()
+    icon = str(bt.get("icon") or ("󰂱" if connected else "󰂯"))
+    if connected:
+        title = name if name.casefold() not in _BLUETOOTH_IGNORED_TITLES else "Bluetooth"
+        subtitle = f"Connected · {battery}" if battery else "Connected"
+    else:
+        title = "Bluetooth"
+        subtitle = "On" if enabled else "Off"
+    return {
+        "kind": "bluetooth",
+        "icon": icon,
+        "title": title,
+        "subtitle": subtitle,
+    }
+
+
+class HudTracker:
+    """Change detector shared by the event watchers and status poller."""
+
+    def __init__(self) -> None:
+        self._keyboard: str | None = None
+        self._audio: tuple | None = None
+        self._bluetooth: tuple | None = None
+
+    def keyboard(self, full_layout: str) -> dict | None:
+        full = " ".join(str(full_layout or "").split()) or "English (US)"
+        if full == self._keyboard:
+            return None
+        first = self._keyboard is None
+        self._keyboard = full
+        return None if first else keyboard_hud(full)
+
+    def audio(self, state: dict) -> dict | None:
+        audio = state if isinstance(state, dict) else {}
+        signature = (
+            int(audio.get("volume") or 0),
+            bool(audio.get("is_muted")),
+            str(audio.get("active_sink") or ""),
+        )
+        if signature == self._audio:
+            return None
+        first = self._audio is None
+        self._audio = signature
+        return None if first else audio_hud(audio)
+
+    def bluetooth(self, state: dict) -> dict | None:
+        bt = state if isinstance(state, dict) else {}
+        enabled = bool(bt.get("enabled"))
+        connected = bool(bt.get("connected"))
+        name = str(bt.get("connected_name") or "") if connected else ""
+        battery = str(bt.get("connected_battery") or "") if connected else ""
+        signature = (enabled, connected, name, battery)
+        if signature == self._bluetooth:
+            return None
+        first = self._bluetooth is None
+        self._bluetooth = signature
+        return None if first else bluetooth_hud(bt)
+
+
+class AudioWatcher:
+    """Follow PulseAudio/PipeWire events via ``pactl subscribe``."""
+
+    def __init__(self, callback, debounce: float = AUDIO_DEBOUNCE):
+        self.callback = callback
+        self.debounce = debounce
+        self._stop = threading.Event()
+        self._proc: subprocess.Popen | None = None
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(
+            target=self._run, name="peelbar-hud-audio", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._lock:
+            proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        if self._thread is not None:
+            self._thread.join(timeout=0.5)
+
+    def _emit(self) -> None:
+        if self._stop.is_set():
+            return
+        try:
+            from .status.audio import read_audio
+
+            self.callback(read_audio())
+        except Exception as exc:  # noqa: BLE001 - keep watcher alive
+            print(f"peel-bar: audio HUD refresh failed: {exc}", flush=True)
+
+    def _run(self) -> None:
+        if shutil.which("pactl") is None:
+            return
+        while not self._stop.is_set():
+            proc = None
+            try:
+                proc = subprocess.Popen(
+                    ["pactl", "subscribe"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    bufsize=0,
+                )
+            except OSError:
+                self._stop.wait(2.0)
+                continue
+            with self._lock:
+                self._proc = proc
+            assert proc.stdout is not None
+            fd = proc.stdout.fileno()
+            buffer = b""
+            dirty = False
+            deadline = 0.0
+            try:
+                while not self._stop.is_set():
+                    timeout = 0.2
+                    if dirty:
+                        timeout = max(0.0, min(0.2, deadline - time.monotonic()))
+                    ready, _, _ = select.select([fd], [], [], timeout)
+                    if ready:
+                        try:
+                            chunk = os.read(fd, 4096)
+                        except OSError:
+                            chunk = b""
+                        if not chunk:
+                            break
+                        buffer += chunk
+                        while b"\n" in buffer:
+                            line, buffer = buffer.split(b"\n", 1)
+                            text = line.decode("utf-8", "replace")
+                            if "Event" in text and any(
+                                token in text
+                                for token in ("sink", "server", "card", "input")
+                            ):
+                                dirty = True
+                                deadline = time.monotonic() + self.debounce
+                    now = time.monotonic()
+                    if dirty and now >= deadline and not ready:
+                        dirty = False
+                        self._emit()
+                    if proc.poll() is not None and not ready and not dirty:
+                        break
+                if dirty and not self._stop.is_set():
+                    self._emit()
+            except Exception as exc:  # noqa: BLE001 - retry subscription
+                if not self._stop.is_set():
+                    print(f"peel-bar: audio watcher stopped: {exc}", flush=True)
+            finally:
+                with self._lock:
+                    if self._proc is proc:
+                        self._proc = None
+                if proc.poll() is None:
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=0.5)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+            if not self._stop.is_set():
+                self._stop.wait(1.5)
+
+
+class BluetoothWatcher:
+    """Listen for BlueZ device/adapter changes on the system D-Bus."""
+
+    def __init__(self, callback, debounce: float = BLUETOOTH_DEBOUNCE):
+        self.callback = callback
+        self.debounce = debounce
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._stop_event: asyncio.Event | None = None
+        self._bus = None
+        self._timer = None
+        self.active = False
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        try:
+            import dbus_next  # noqa: F401
+        except Exception:  # noqa: BLE001 - status polling fallback remains
+            return
+        self._thread = threading.Thread(
+            target=self._thread_main, name="peelbar-hud-bluetooth", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        loop = self._loop
+        event = self._stop_event
+        if loop is not None and event is not None:
+            try:
+                loop.call_soon_threadsafe(event.set)
+            except RuntimeError:
+                pass
+        if self._thread is not None:
+            self._thread.join(timeout=0.8)
+
+    def _thread_main(self) -> None:
+        try:
+            asyncio.run(self._async_main())
+        except Exception as exc:  # noqa: BLE001 - polling fallback remains
+            if not self._stop.is_set():
+                print(f"peel-bar: Bluetooth watcher stopped: {exc}", flush=True)
+
+    async def _call(self, Message, MessageType, **kwargs):
+        if self._bus is None:
+            return None
+        reply = await self._bus.call(Message(**kwargs))
+        if reply is not None and reply.message_type == MessageType.METHOD_RETURN:
+            return reply.body
+        return None
+
+    async def _async_main(self) -> None:
+        from dbus_next.aio import MessageBus
+        from dbus_next.constants import BusType
+        from dbus_next.message import Message, MessageType
+
+        self._loop = asyncio.get_running_loop()
+        self._stop_event = asyncio.Event()
+        if self._stop.is_set():
+            return
+        try:
+            bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        except Exception as exc:  # noqa: BLE001 - no system bus
+            print(f"peel-bar: Bluetooth D-Bus unavailable: {exc}", flush=True)
+            return
+        self._bus = bus
+        self.active = True
+        for rule in (
+            "type='signal',sender='org.bluez',"
+            "interface='org.freedesktop.DBus.Properties',"
+            "member='PropertiesChanged',arg0='org.bluez.Device1'",
+            "type='signal',sender='org.bluez',"
+            "interface='org.freedesktop.DBus.Properties',"
+            "member='PropertiesChanged',arg0='org.bluez.Adapter1'",
+            "type='signal',sender='org.bluez',"
+            "interface='org.freedesktop.DBus.Properties',"
+            "member='PropertiesChanged',arg0='org.bluez.Battery1'",
+            "type='signal',sender='org.bluez',"
+            "interface='org.freedesktop.DBus.ObjectManager',"
+            "member='InterfacesAdded'",
+            "type='signal',sender='org.bluez',"
+            "interface='org.freedesktop.DBus.ObjectManager',"
+            "member='InterfacesRemoved'",
+        ):
+            try:
+                await self._call(
+                    Message,
+                    MessageType,
+                    destination="org.freedesktop.DBus",
+                    path="/org/freedesktop/DBus",
+                    interface="org.freedesktop.DBus",
+                    member="AddMatch",
+                    signature="s",
+                    body=[rule],
+                )
+            except Exception:  # noqa: BLE001 - best effort
+                pass
+        bus.add_message_handler(self._on_message)
+        try:
+            await self._stop_event.wait()
+        finally:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            self.active = False
+            try:
+                bus.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+            self._bus = None
+
+    def _on_message(self, message) -> bool:
+        try:
+            if not message.message_type.name == "SIGNAL":
+                return False
+            if not str(message.path or "").startswith("/org/bluez"):
+                return False
+            member = str(message.member or "")
+            interface = str(message.interface or "")
+            if interface == "org.freedesktop.DBus.Properties":
+                if member != "PropertiesChanged":
+                    return False
+                body = message.body or []
+                changed_iface = str(body[0]) if body else ""
+                if changed_iface not in (
+                    "org.bluez.Device1",
+                    "org.bluez.Adapter1",
+                    "org.bluez.Battery1",
+                ):
+                    return False
+            elif interface != "org.freedesktop.DBus.ObjectManager":
+                return False
+            loop = self._loop
+            if loop is None:
+                return False
+            loop.call_soon_threadsafe(self._schedule_emit)
+        except Exception:  # noqa: BLE001 - never break the bus loop
+            pass
+        return False
+
+    def _schedule_emit(self) -> None:
+        loop = self._loop
+        if loop is None or self._stop.is_set():
+            return
+        if self._timer is not None:
+            self._timer.cancel()
+        self._timer = loop.call_later(self.debounce, self._emit)
+
+    def _emit(self) -> None:
+        self._timer = None
+        if self._stop.is_set():
+            return
+
+        async def run() -> None:
+            try:
+                from .status.bluetooth import read_bluetooth
+
+                state = await asyncio.to_thread(read_bluetooth, True)
+                if not self._stop.is_set():
+                    self.callback(state)
+            except Exception as exc:  # noqa: BLE001 - keep watcher alive
+                print(f"peel-bar: Bluetooth HUD refresh failed: {exc}", flush=True)
+
+        self._loop.create_task(run())
+
+
+__all__ = [
+    "AudioWatcher",
+    "BluetoothWatcher",
+    "HudTracker",
+    "audio_hud",
+    "bluetooth_hud",
+    "keyboard_hud",
+]

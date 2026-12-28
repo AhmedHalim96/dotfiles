@@ -1,0 +1,822 @@
+"""Tests for the notification store, daemon protocol, HUD tracker and CSS."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+import zlib
+from pathlib import Path
+from unittest import mock
+
+from peelbar import hud
+from peelbar.notifications.client import decode_state
+from peelbar.status.notifications import read_notifications
+from peelgen import notifications
+from peelgen.generators.bar_gtk import bar_style
+from peelgen.notifications import NotificationStore
+from tests.support import minimal_settings
+
+
+def _rgba_image_data(width: int = 2, height: int = 2) -> list:
+    rows = []
+    for y in range(height):
+        for x in range(width):
+            rows.append(bytes([x * 100 % 256, y * 100 % 256, 200, 255]))
+    return [width, height, width * 4, True, 8, 4, b"".join(rows)]
+
+
+class NotificationStoreTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.state_path = self.root / "state.json"
+
+    def _store(self) -> NotificationStore:
+        return NotificationStore(self.state_path)
+
+    def test_add_persists_history_and_next_id(self) -> None:
+        store = self._store()
+        cid, record, replaced = store.add(
+            app_name="Firefox",
+            summary="Download complete",
+            body="file.iso",
+            app_icon="firefox",
+            actions=["open", "Open File"],
+            hints={"urgency": 1, "category": "transfer"},
+            expire_timeout=4000,
+            now=100.0,
+        )
+        self.assertEqual(cid, 1)
+        self.assertFalse(replaced)
+        self.assertEqual(record["summary"], "Download complete")
+        self.assertEqual(record["actions"], [{"key": "open", "label": "Open File"}])
+        self.assertEqual(record["category"], "transfer")
+        self.assertIn(1, store.active_ids)
+
+        reloaded = self._store()
+        self.assertEqual(reloaded.dnd, False)
+        self.assertEqual(len(reloaded.notifications), 1)
+        self.assertEqual(reloaded.notifications[0]["id"], 1)
+        self.assertEqual(reloaded.active_ids, set())
+        cid2, _record, _ = reloaded.add(app_name="App", summary="Next")
+        self.assertEqual(cid2, 2)
+
+    def test_replacement_reuses_id_and_retains_created_at(self) -> None:
+        store = self._store()
+        cid, first, replaced = store.add(
+            app_name="Chat", summary="First", expire_timeout=5000, now=10.0
+        )
+        self.assertEqual(cid, 1)
+        self.assertFalse(replaced)
+        cid2, second, replaced2 = store.add(
+            app_name="Chat",
+            replaces_id=cid,
+            summary="Second",
+            expire_timeout=9000,
+            now=40.0,
+        )
+        self.assertEqual(cid2, cid)
+        self.assertTrue(replaced2)
+        self.assertEqual(len(store.notifications), 1)
+        self.assertEqual(second["summary"], "Second")
+        self.assertEqual(second["created_at"], 10.0)
+        self.assertEqual(second["updated_at"], 40.0)
+        self.assertEqual(store.active_ids, {1})
+
+        # A replacement for an inactive history record re-activates it.
+        store.close(cid, 3)
+        self.assertEqual(store.active_ids, set())
+        cid3, third, replaced3 = store.add(
+            app_name="Chat", replaces_id=cid, summary="Third"
+        )
+        self.assertEqual(cid3, cid)
+        self.assertTrue(replaced3)
+        self.assertIn(cid, store.active_ids)
+        self.assertIsNone(third["closed_reason"])
+
+        # Unknown replaces_id allocates a fresh id.
+        cid4, _rec, replaced4 = store.add(
+            app_name="Chat", replaces_id=999, summary="Unknown"
+        )
+        self.assertNotEqual(cid4, 999)
+        self.assertFalse(replaced4)
+
+    def test_timeouts_urgency_and_dnd(self) -> None:
+        store = self._store()
+        _cid, record, _ = store.add(
+            app_name="A", summary="default", expire_timeout=-1
+        )
+        self.assertEqual(record["expire_timeout"], notifications.DEFAULT_TIMEOUT_MS)
+        _cid, record, _ = store.add(
+            app_name="A", summary="never", expire_timeout=0
+        )
+        self.assertEqual(record["expire_timeout"], 0)
+        _cid, record, _ = store.add(
+            app_name="A", summary="critical", hints={"urgency": 2}
+        )
+        self.assertEqual(record["expire_timeout"], 0)
+        _cid, record, _ = store.add(
+            app_name="A", summary="clamped", expire_timeout=10
+        )
+        self.assertEqual(record["expire_timeout"], 500)
+        store.set_dnd(True)
+        _cid, record, _ = store.add(
+            app_name="A", summary="during dnd", expire_timeout=1000
+        )
+        self.assertEqual(record["expire_timeout"], 1000)
+        self.assertTrue(self._store().dnd)
+
+    def test_close_keeps_history_remove_dismiss_and_clear_delete(self) -> None:
+        store = self._store()
+        cid, _record, _ = store.add(app_name="A", summary="one")
+        closed, was_active = store.close(cid, 3)
+        self.assertIsNotNone(closed)
+        self.assertTrue(was_active)
+        self.assertEqual(store.notifications[0]["closed_reason"], 3)
+        self.assertEqual(len(store.notifications), 1)
+        _closed_again, was_active_again = store.close(cid, 3)
+        self.assertFalse(was_active_again)
+
+        cid2, _record, _ = store.add(app_name="B", summary="two")
+        removed, was_active = store.remove(cid2)
+        self.assertIsNotNone(removed)
+        self.assertTrue(was_active)
+        self.assertEqual([item["id"] for item in store.notifications], [cid])
+
+        cid3, _record, _ = store.add(app_name="C", summary="three")
+        store.close(cid3, 1)
+        derived = store.dismiss(cid)
+        self.assertIsNotNone(derived)
+        self.assertEqual([item["id"] for item in store.notifications], [cid3])
+        self.assertEqual(store.active_ids, set())
+        cid4, _record, _ = store.add(app_name="D", summary="four")
+        closed_ids = store.clear_all(2)
+        self.assertEqual(closed_ids, [cid4])
+        self.assertEqual(store.notifications, [])
+        self.assertEqual(store.active_ids, set())
+
+    def test_images_are_saved_updated_and_cleaned_up(self) -> None:
+        store = self._store()
+        hint = _rgba_image_data()
+        cid, record, _ = store.add(
+            app_name="Screenshot",
+            summary="Saved",
+            hints={"image-data": hint},
+        )
+        image_path = Path(record["image_path"])
+        self.assertTrue(image_path.is_file())
+        self.assertEqual(image_path.parent, (self.root / "images").resolve())
+        self.assertEqual(image_path.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+
+        # Removing deletes the generated image.
+        store.remove(cid)
+        self.assertFalse(image_path.exists())
+
+        # Replacement without an image deletes the previous generated image.
+        cid2, first, _ = store.add(
+            app_name="Screenshot",
+            summary="One",
+            hints={"image-data": hint},
+        )
+        old_path = Path(first["image_path"])
+        self.assertTrue(old_path.is_file())
+        cid3, second, replaced = store.add(
+            app_name="Screenshot",
+            replaces_id=cid2,
+            summary="Two",
+        )
+        self.assertEqual(cid3, cid2)
+        self.assertTrue(replaced)
+        self.assertFalse(old_path.exists())
+        self.assertEqual(second["image_path"], "")
+
+        # A replacement that supplies a fresh image writes it in place.
+        cid4, with_image, _ = store.add(
+            app_name="Screenshot",
+            replaces_id=cid3,
+            summary="Three",
+            hints={"image-data": _rgba_image_data(1, 1)},
+        )
+        self.assertEqual(cid4, cid3)
+        self.assertTrue(Path(with_image["image_path"]).is_file())
+
+        # External image paths are left alone when history is cleared.
+        external = self.root / "external.png"
+        external.write_bytes(b"keep")
+        store.add(
+            app_name="App",
+            summary="External",
+            hints={"image-path": str(external)},
+        )
+        store.clear_all()
+        self.assertTrue(external.is_file())
+
+    def test_history_cap_evicts_oldest_and_deletes_image(self) -> None:
+        store = self._store()
+        with mock.patch.object(notifications, "MAX_HISTORY", 3):
+            cid, record, _ = store.add(
+                app_name="A",
+                summary="oldest",
+                hints={"image-data": _rgba_image_data(1, 1)},
+            )
+            old_image = Path(record["image_path"])
+            for index in range(2, 5):
+                store.add(app_name="A", summary=f"n{index}")
+        self.assertEqual(len(store.notifications), 3)
+        # Store did not enforce patched limit because it reads module constant;
+        # assert the newest are kept and the oldest is gone once capped.
+        self.assertNotIn(cid, [item["id"] for item in store.notifications])
+        self.assertFalse(old_image.exists())
+
+    def test_snapshot_status_grouping_and_relative_time(self) -> None:
+        store = self._store()
+        store.add(app_name="Firefox", summary="A", body="<b>hi</b>", now=1000.0)
+        store.add(
+            app_name="Firefox",
+            hints={"desktop-entry": "firefox"},
+            summary="B",
+            now=1005.0,
+        )
+        store.add(app_name="Kitty", summary="C", now=1010.0)
+        state = store.snapshot()
+        self.assertEqual(state["active_ids"], [1, 2, 3])
+        status = notifications.notification_status_from_state(state)
+        self.assertEqual(status["count"], 3)
+        self.assertFalse(status["dnd"])
+        self.assertIn("3", status["tooltip"])
+        groups = notifications.group_by_app(state["notifications"])
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(groups[0]["app_name"], "Kitty")
+        self.assertEqual(len(groups[0]["items"]), 1)
+        self.assertEqual(groups[1]["app_name"], "Firefox")
+        self.assertEqual(len(groups[1]["items"]), 2)
+        # Same desktop entry groups Firefox notifications together.
+        grouped = notifications.group_by_app(
+            [
+                {"app_id": "firefox", "app_name": "Firefox", "summary": "A"},
+                {
+                    "app_id": "firefox",
+                    "desktop_entry": "firefox",
+                    "app_name": "Firefox",
+                    "summary": "B",
+                },
+            ]
+        )
+        self.assertEqual(len(grouped), 1)
+        self.assertEqual(len(grouped[0]["items"]), 2)
+
+        self.assertEqual(notifications.relative_time(1000, now=1010), "now")
+        self.assertEqual(notifications.relative_time(1000, now=1120), "2m")
+        self.assertEqual(notifications.relative_time(1000, now=1000 + 7200), "2h")
+        self.assertEqual(
+            notifications.relative_time(1000, now=1000 + 3 * 86400), "3d"
+        )
+        self.assertEqual(notifications.relative_time("bad"), "")
+
+    def test_hints_and_action_normalisation(self) -> None:
+        self.assertEqual(
+            notifications.normalize_actions(
+                ["default", "Open", "open", "Open", "", "Ignored", "x"]
+            ),
+            [
+                {"key": "default", "label": "Open"},
+                {"key": "open", "label": "Open"},
+            ],
+        )
+        self.assertEqual(notifications.normalize_actions("bad"), [])
+        hints = notifications.extract_hints(
+            {
+                "urgency": 9,
+                "image-path": "file:///tmp/a%20b.png",
+                "resident": 1,
+                "transient": True,
+                "value": 42.5,
+                "desktop-entry": "firefox",
+            }
+        )
+        self.assertEqual(hints["urgency"], 2)
+        self.assertEqual(hints["image_path"], "/tmp/a b.png")
+        self.assertTrue(hints["resident"])
+        self.assertTrue(hints["transient"])
+        self.assertEqual(hints["progress"], 42.5)
+        self.assertEqual(hints["desktop_entry"], "firefox")
+        self.assertIsNone(
+            notifications.extract_hints({"value": 150})["progress"]
+        )
+
+    def test_png_encoder_validates_inputs(self) -> None:
+        raw = notifications.png_bytes_from_image_data(_rgba_image_data(1, 1))
+        self.assertIsNotNone(raw)
+        self.assertEqual(raw[:8], b"\x89PNG\r\n\x1a\n")
+        # Width/height live in the IHDR chunk payload.
+        width, height = struct.unpack(">II", raw[16:24])
+        self.assertEqual((width, height), (1, 1))
+        self.assertIsNotNone(zlib.decompress(raw[raw.find(b"IDAT") + 4 : -12]))
+        self.assertIsNone(notifications.png_bytes_from_image_data("bad"))
+        self.assertIsNone(
+            notifications.png_bytes_from_image_data([0, 10, 0, True, 8, 4, b""])
+        )
+        self.assertIsNone(
+            notifications.png_bytes_from_image_data([10, 10, 0, True, 8, 4, b"x"])
+        )
+
+    def test_read_notifications_status_from_file(self) -> None:
+        store = self._store()
+        store.add(app_name="A", summary="hi")
+        state = read_notifications(self.state_path)
+        self.assertEqual(state["count"], 1)
+        self.assertFalse(state["dnd"])
+        store.set_dnd(True)
+        state = read_notifications(self.state_path)
+        self.assertTrue(state["dnd"])
+        self.assertEqual(state["tooltip"], "Do Not Disturb")
+        self.assertEqual(
+            read_notifications(self.root / "missing.json")["count"], 0
+        )
+
+    def test_decode_state_handles_variants_and_bad_payloads(self) -> None:
+        self.assertEqual(
+            decode_state([b'{"dnd": true}']), {"dnd": True}
+        )
+        self.assertEqual(decode_state('{"dnd": false}'), {"dnd": False})
+        self.assertIsNone(decode_state("not-json"))
+        self.assertIsNone(decode_state([42]))
+        self.assertIsNone(decode_state([]))
+
+
+class HudTrackerTests(unittest.TestCase):
+    def test_keyboard_suppresses_baseline_and_emits_changes(self) -> None:
+        tracker = hud.HudTracker()
+        self.assertIsNone(tracker.keyboard("English (US)"))
+        self.assertIsNone(tracker.keyboard("English (US)"))
+        spec = tracker.keyboard("Arabic")
+        self.assertIsNotNone(spec)
+        self.assertEqual(spec["kind"], "keyboard")
+        self.assertEqual(spec["title"], "Arabic")
+        self.assertIn("Keyboard Layout", spec["subtitle"])
+
+    def test_audio_hud_reports_volume_mute_and_progress(self) -> None:
+        tracker = hud.HudTracker()
+        state = {
+            "volume": 40,
+            "is_muted": False,
+            "active_sink": "Speakers",
+            "icon": "󰕿",
+        }
+        self.assertIsNone(tracker.audio(state))
+        spec = tracker.audio(
+            {
+                "volume": 70,
+                "is_muted": False,
+                "active_sink": "Speakers",
+                "icon": "󰕿",
+            }
+        )
+        self.assertEqual(spec["title"], "70%")
+        self.assertAlmostEqual(spec["progress"], 0.7)
+        self.assertFalse(spec["muted"])
+        muted = tracker.audio(
+            {
+                "volume": 70,
+                "is_muted": True,
+                "active_sink": "Headset",
+                "icon": "󰝟",
+            }
+        )
+        self.assertEqual(muted["title"], "Muted")
+        self.assertTrue(muted["muted"])
+        self.assertEqual(muted["subtitle"], "Headset")
+        louder = tracker.audio(
+            {
+                "volume": 71,
+                "is_muted": True,
+                "active_sink": "Headset",
+                "icon": "󰝟",
+            }
+        )
+        self.assertIsNotNone(louder)
+        self.assertEqual(louder["title"], "Muted")
+        self.assertAlmostEqual(louder["progress"], 0.71)
+        self.assertIsNone(
+            tracker.audio(
+                {
+                    "volume": 71,
+                    "is_muted": True,
+                    "active_sink": "Headset",
+                    "icon": "󰝟",
+                }
+            )
+        )
+
+    def test_bluetooth_hud_connect_disconnect_and_battery(self) -> None:
+        tracker = hud.HudTracker()
+        off = {"enabled": False, "connected": False, "icon": "󰂲"}
+        self.assertIsNone(tracker.bluetooth(off))
+        on = {"enabled": True, "connected": False, "icon": "󰂯"}
+        spec = tracker.bluetooth(on)
+        self.assertEqual(spec["title"], "Bluetooth")
+        self.assertEqual(spec["subtitle"], "On")
+        connected = {
+            "enabled": True,
+            "connected": True,
+            "connected_name": "Headphones",
+            "connected_battery": "80%",
+            "icon": "󰋋",
+        }
+        spec = tracker.bluetooth(connected)
+        self.assertEqual(spec["title"], "Headphones")
+        self.assertEqual(spec["subtitle"], "Connected · 80%")
+        self.assertIsNone(tracker.bluetooth(dict(connected)))
+        self.assertIsNone(tracker.bluetooth(dict(connected)))
+        disconnected = {"enabled": True, "connected": False, "icon": "󰂯"}
+        spec = tracker.bluetooth(disconnected)
+        self.assertEqual(spec["subtitle"], "On")
+        ignored = {
+            "enabled": True,
+            "connected": True,
+            "connected_name": "Connected",
+            "icon": "󰂱",
+        }
+        self.assertEqual(hud.bluetooth_hud(ignored)["title"], "Bluetooth")
+
+
+class NotificationServiceTests(unittest.TestCase):
+    def test_notify_service_unit_is_generated(self) -> None:
+        from peelgen import outputs
+        from peelgen.generators.notify import SERVICE_NAME, notify_service
+        from peelgen.schema import TargetDirs
+
+        self.assertEqual(SERVICE_NAME, "peel-notify.service")
+        unit = notify_service()
+        self.assertIn("Conflicts=swaync.service", unit)
+        self.assertIn(
+            "ExecStart=/usr/bin/python3 -u "
+            "%h/.config/peel-settings/peelbar/notifications/daemon.py",
+            unit,
+        )
+        self.assertIn("WantedBy=graphical-session.target", unit)
+        dirs = TargetDirs()
+        paths = outputs.generated_paths(dirs)
+        self.assertEqual(
+            paths["notify_service"],
+            dirs.systemd_user / "peel-notify.service",
+        )
+        expected = outputs.build_outputs(
+            minimal_settings(), dirs, revision=1
+        )
+        self.assertEqual(expected["notify_service"], unit)
+
+
+class NotificationStyleTests(unittest.TestCase):
+    def test_bar_style_includes_notification_overlays(self) -> None:
+        style = bar_style(minimal_settings())
+        for selector in (
+            "window.peel-toast-window",
+            ".peel-toast-stack",
+            ".peel-drawer",
+            ".peel-notify-bell-icon",
+            ".peel-hud",
+            ".peel-hud-progress",
+            "hud-muted",
+        ):
+            self.assertIn(selector, style)
+
+
+_DAEMON_HARNESS = textwrap.dedent(
+    r"""
+    import asyncio
+    import json
+    import os
+    import signal
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    repo = Path(sys.argv[1])
+    state_path = Path(sys.argv[2])
+    daemon = repo / "peelbar/notifications/daemon.py"
+
+    from dbus_next.aio import MessageBus
+    from dbus_next.constants import BusType, MessageType
+    from dbus_next.message import Message
+    from dbus_next import Variant
+
+    def variant_hints(hints):
+        result = {}
+        for key, value in (hints or {}).items():
+            if isinstance(value, bool):
+                result[key] = Variant("b", value)
+            elif isinstance(value, int):
+                result[key] = Variant("y" if 0 <= value <= 255 else "i", value)
+            else:
+                result[key] = Variant("s", str(value))
+        return result
+
+
+    async def main():
+        bus = await MessageBus(bus_type=BusType.SESSION).connect()
+        signals = []
+        bus.add_message_handler(
+            lambda msg: signals.append(msg) or False
+        )
+        for rule in (
+            "type='signal',interface='org.freedesktop.Notifications',member='NotificationClosed'",
+            "type='signal',interface='org.freedesktop.Notifications',member='ActionInvoked'",
+            "type='signal',interface='dev.ahmed.PeelNotify',member='Changed'",
+        ):
+            await bus.call(
+                Message(
+                    destination="org.freedesktop.DBus",
+                    path="/org/freedesktop/DBus",
+                    interface="org.freedesktop.DBus",
+                    member="AddMatch",
+                    signature="s",
+                    body=[rule],
+                )
+            )
+
+        env = os.environ.copy()
+        env["PEEL_NOTIFY_STATE"] = str(state_path)
+
+        async def start_daemon():
+            proc = subprocess.Popen(
+                [sys.executable, "-u", str(daemon)],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for _ in range(80):
+                try:
+                    await call(
+                        "dev.ahmed.PeelNotify",
+                        "/dev/ahmed/PeelNotify",
+                        "dev.ahmed.PeelNotify",
+                        "GetState",
+                    )
+                    return proc
+                except Exception:
+                    await asyncio.sleep(0.05)
+            out, err = proc.communicate(timeout=2)
+            raise RuntimeError(f"daemon did not start: {out} {err}")
+
+        async def stop_daemon(proc):
+            proc.send_signal(signal.SIGTERM)
+            try:
+                await asyncio.to_thread(proc.wait, 3)
+            except Exception:
+                proc.kill()
+                proc.wait()
+            await asyncio.sleep(0.15)
+
+        async def call(dest, path, iface, member, sig="", body=None):
+            msg = Message(
+                destination=dest,
+                path=path,
+                interface=iface,
+                member=member,
+                signature=sig or "",
+                body=body or [],
+            )
+            reply = await bus.call(msg)
+            if reply.message_type == MessageType.ERROR:
+                raise RuntimeError(f"{member}: {reply.error_name} {reply.body}")
+            return reply.body
+
+        async def notify(app, rid, summary, actions=(), hints=None, timeout=5000, body=""):
+            result = await call(
+                "org.freedesktop.Notifications",
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "Notify",
+                "susssasa{sv}i",
+                [
+                    app,
+                    rid,
+                    "",
+                    summary,
+                    body,
+                    list(actions),
+                    variant_hints(hints),
+                    timeout,
+                ],
+            )
+            return int(result[0])
+
+        async def ui(member, sig="", body=None):
+            return await call(
+                "dev.ahmed.PeelNotify",
+                "/dev/ahmed/PeelNotify",
+                "dev.ahmed.PeelNotify",
+                member,
+                sig,
+                body,
+            )
+
+        async def state():
+            raw = (await ui("GetState"))[0]
+            return json.loads(raw)
+
+        proc = await start_daemon()
+        try:
+            info = await call(
+                "org.freedesktop.Notifications",
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "GetServerInformation",
+            )
+            assert info[0] == "Peel Notifications" and info[3] == "1.2", info
+            caps = (
+                await call(
+                    "org.freedesktop.Notifications",
+                    "/org/freedesktop/Notifications",
+                    "org.freedesktop.Notifications",
+                    "GetCapabilities",
+                )
+            )[0]
+            for wanted in (
+                "actions",
+                "body",
+                "body-markup",
+                "icon-static",
+                "persistence",
+            ):
+                assert wanted in caps, caps
+
+            nid = await notify(
+                "App", 0, "Hello", ["default", "Open", "extra", "Extra"],
+                {"urgency": 1}, 5000, "Body"
+            )
+            assert nid == 1, nid
+            st = await state()
+            assert st["active_ids"] == [1], st
+            rec = st["notifications"][0]
+            assert rec["summary"] == "Hello" and rec["body"] == "Body"
+            assert rec["actions"][1]["label"] == "Extra"
+
+            # Replacement reuses the id and stays active.
+            nid2 = await notify(
+            "App", nid, "Replaced", ["default", "Open"], timeout=0
+        )
+            assert nid2 == nid, nid2
+            st = await state()
+            assert len(st["notifications"]) == 1, st
+            assert st["notifications"][0]["summary"] == "Replaced"
+
+            # Resident notification survives an action, non-resident closes.
+            await ui("InvokeAction", "us", [nid, "default"])
+            st = await state()
+            assert st["active_ids"] == [], st
+            assert st["notifications"][0]["closed_reason"] == 2, st
+            assert any(
+                m.interface == "org.freedesktop.Notifications"
+                and m.member == "ActionInvoked"
+                and m.body == [nid, "default"]
+                for m in signals
+            ), [(m.member, m.body) for m in signals]
+            assert any(
+                m.member == "NotificationClosed" and m.path == "/org/freedesktop/Notifications"
+                and m.body == [nid, 2]
+                for m in signals
+            ), [(m.member, m.body) for m in signals]
+
+            resident = await notify(
+                "App", 0, "Resident", ["default", "Open"], {"resident": True}, 0
+            )
+            await ui("InvokeAction", "us", [resident, "default"])
+            st = await state()
+            assert resident in st["active_ids"], st
+
+            # CloseNotification keeps history, marks inactive with reason 3.
+            await call(
+                "org.freedesktop.Notifications",
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "CloseNotification",
+                "u",
+                [resident],
+            )
+            st = await state()
+            rec = [n for n in st["notifications"] if n["id"] == resident][0]
+            assert rec["closed_reason"] == 3 and resident not in st["active_ids"], st
+
+            # Timeout expiry emits reason 1 and keeps history.
+            expiring = await notify("Timer", 0, "Bye", timeout=550)
+            await asyncio.sleep(1.0)
+            st = await state()
+            rec = [n for n in st["notifications"] if n["id"] == expiring][0]
+            assert rec["closed_reason"] == 1, st
+            assert expiring not in st["active_ids"], st
+            assert any(
+                m.member == "NotificationClosed" and m.body == [expiring, 1]
+                for m in signals
+            ), [(m.member, m.body) for m in signals]
+
+            # DND holds a notification's timeout until DND is turned off.
+            await ui("SetDnd", "b", [True])
+            st = await state()
+            assert st["dnd"] is True, st
+            held = await notify("Held", 0, "Wait", timeout=100)
+            await asyncio.sleep(0.45)
+            st = await state()
+            assert held in st["active_ids"], st
+            await ui("SetDnd", "b", [False])
+            await asyncio.sleep(1.0)
+            st = await state()
+            assert held not in st["active_ids"], st
+            rec = [n for n in st["notifications"] if n["id"] == held][0]
+            assert rec["closed_reason"] == 1, st
+
+            # Dismiss removes history; ClearAll removes everything.
+            await ui("Dismiss", "u", [held])
+            st = await state()
+            assert all(n["id"] != held for n in st["notifications"]), st
+            await ui("ClearAll")
+            st = await state()
+            assert st["notifications"] == [], st
+
+            # Persist DND and history across daemon restart.
+            await notify("Persist", 0, "Saved", timeout=0)
+            await ui("SetDnd", "b", [True])
+        finally:
+            await stop_daemon(proc)
+
+        proc = await start_daemon()
+        try:
+            st = await state()
+            assert st["dnd"] is True, st
+            assert st["active_ids"] == [], st
+            assert len(st["notifications"]) == 1, st
+            assert st["notifications"][0]["summary"] == "Saved", st
+            await ui("SetDnd", "b", [False])
+            await ui("ClearAll")
+        finally:
+            await stop_daemon(proc)
+        bus.disconnect()
+        print("NOTIFY DAEMON PROTOCOL OK")
+
+
+    asyncio.run(main())
+    """
+)
+
+
+def _system_python_has_dbus() -> bool:
+    python = shutil.which("python3") and Path("/usr/bin/python3")
+    candidate = "/usr/bin/python3" if Path("/usr/bin/python3").is_file() else sys.executable
+    try:
+        result = subprocess.run(
+            [candidate, "-c", "import dbus_next"],
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+class NotificationDaemonProtocolTests(unittest.TestCase):
+    def test_dbus_daemon_protocol_and_restart_persistence(self) -> None:
+        if shutil.which("dbus-run-session") is None or not _system_python_has_dbus():
+            self.skipTest("dbus-run-session or dbus-next is unavailable")
+        repo = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = Path(tmp) / "harness.py"
+            harness.write_text(_DAEMON_HARNESS, encoding="utf-8")
+            state = Path(tmp) / "peel-notify/state.json"
+            result = subprocess.run(
+                [
+                    "dbus-run-session",
+                    "--",
+                    "/usr/bin/python3",
+                    str(harness),
+                    str(repo),
+                    str(state),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=45,
+                cwd=str(repo),
+            )
+            if result.returncode != 0:
+                self.fail(
+                    "daemon protocol test failed\nSTDOUT:\n"
+                    + result.stdout
+                    + "\nSTDERR:\n"
+                    + result.stderr
+                )
+            self.assertIn("NOTIFY DAEMON PROTOCOL OK", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
