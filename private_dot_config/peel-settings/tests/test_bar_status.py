@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from peelbar import data, status
 from peelbar.status.monitor import StatusMonitor
+from peelbar.status.mpris_dbus import MprisWatcher
 from peelgen.generators.bar_gtk import bar_style
 from tests.support import minimal_settings
 
@@ -212,6 +214,125 @@ class StatusParserTests(unittest.TestCase):
         ):
             third = monitor._collect(False, None)
         self.assertEqual(third["mpris"]["title"], "Song")
+
+    def test_mpris_watcher_builds_state_and_selects_playing_player(self) -> None:
+        watcher = MprisWatcher(lambda _state: None)
+        watcher.players = {
+            "org.mpris.MediaPlayer2.spotify": {
+                "PlaybackStatus": "Paused",
+                "Metadata": {
+                    "xesam:title": "Paused Song",
+                    "xesam:artist": ["Artist"],
+                    "mpris:length": 120_000_000,
+                },
+                "Position": 5_000_000,
+                "CanSeek": True,
+            },
+            "org.mpris.MediaPlayer2.firefox.instance_1": {
+                "PlaybackStatus": "Playing",
+                "Metadata": {
+                    "xesam:title": "Playing Song",
+                    "xesam:artist": ["Artist Two"],
+                    "xesam:album": "Album",
+                    "mpris:length": 180_000_000,
+                },
+                "Position": 60_000_000,
+                "Shuffle": True,
+                "LoopStatus": "Track",
+                "CanSeek": True,
+            },
+        }
+        state = watcher._build_state()
+        self.assertTrue(state["visible"])
+        self.assertEqual(state["title"], "Playing Song")
+        self.assertEqual(state["status"], "playing")
+        self.assertEqual(state["player"], "firefox.instance_1")
+        self.assertEqual(state["player_icon"], "󰈹")
+        self.assertAlmostEqual(state["position"], 60.0)
+        self.assertAlmostEqual(state["length"], 180.0)
+        self.assertEqual(state["position_text"], "1:00")
+        self.assertEqual(state["length_text"], "3:00")
+        self.assertTrue(state["shuffle"])
+        self.assertEqual(state["loop"], "Track")
+        self.assertEqual(state["index"], 1)
+        self.assertEqual(state["count"], 2)
+        self.assertEqual(
+            [item["active"] for item in state["players"]],
+            [True, False],
+        )
+
+    def test_mpris_watcher_bridges_brief_stopped_transition(self) -> None:
+        watcher = MprisWatcher(lambda _state: None)
+        name = "org.mpris.MediaPlayer2.spotify"
+        watcher.players = {
+            name: {
+                "PlaybackStatus": "Playing",
+                "Metadata": {"xesam:title": "Song", "mpris:length": 100_000_000},
+                "Position": 10_000_000,
+            }
+        }
+        first = watcher._build_state()
+        self.assertEqual(first["title"], "Song")
+        watcher.players[name] = {"PlaybackStatus": "Stopped", "Metadata": {}}
+        bridged = watcher._build_state()
+        self.assertTrue(bridged["visible"])
+        self.assertEqual(bridged["title"], "Song")
+        watcher.stop_since[name] = time.monotonic() - 5.0
+        self.assertFalse(watcher._build_state()["visible"])
+
+    def test_status_monitor_emits_watcher_mpris_and_skips_poll_probe(self) -> None:
+        received = []
+        monitor = StatusMonitor(received.append)
+        # Before the first full poll, watcher snapshots are cached only.
+        monitor._on_mpris({"visible": True, "title": "Early", "position": 1.0})
+        self.assertEqual(received, [])
+        self.assertEqual(monitor._mpris_cache["title"], "Early")
+
+        monitor._last_state = status.empty_status()
+
+        class FakeWatcher:
+            active = True
+
+            def __init__(self) -> None:
+                self.selected = None
+                self.refreshed = False
+
+            def set_selected_player(self, player) -> None:
+                self.selected = player
+
+            def refresh(self) -> None:
+                self.refreshed = True
+
+        watcher = FakeWatcher()
+        monitor._watcher = watcher
+        monitor._on_mpris(
+            {
+                "visible": True,
+                "title": "Song",
+                "status": "playing",
+                "position": 12.0,
+                "length": 180.0,
+                "position_text": "0:12",
+            }
+        )
+        self.assertEqual(received[-1]["mpris"]["title"], "Song")
+        self.assertEqual(received[-1]["mpris"]["position_text"], "0:12")
+
+        with mock.patch(
+            "peelbar.status.monitor.collect_status",
+            return_value=status.empty_status(),
+        ) as collect:
+            state = monitor._collect(True, None)
+        self.assertEqual(state["mpris"]["title"], "Song")
+        self.assertFalse(collect.call_args.kwargs["include_mpris"])
+
+        monitor.set_selected_player("spotify")
+        self.assertEqual(watcher.selected, "spotify")
+        monitor.refresh()
+        self.assertTrue(watcher.refreshed)
+        # Mutating a consumer snapshot must not corrupt the shared cache.
+        received[-1]["mpris"]["title"] = "Changed"
+        self.assertEqual(monitor._mpris_cache["title"], "Song")
 
 
 @unittest.skipUnless(HAVE_GTK_BINDINGS, "GTK bindings unavailable")

@@ -11,6 +11,7 @@ from .bluetooth import _empty_bluetooth, read_bluetooth
 from .common import empty_mpris
 from .constants import PROFILE_ICONS, PROFILES
 from .mpris import read_mpris
+from .mpris_dbus import MprisWatcher
 from .wifi import _empty_wifi, read_wifi
 
 
@@ -18,6 +19,7 @@ def collect_status(
     detailed: bool = False,
     selected_player: str | None = None,
     fetch_art: bool = False,
+    include_mpris: bool = True,
 ) -> dict:
     return {
         "wifi": read_wifi(),
@@ -29,7 +31,7 @@ def collect_status(
         "swaync": read_swaync(),
         "mpris": (
             read_mpris(selected_player, fetch_art=fetch_art and detailed)
-            if detailed
+            if detailed and include_mpris
             else empty_mpris()
         ),
     }
@@ -84,14 +86,29 @@ class StatusMonitor:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._state_lock = threading.Lock()
-        # Keep the last detailed MPRIS snapshot so non-detailed polls (and a
-        # fresh control-center open) do not wipe the now-playing card before
-        # the next detailed probe finishes.
+        # Serialize status callbacks from the poller thread and the D-Bus
+        # watcher thread so a slower full poll cannot overwrite a newer MPRIS
+        # snapshot.
+        self._callback_lock = threading.Lock()
+        # Keep the latest MPRIS snapshot so non-detailed polls (and a fresh
+        # control-center open) do not wipe the now-playing card.
         self._mpris_cache: dict | None = None
+        self._last_state: dict | None = None
+        self._watcher: MprisWatcher | None = None
 
     def start(self) -> None:
         if self._thread is not None:
             return
+        watcher = MprisWatcher(
+            self._on_mpris,
+            selected_player=self._selected_player,
+            on_failure=self._on_mpris_failure,
+        )
+        self._watcher = watcher
+        try:
+            watcher.start()
+        except Exception as exc:  # noqa: BLE001 - polling fallback stays usable
+            print(f"peel-bar: MPRIS watcher start failed: {exc}")
         self._thread = threading.Thread(
             target=self._run, name="peelbar-status", daemon=True
         )
@@ -100,9 +117,21 @@ class StatusMonitor:
     def stop(self) -> None:
         self._stop.set()
         self._wake.set()
+        watcher = self._watcher
+        if watcher is not None:
+            try:
+                watcher.stop()
+            except Exception:  # noqa: BLE001 - teardown must not raise
+                pass
 
     def refresh(self) -> None:
         self._wake.set()
+        watcher = self._watcher
+        if watcher is not None:
+            try:
+                watcher.refresh()
+            except Exception:  # noqa: BLE001
+                pass
 
     def set_detailed(self, detailed: bool) -> None:
         with self._state_lock:
@@ -115,16 +144,67 @@ class StatusMonitor:
         with self._state_lock:
             changed = self._selected_player != player
             self._selected_player = player
-        if changed:
+        watcher = self._watcher
+        if changed and watcher is not None:
+            try:
+                watcher.set_selected_player(player)
+            except Exception:  # noqa: BLE001
+                pass
+        if changed and not self._watcher_active():
             self._wake.set()
 
+    def _watcher_active(self) -> bool:
+        watcher = self._watcher
+        return bool(watcher is not None and watcher.active)
+
+    def _on_mpris_failure(self) -> None:
+        # The D-Bus watcher fell back to playerctl polling on the next poll.
+        self._wake.set()
+
+    def _on_mpris(self, mpris: dict | None) -> None:
+        payload = copy.deepcopy(mpris or empty_mpris())
+        with self._callback_lock:
+            if self._stop.is_set():
+                return
+            with self._state_lock:
+                self._mpris_cache = copy.deepcopy(payload)
+                base = self._last_state
+                if base is None:
+                    # Wait for the first full status poll; it will merge the
+                    # cached MPRIS snapshot instead of flashing defaults.
+                    return
+                state = copy.deepcopy(base)
+                state["mpris"] = copy.deepcopy(payload)
+                self._last_state = copy.deepcopy(state)
+            try:
+                self.callback(state)
+            except Exception as exc:  # noqa: BLE001
+                print(f"peel-bar: status callback failed: {exc}")
+
     def _collect(self, detailed: bool, selected_player: str | None) -> dict:
-        state = collect_status(
-            detailed=detailed,
-            selected_player=selected_player,
-            fetch_art=detailed,
-        )
-        if detailed:
+        watcher_active = self._watcher_active()
+        if watcher_active:
+            state = collect_status(
+                detailed=detailed,
+                selected_player=selected_player,
+                fetch_art=detailed,
+                include_mpris=False,
+            )
+        else:
+            state = collect_status(
+                detailed=detailed,
+                selected_player=selected_player,
+                fetch_art=detailed,
+            )
+        if watcher_active:
+            with self._state_lock:
+                mpris = (
+                    copy.deepcopy(self._mpris_cache)
+                    if self._mpris_cache is not None
+                    else empty_mpris()
+                )
+            state["mpris"] = mpris
+        elif detailed:
             self._mpris_cache = copy.deepcopy(
                 state.get("mpris") or empty_mpris()
             )
@@ -144,9 +224,20 @@ class StatusMonitor:
                 print(f"peel-bar: status probe failed: {exc}")
                 state = None
             if state is not None and not self._stop.is_set():
-                try:
-                    self.callback(state)
-                except Exception as exc:  # noqa: BLE001
-                    print(f"peel-bar: status callback failed: {exc}")
+                with self._callback_lock:
+                    if self._stop.is_set():
+                        break
+                    if self._watcher_active():
+                        with self._state_lock:
+                            if self._mpris_cache is not None:
+                                state["mpris"] = copy.deepcopy(
+                                    self._mpris_cache
+                                )
+                    with self._state_lock:
+                        self._last_state = copy.deepcopy(state)
+                    try:
+                        self.callback(state)
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"peel-bar: status callback failed: {exc}")
             wait = self.detailed_interval if detailed else self.interval
             self._wake.wait(wait)
