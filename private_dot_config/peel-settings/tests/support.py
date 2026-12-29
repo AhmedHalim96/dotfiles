@@ -220,7 +220,11 @@ class PeelTestEnv:
             "peel-wallpaper.service",
         ):
             (unit_dir / name).write_text("[Unit]\n", encoding="utf-8")
-        for name in ("peel-bar.service", "peel-notify.service"):
+        for name in (
+            "peel-bar.service",
+            "peel-notify.service",
+            "peel-notify-ui.service",
+        ):
             unit = unit_dir / name
             if not unit.exists():
                 unit.write_text("[Unit]\n", encoding="utf-8")
@@ -285,6 +289,7 @@ class PeelTestEnv:
                 "peel-dock.service": dict(unit),
                 "peel-lock.service": dict(unit),
                 "peel-notify.service": dict(unit),
+                "peel-notify-ui.service": dict(unit),
                 "swaync.service": {
                     "LoadState": "masked",
                     "ActiveState": "inactive",

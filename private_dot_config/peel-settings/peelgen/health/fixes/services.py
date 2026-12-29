@@ -76,6 +76,19 @@ def _fix_services(ctx: _Context) -> FixResult:
             or state.get("ActiveState") == "active"
         ):
             conflicts.append((other_notify, state))
+    overlay_unit = notify_runtime.GTK_UI_UNIT
+    if (
+        not notify_runtime.ui_unit_required(ctx.settings)
+        and notify_runtime.unit_file_available(ctx.dirs, overlay_unit)
+    ):
+        state, error = _unit_state(systemctl, overlay_unit)
+        if state is None:
+            errors.append(f"{overlay_unit}: {error}")
+        elif (
+            state.get("UnitFileState") == "enabled"
+            or state.get("ActiveState") == "active"
+        ):
+            conflicts.append((overlay_unit, state))
     if not pending and not conflicts:
         if errors:
             return FixResult(

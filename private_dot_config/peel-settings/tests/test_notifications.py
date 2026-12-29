@@ -580,7 +580,12 @@ class NotificationGeometryTests(unittest.TestCase):
 class NotificationServiceTests(unittest.TestCase):
     def test_notify_service_unit_is_generated(self) -> None:
         from peelgen import outputs
-        from peelgen.generators.notify import SERVICE_NAME, notify_service
+        from peelgen.generators.notify import (
+            SERVICE_NAME,
+            UI_SERVICE_NAME,
+            notify_service,
+            notify_ui_service,
+        )
         from peelgen.schema import TargetDirs
 
         self.assertEqual(SERVICE_NAME, "peel-notify.service")
@@ -592,16 +597,31 @@ class NotificationServiceTests(unittest.TestCase):
             unit,
         )
         self.assertIn("WantedBy=graphical-session.target", unit)
+        self.assertEqual(UI_SERVICE_NAME, "peel-notify-ui.service")
+        ui_unit = notify_ui_service()
+        self.assertIn("Conflicts=swaync.service", ui_unit)
+        self.assertIn(
+            "ExecStart=/usr/bin/python3 -u "
+            "%h/.config/peel-settings/peelbar/notifications/overlay.py",
+            ui_unit,
+        )
+        self.assertIn("PEEL_BAR_CONFIG=%h/.config/peel-bar/config.json", ui_unit)
+        self.assertIn("WantedBy=graphical-session.target", ui_unit)
         dirs = TargetDirs()
         paths = outputs.generated_paths(dirs)
         self.assertEqual(
             paths["notify_service"],
             dirs.systemd_user / "peel-notify.service",
         )
+        self.assertEqual(
+            paths["notify_ui_service"],
+            dirs.systemd_user / "peel-notify-ui.service",
+        )
         expected = outputs.build_outputs(
             minimal_settings(), dirs, revision=1
         )
         self.assertEqual(expected["notify_service"], unit)
+        self.assertEqual(expected["notify_ui_service"], ui_unit)
 
 
 class NotificationBackendTests(unittest.TestCase):
@@ -681,6 +701,123 @@ class NotificationBackendTests(unittest.TestCase):
         self.assertEqual(units["peel-notify.service"]["ActiveState"], "active")
         self.assertEqual(units["swaync.service"]["ActiveState"], "inactive")
 
+    def test_overlay_lifecycle_follows_runtime_and_backend(self) -> None:
+        from peelgen import notify_runtime
+
+        env = self._env()
+        env.write_unit_files()
+        dirs = env.target_dirs()
+        ui = "peel-notify-ui.service"
+
+        disabled, detail = notify_runtime.set_overlay_enabled(dirs, False)
+        self.assertTrue(disabled, detail)
+        units = env.systemctl_state()["units"]
+        self.assertEqual(units[ui]["ActiveState"], "inactive")
+        self.assertEqual(units[ui]["UnitFileState"], "disabled")
+
+        def sync(runtime: str, backend: str) -> None:
+            ok, detail = notify_runtime.sync_overlay(dirs, runtime, backend)
+            self.assertTrue(ok, detail)
+
+        sync("eww", "gtk")
+        units = env.systemctl_state()["units"]
+        self.assertEqual(units[ui]["ActiveState"], "active")
+        self.assertEqual(units[ui]["UnitFileState"], "enabled")
+
+        sync("gtk", "gtk")
+        units = env.systemctl_state()["units"]
+        self.assertEqual(units[ui]["ActiveState"], "inactive")
+        self.assertEqual(units[ui]["UnitFileState"], "disabled")
+
+        sync("eww", "gtk")
+        switched, detail = notify_runtime.switch_backend(dirs, "swaync")
+        self.assertTrue(switched, detail)
+        units = env.systemctl_state()["units"]
+        self.assertEqual(units[ui]["ActiveState"], "inactive")
+        self.assertEqual(units[ui]["UnitFileState"], "disabled")
+        self.assertEqual(units["peel-notify.service"]["ActiveState"], "inactive")
+        self.assertEqual(units["swaync.service"]["ActiveState"], "active")
+
+        switched, detail = notify_runtime.switch_backend(dirs, "gtk")
+        self.assertTrue(switched, detail)
+        units = env.systemctl_state()["units"]
+        self.assertEqual(units[ui]["ActiveState"], "inactive")
+        self.assertEqual(units["peel-notify.service"]["ActiveState"], "active")
+        sync("eww", "gtk")
+        units = env.systemctl_state()["units"]
+        self.assertEqual(units[ui]["ActiveState"], "active")
+        self.assertEqual(units[ui]["UnitFileState"], "enabled")
+
+    def test_bridge_status_and_actions_for_both_backends(self) -> None:
+        from peelbar.notifications import bridge
+
+        settings = self.root / "settings.json"
+        self.assertEqual(bridge.current_backend(settings), "gtk")
+        settings.write_text(
+            json.dumps({"notifications": {"backend": "swaync"}}),
+            encoding="utf-8",
+        )
+        self.assertEqual(bridge.current_backend(settings), "swaync")
+        settings.write_text(
+            json.dumps({"notifications": {"backend": "invalid"}}),
+            encoding="utf-8",
+        )
+        self.assertEqual(bridge.current_backend(settings), "gtk")
+
+        empty = bridge.eww_status_from_state({"dnd": False, "notifications": []})
+        self.assertEqual(empty["alt"], "none")
+        self.assertEqual(empty["count"], 0)
+        self.assertFalse(empty["dnd"])
+        active = bridge.eww_status_from_state(
+            {"dnd": False, "notifications": [{"id": 1}]}
+        )
+        self.assertEqual(active["alt"], "notification")
+        self.assertEqual(active["count"], 1)
+        self.assertEqual(active["icon"], "")
+        dnd = bridge.eww_status_from_state(
+            {"dnd": True, "notifications": [{"id": 1}]}
+        )
+        self.assertEqual(dnd["alt"], "dnd-none")
+        self.assertEqual(dnd["icon"], "")
+        self.assertEqual(dnd["tooltip"], "Do Not Disturb")
+
+        calls = []
+        with mock.patch.object(
+            bridge.shutil, "which", return_value="/usr/bin/swaync-client"
+        ), mock.patch.object(
+            bridge.subprocess, "run", side_effect=lambda *a, **k: calls.append((a, k)) or mock.Mock(returncode=0)
+        ):
+            self.assertTrue(bridge.perform_action("toggle-dnd", "swaync"))
+            self.assertTrue(bridge.perform_action("clear-all", "swaync"))
+            self.assertTrue(bridge.perform_action("open-drawer", "swaync"))
+        self.assertIn(["/usr/bin/swaync-client", "--toggle-dnd"], [c[0][0] for c in calls])
+        self.assertIn(["/usr/bin/swaync-client", "--close-all"], [c[0][0] for c in calls])
+        self.assertIn(["/usr/bin/swaync-client", "--open-panel"], [c[0][0] for c in calls])
+
+        with mock.patch.object(
+            bridge, "_gtk_action", return_value=True
+        ) as gtk_action:
+            self.assertTrue(bridge.perform_action("toggle-drawer", "gtk"))
+            gtk_action.assert_called_once_with("toggle-drawer")
+        self.assertFalse(bridge.perform_action("bogus", "gtk"))
+
+    def test_notification_client_dispatches_drawer_signal(self) -> None:
+        from types import SimpleNamespace
+
+        from peelbar.notifications.client import NotificationClient
+        from peelgen.notifications import UI_INTERFACE
+
+        drawers: list[str] = []
+        client = NotificationClient(lambda _state: None, on_drawer=drawers.append)
+        message = SimpleNamespace(
+            message_type=SimpleNamespace(name="SIGNAL"),
+            interface=UI_INTERFACE,
+            member="DrawerRequested",
+            body=["open"],
+        )
+        self.assertFalse(client._on_message(message))
+        self.assertEqual(drawers, ["open"])
+
 
 class NotificationStyleTests(unittest.TestCase):
     def test_bar_style_includes_notification_overlays(self) -> None:
@@ -742,6 +879,7 @@ _DAEMON_HARNESS = textwrap.dedent(
             "type='signal',interface='org.freedesktop.Notifications',member='NotificationClosed'",
             "type='signal',interface='org.freedesktop.Notifications',member='ActionInvoked'",
             "type='signal',interface='dev.ahmed.PeelNotify',member='Changed'",
+            "type='signal',interface='dev.ahmed.PeelNotify',member='DrawerRequested'",
         ):
             await bus.call(
                 Message(
@@ -930,6 +1068,23 @@ _DAEMON_HARNESS = textwrap.dedent(
                 m.member == "NotificationClosed" and m.body == [expiring, 1]
                 for m in signals
             ), [(m.member, m.body) for m in signals]
+
+            # ToggleDnd round-trips and RequestDrawer emits the UI signal.
+            assert (await ui("ToggleDnd"))[0] is True
+            st = await state()
+            assert st["dnd"] is True, st
+            assert (await ui("ToggleDnd"))[0] is False
+            st = await state()
+            assert st["dnd"] is False, st
+            await ui("RequestDrawer", "s", ["open"])
+            await ui("RequestDrawer", "s", ["bogus"])
+            await asyncio.sleep(0.1)
+            drawer_signals = [
+                m.body for m in signals
+                if m.interface == "dev.ahmed.PeelNotify"
+                and m.member == "DrawerRequested"
+            ]
+            assert drawer_signals == [["open"], ["toggle"]], drawer_signals
 
             # DND holds a notification's timeout until DND is turned off.
             await ui("SetDnd", "b", [True])

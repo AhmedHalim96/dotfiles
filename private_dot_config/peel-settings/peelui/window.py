@@ -938,6 +938,12 @@ button.peel-nav-subitem {
                 except Exception:
                     pass
             recover_old_bar()
+            try:
+                notify_runtime.sync_overlay(
+                    dirs, previous_runtime, previous_backend
+                )
+            except Exception:
+                pass
             return False, message
 
         try:
@@ -1011,6 +1017,14 @@ button.peel-nav-subitem {
                 else "Notifications (Peel GTK)"
             )
         swaync_started = notifications_switched and target_backend == "swaync"
+
+        overlay_ok, overlay_detail = notify_runtime.sync_overlay(
+            dirs, target_runtime, target_backend
+        )
+        if not overlay_ok:
+            return fail_apply(
+                "Notification overlay did not update: " + overlay_detail
+            )
 
         dock_theme_changed = any(dirty[key] for key in ("colors", "wallpaper"))
         if dirty["dock"]:

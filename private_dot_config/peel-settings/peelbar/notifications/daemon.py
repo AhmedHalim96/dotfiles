@@ -179,9 +179,7 @@ def build_interfaces(store: NotificationStore):
         def GetState(self) -> "s":
             return json.dumps(self.store.snapshot(), ensure_ascii=False)
 
-        @method()
-        def SetDnd(self, enabled: "b") -> "":
-            value = bool(enabled)
+        def _apply_dnd(self, value: bool) -> None:
             changed = self.store.set_dnd(value)
             service = self.notifications
             if value:
@@ -201,7 +199,17 @@ def build_interfaces(store: NotificationStore):
                 service.paused.clear()
             if changed:
                 self._emit_state()
+
+        @method()
+        def SetDnd(self, enabled: "b") -> "":
+            self._apply_dnd(bool(enabled))
             return None
+
+        @method()
+        def ToggleDnd(self) -> "b":
+            value = not bool(self.store.dnd)
+            self._apply_dnd(value)
+            return bool(value)
 
         @method()
         def ClearAll(self) -> "":
@@ -299,9 +307,21 @@ def build_interfaces(store: NotificationStore):
             self._emit_state()
             return None
 
+        @method()
+        def RequestDrawer(self, action: "s") -> "":
+            kind = str(action or "toggle").strip().lower()
+            if kind not in ("toggle", "open", "close"):
+                kind = "toggle"
+            self.DrawerRequested(kind)
+            return None
+
         @signal()
         def Changed(self, state_json: "s") -> "s":
             return state_json
+
+        @signal()
+        def DrawerRequested(self, action: "s") -> "s":
+            return str(action)
 
         def _emit_state(self) -> None:
             self.Changed(json.dumps(self.store.snapshot(), ensure_ascii=False))

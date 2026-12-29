@@ -61,7 +61,8 @@ from .generators.kvantum import (
 from .generators.limine import limine_keys
 from .generators.mango import mango_conf
 from .generators.notify import SERVICE_NAME as NOTIFY_SERVICE_NAME
-from .generators.notify import notify_service
+from .generators.notify import UI_SERVICE_NAME as NOTIFY_UI_SERVICE_NAME
+from .generators.notify import notify_service, notify_ui_service
 from .generators.neovim import NEOVIM_LOADER, neovim_colorscheme
 from .generators.sddm import sddm_metadata, sddm_theme_conf
 from .generators.starship import (
@@ -122,6 +123,7 @@ def generated_paths(dirs: TargetDirs) -> dict[str, Path]:
         "bar_gtk_style": dirs.bar / BAR_GTK_STYLE_FILE,
         "bar_service": dirs.systemd_user / BAR_SERVICE_NAME,
         "notify_service": dirs.systemd_user / NOTIFY_SERVICE_NAME,
+        "notify_ui_service": dirs.systemd_user / NOTIFY_UI_SERVICE_NAME,
         "mango": dirs.mango / "conf.d/peel.conf",
         "mango_displays": dirs.mango / "conf.d/peel-displays.conf",
         "kitty": dirs.kitty / "peel-theme.conf",
@@ -197,6 +199,7 @@ def build_outputs(settings: dict, dirs: TargetDirs, revision: int) -> dict[str, 
         "bar_gtk_style": bar_gtk_style(settings),
         "bar_service": bar_gtk_service(),
         "notify_service": notify_service(),
+        "notify_ui_service": notify_ui_service(),
         "mango": mango_conf(settings),
         "mango_displays": displays_conf(settings),
         "kitty": kitty_conf(settings),

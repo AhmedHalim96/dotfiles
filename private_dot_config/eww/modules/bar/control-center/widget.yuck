@@ -186,7 +186,7 @@
                  :accent "notifications"
                  :active "${swaync.dnd ? 'active' : swaync.count > 0 ? 'on' : ''}"
                  :onclick "eww update cc_page_index=6"
-                 :onright "swaync-client -d -sw")))
+                 :onright "modules/bar/control-center/scripts/notify-ctl.py toggle-dnd")))
 
     ;; Now playing at the bottom of the home page
     (cc_mpris_card)
@@ -417,16 +417,16 @@
 
     (box :class "cc-control" :space-evenly false :spacing 8 :valign "center"
       (label :class "cc-control-label" :text "Do Not Disturb" :hexpand true :halign "start")
-      (cc_toggle :onclick "swaync-client -d -sw"
+      (cc_toggle :onclick "modules/bar/control-center/scripts/notify-ctl.py toggle-dnd"
                  :active "${swaync.dnd ? 'on' : ''}"))
 
     (cc_action_row :icon "󰂚" :text "Notification center"
-                   :sub "Open the swaync panel"
-                   :onclick "swaync-client -t -sw && eww close cc_popup_${mon_id} popup_closer_${mon_id}")
+                   :sub "Open the notification center"
+                   :onclick "modules/bar/control-center/scripts/notify-ctl.py open-drawer && eww close cc_popup_${mon_id} popup_closer_${mon_id}")
 
     (cc_action_row :icon "󰎟" :text "Clear all"
                    :sub "Dismiss every notification"
-                   :onclick "swaync-client --close-all")
+                   :onclick "modules/bar/control-center/scripts/notify-ctl.py clear-all")
 
     (box :class "cc-notif-card" :orientation "v" :space-evenly false :spacing 2
       (label :class "cc-notif-count" :text "${swaync.count}")
@@ -584,8 +584,8 @@
         ))
       (eventbox
         :tooltip "${swaync.dnd ? 'Do Not Disturb' : '${swaync.count} unread notifications'}"
-        :onrightclick "swaync-client --toggle-panel"
-        :onmiddleclick "swaync-client -d -sw"
+        :onrightclick "modules/bar/control-center/scripts/notify-ctl.py toggle-drawer"
+        :onmiddleclick "modules/bar/control-center/scripts/notify-ctl.py toggle-dnd"
 
       (label :class "cc-bar-icon notif ${swaync.dnd ? 'muted' : (swaync.count > 0 ? 'unread' : '')}"
              :text "${swaync.icon}"))

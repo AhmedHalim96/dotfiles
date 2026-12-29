@@ -73,6 +73,11 @@ def desired_units(ctx: BootstrapContext) -> list[str]:
         add(notify_runtime.SWAYNC_UNIT, dry or swaync_available)
     else:
         add(notify_runtime.GTK_UNIT, local_unit(notify_runtime.GTK_UNIT))
+        add(
+            notify_runtime.GTK_UI_UNIT,
+            notify_runtime.ui_unit_required(settings)
+            and local_unit(notify_runtime.GTK_UI_UNIT),
+        )
     add("peel-dock.service", dock and local_unit("peel-dock.service"))
     apps = settings.get("apps") or {}
     gtklock = bool((apps.get("gtklock") or {}).get("enabled", False))
@@ -119,7 +124,9 @@ def stage_services(ctx: BootstrapContext) -> None:
             + " ".join(units)
         )
         return
-    backend = notify_runtime.backend_of(ctx.load_settings())
+    settings = ctx.load_settings()
+    backend = notify_runtime.backend_of(settings)
+    runtime = notify_runtime.runtime_of(settings)
     user_dir = ctx.home / ".config/systemd/user"
     swaync_link = user_dir / notify_runtime.SWAYNC_UNIT
     swaync_masked = False
@@ -137,17 +144,20 @@ def stage_services(ctx: BootstrapContext) -> None:
                 f"Could not unmask {notify_runtime.SWAYNC_UNIT}: "
                 f"{result_detail(result)}"
             )
+    disable_names: list[str] = []
     if backend == notify_runtime.SWAYNC_BACKEND:
-        old_unit = user_dir / notify_runtime.GTK_UNIT
-        if old_unit.is_file():
-            result = ctx.runner.run(
-                [systemctl, "--user", "disable", notify_runtime.GTK_UNIT]
+        disable_names.append(notify_runtime.GTK_UNIT)
+    if not notify_runtime.overlay_required(runtime, backend):
+        disable_names.append(notify_runtime.GTK_UI_UNIT)
+    for name in disable_names:
+        old_unit = user_dir / name
+        if not old_unit.is_file():
+            continue
+        result = ctx.runner.run([systemctl, "--user", "disable", name])
+        if result.returncode != 0:
+            ctx.warn(
+                f"Could not disable {name}: {result_detail(result)}"
             )
-            if result.returncode != 0:
-                ctx.warn(
-                    f"Could not disable {notify_runtime.GTK_UNIT}: "
-                    f"{result_detail(result)}"
-                )
     reload_result = ctx.runner.run([systemctl, "--user", "daemon-reload"])
     if reload_result.returncode != 0:
         ctx.warn(

@@ -297,7 +297,12 @@ class HealthTests(unittest.TestCase):
             unit.name for unit in health._expected_units(minimal_settings(), dirs)
         ]
         self.assertEqual(
-            minimal_names, ["eww-bar.service", "peel-notify.service"]
+            minimal_names,
+            [
+                "eww-bar.service",
+                "peel-notify.service",
+                "peel-notify-ui.service",
+            ],
         )
 
         swaync_settings = minimal_settings()
@@ -309,6 +314,14 @@ class HealthTests(unittest.TestCase):
         )
         self.assertTrue(units[1].package_unit)
 
+        gtk_settings = minimal_settings()
+        gtk_settings["bar"] = {"runtime": "gtk"}
+        units = health._expected_units(gtk_settings, dirs)
+        self.assertEqual(
+            [unit.name for unit in units],
+            ["peel-bar.service", "peel-notify.service"],
+        )
+
         settings = sanitize(json.loads(json.dumps(DEFAULTS)))
         settings["wallpaper"]["auto_sync"] = True
         names = [unit.name for unit in health._expected_units(settings, dirs)]
@@ -317,6 +330,7 @@ class HealthTests(unittest.TestCase):
             [
                 "eww-bar.service",
                 "peel-notify.service",
+                "peel-notify-ui.service",
                 "peel-dock.service",
                 "peel-lock.service",
                 "peel-wallpaper.path",
@@ -348,6 +362,10 @@ class HealthTests(unittest.TestCase):
         self.assertIn("services.swaync", checks)
         self.assertNotIn("services.peel-notify", checks)
         self.assertEqual(checks["services.swaync"].fix_id, "fix_services")
+        self.assertEqual(
+            checks["services.notifications_overlay_conflict"].fix_id,
+            "fix_services",
+        )
 
         fixed = health.apply_fix(
             "fix_services", env.settings_path, home=env.home
@@ -355,6 +373,8 @@ class HealthTests(unittest.TestCase):
         self.assertTrue(fixed.ok, fixed.message)
         self.assertIn("stopped peel-notify.service", fixed.changed)
         self.assertIn("disabled peel-notify.service", fixed.changed)
+        self.assertIn("stopped peel-notify-ui.service", fixed.changed)
+        self.assertIn("disabled peel-notify-ui.service", fixed.changed)
         self.assertIn("unmasked swaync.service", fixed.changed)
         self.assertIn("enabled swaync.service", fixed.changed)
         self.assertIn("started swaync.service", fixed.changed)
@@ -363,12 +383,19 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(
             units["peel-notify.service"]["UnitFileState"], "disabled"
         )
+        self.assertEqual(
+            units["peel-notify-ui.service"]["ActiveState"], "inactive"
+        )
+        self.assertEqual(
+            units["peel-notify-ui.service"]["UnitFileState"], "disabled"
+        )
         self.assertEqual(units["swaync.service"]["ActiveState"], "active")
         self.assertEqual(units["swaync.service"]["UnitFileState"], "enabled")
 
         checks = _by_id(health.run_checks(env.settings_path, home=env.home))
         self.assertEqual(checks["services.swaync"].status, "ok")
         self.assertNotIn("services.notifications_conflict", checks)
+        self.assertNotIn("services.notifications_overlay_conflict", checks)
 
         settings = env.load_settings()
         settings["notifications"] = {"backend": "gtk"}
@@ -397,6 +424,8 @@ class HealthTests(unittest.TestCase):
         self.assertIn("disabled swaync.service", fixed.changed)
         self.assertIn("enabled peel-notify.service", fixed.changed)
         self.assertIn("started peel-notify.service", fixed.changed)
+        self.assertIn("enabled peel-notify-ui.service", fixed.changed)
+        self.assertIn("started peel-notify-ui.service", fixed.changed)
         units = env.systemctl_state()["units"]
         self.assertEqual(units["swaync.service"]["ActiveState"], "inactive")
         self.assertEqual(units["swaync.service"]["UnitFileState"], "disabled")
@@ -404,9 +433,17 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(
             units["peel-notify.service"]["UnitFileState"], "enabled"
         )
+        self.assertEqual(
+            units["peel-notify-ui.service"]["ActiveState"], "active"
+        )
+        self.assertEqual(
+            units["peel-notify-ui.service"]["UnitFileState"], "enabled"
+        )
         checks = _by_id(health.run_checks(env.settings_path, home=env.home))
         self.assertEqual(checks["services.peel-notify"].status, "ok")
+        self.assertEqual(checks["services.peel-notify-ui"].status, "ok")
         self.assertNotIn("services.notifications_conflict", checks)
+        self.assertNotIn("services.notifications_overlay_conflict", checks)
 
     def test_missing_generated_unit_and_companion(self) -> None:
         settings = minimal_settings()
@@ -416,8 +453,12 @@ class HealthTests(unittest.TestCase):
         env.write_unit_files()
         (env.home / ".config/systemd/user/peel-dock.service").unlink()
         (env.home / ".config/systemd/user/peel-wallpaper.service").unlink()
+        (env.home / ".config/systemd/user/peel-notify-ui.service").unlink()
 
         checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        overlay = checks["services.peel-notify-ui"]
+        self.assertEqual(overlay.status, "warn")
+        self.assertEqual(overlay.fix_id, "fix_regenerate")
         dock = checks["services.peel-dock"]
         self.assertEqual(dock.status, "warn")
         self.assertEqual(dock.fix_id, "fix_regenerate")
@@ -434,9 +475,11 @@ class HealthTests(unittest.TestCase):
         self.assertTrue((unit_dir / "peel-dock.service").is_file())
         self.assertTrue((unit_dir / "peel-wallpaper.service").is_file())
         self.assertTrue((unit_dir / "peel-wallpaper.path").is_file())
+        self.assertTrue((unit_dir / "peel-notify-ui.service").is_file())
         after = _by_id(health.run_checks(env.settings_path, home=env.home))
         self.assertEqual(after["services.peel-dock"].status, "ok")
         self.assertEqual(after["services.peel-wallpaper"].status, "ok")
+        self.assertEqual(after["services.peel-notify-ui"].status, "ok")
 
     def test_fix_regenerate_creates_outputs_stage_and_wallpaper_units(self) -> None:
         settings = minimal_settings()

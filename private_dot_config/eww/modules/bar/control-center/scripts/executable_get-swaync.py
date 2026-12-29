@@ -1,53 +1,25 @@
 #!/usr/bin/env python3
-import json
-import shutil
-import subprocess
+"""Stream notification status for the eww control center.
+
+The active backend is read from settings.json: ``gtk`` streams state from the
+Peel notification daemon, while ``swaync`` proxies ``swaync-client -swb``.
+"""
+
+from __future__ import annotations
+
+import os
 import sys
+from pathlib import Path
 
-ICON_MAP = {
-    "notification": "",
-    "none": "",
-    "dnd-notification": "",
-    "dnd-none": "",
-    "inhibited-notification": "",
-    "inhibited-none": "",
-    "dnd-inhibited-notification": "",
-    "dnd-inhibited-none": "",
-}
+REPO_DIR = Path(
+    os.environ.get("PEEL_SETTINGS_DIR")
+    or (Path.home() / ".config/peel-settings")
+)
+if str(REPO_DIR) not in sys.path:
+    sys.path.insert(0, str(REPO_DIR))
 
-def main():
-    if not shutil.which("swaync-client"):
-        print(json.dumps({"icon": "", "alt": "none", "count": 0, "dnd": False, "tooltip": "swaync-client missing"}), flush=True)
-        sys.exit(0)
+from peelbar.notifications.bridge import status_main  # noqa: E402
 
-    proc = subprocess.Popen(
-        ["swaync-client", "-swb"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True
-    )
-
-    for line in iter(proc.stdout.readline, ''):
-        if not line.strip():
-            continue
-        try:
-            data = json.loads(line)
-            alt = data.get("alt", "none")
-            icon = ICON_MAP.get(alt, "")
-            count = data.get("count", 0)
-            dnd = alt.startswith("dnd")
-            tooltip = data.get("tooltip", f"{count} Notifications")
-
-            payload = {
-                "icon": icon,
-                "alt": alt,
-                "count": count,
-                "dnd": dnd,
-                "tooltip": tooltip
-            }
-            print(json.dumps(payload), flush=True)
-        except Exception:
-            pass
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(status_main())

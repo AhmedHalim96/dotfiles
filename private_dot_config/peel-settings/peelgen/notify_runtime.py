@@ -19,7 +19,10 @@ from .schema import TargetDirs
 GTK_BACKEND = "gtk"
 SWAYNC_BACKEND = "swaync"
 GTK_UNIT = "peel-notify.service"
+GTK_UI_UNIT = "peel-notify-ui.service"
 SWAYNC_UNIT = "swaync.service"
+EWW_RUNTIME = "eww"
+GTK_RUNTIME = "gtk"
 PACKAGE_UNIT_DIRS = (
     Path("/usr/lib/systemd/user"),
     Path("/usr/share/systemd/user"),
@@ -30,6 +33,22 @@ PACKAGE_UNIT_DIRS = (
 def backend_of(settings: dict) -> str:
     value = ((settings or {}).get("notifications") or {}).get("backend")
     return value if value in (GTK_BACKEND, SWAYNC_BACKEND) else GTK_BACKEND
+
+
+def runtime_of(settings: dict) -> str:
+    value = ((settings or {}).get("bar") or {}).get("runtime")
+    return value if value in (EWW_RUNTIME, GTK_RUNTIME) else EWW_RUNTIME
+
+
+def overlay_required(runtime: str | None, backend: str | None) -> bool:
+    """Return whether the standalone notification overlay must be running."""
+    return (runtime or EWW_RUNTIME) != GTK_RUNTIME and (
+        backend or GTK_BACKEND
+    ) == GTK_BACKEND
+
+
+def ui_unit_required(settings: dict) -> bool:
+    return overlay_required(runtime_of(settings), backend_of(settings))
 
 
 def _systemctl() -> str | None:
@@ -156,7 +175,12 @@ def _enable_restart(
     state = _unit_state(systemctl, unit)
     if state is not None and state.get("ActiveState") not in (None, "active"):
         return False, f"{unit} is {state.get('ActiveState', 'not active')}"
-    other = SWAYNC_UNIT if unit == GTK_UNIT else GTK_UNIT
+    if unit == GTK_UNIT:
+        other = SWAYNC_UNIT
+    elif unit == SWAYNC_UNIT:
+        other = GTK_UNIT
+    else:
+        other = SWAYNC_UNIT
     other_state = _unit_state(systemctl, other)
     if other_state is not None and other_state.get("ActiveState") in (
         "active",
@@ -201,6 +225,11 @@ def _activate_swaync(dirs: TargetDirs) -> tuple[bool, str]:
     if systemctl is None:
         return False, "systemctl was not found on PATH"
 
+    ui_state = _unit_state(systemctl, GTK_UI_UNIT)
+    stopped, detail = _stop_disable(systemctl, GTK_UI_UNIT, ui_state)
+    if not stopped:
+        return False, detail
+
     peel_state = _unit_state(systemctl, GTK_UNIT)
     stopped, detail = _stop_disable(systemctl, GTK_UNIT, peel_state)
     if not stopped:
@@ -215,6 +244,30 @@ def _activate_swaync(dirs: TargetDirs) -> tuple[bool, str]:
     return _enable_restart(systemctl, SWAYNC_UNIT, missing_detail="")
 
 
+def set_overlay_enabled(dirs: TargetDirs, enabled: bool) -> tuple[bool, str]:
+    """Enable/restart or stop/disable the standalone eww notification overlay."""
+    systemctl = _systemctl()
+    unit_path = dirs.systemd_user / GTK_UI_UNIT
+    if systemctl is None:
+        if not enabled and not unit_path.is_file():
+            return True, ""
+        return False, "systemctl was not found on PATH"
+    state = _unit_state(systemctl, GTK_UI_UNIT)
+    if not enabled:
+        if state is None:
+            return True, ""
+        return _stop_disable(systemctl, GTK_UI_UNIT, state)
+    if not unit_path.is_file():
+        return False, f"{GTK_UI_UNIT} is missing from {dirs.systemd_user}"
+    return _enable_restart(systemctl, GTK_UI_UNIT, missing_detail="")
+
+
+def sync_overlay(
+    dirs: TargetDirs, runtime: str | None, backend: str | None
+) -> tuple[bool, str]:
+    return set_overlay_enabled(dirs, overlay_required(runtime, backend))
+
+
 def switch_backend(dirs: TargetDirs, backend: str) -> tuple[bool, str]:
     """Activate the selected notification daemon and disable the other one."""
     if backend == SWAYNC_BACKEND:
@@ -225,13 +278,21 @@ def switch_backend(dirs: TargetDirs, backend: str) -> tuple[bool, str]:
 
 
 __all__ = [
+    "EWW_RUNTIME",
     "GTK_BACKEND",
+    "GTK_RUNTIME",
+    "GTK_UI_UNIT",
     "GTK_UNIT",
     "SWAYNC_BACKEND",
     "SWAYNC_UNIT",
     "backend_of",
     "is_masked",
+    "overlay_required",
     "package_unit_path",
+    "runtime_of",
+    "set_overlay_enabled",
     "switch_backend",
+    "sync_overlay",
+    "ui_unit_required",
     "unit_file_available",
 ]

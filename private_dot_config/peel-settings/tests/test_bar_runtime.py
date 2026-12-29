@@ -117,11 +117,15 @@ class BarRuntimeTests(unittest.TestCase):
         self.assertIn("enabled peel-bar.service", result.changed)
         self.assertIn("started peel-bar.service", result.changed)
         self.assertIn("disabled eww-bar.service", result.changed)
+        self.assertIn("stopped peel-notify-ui.service", result.changed)
+        self.assertIn("disabled peel-notify-ui.service", result.changed)
         updated = env.systemctl_state()["units"]
         self.assertEqual(updated["peel-bar.service"]["UnitFileState"], "enabled")
         self.assertEqual(updated["peel-bar.service"]["ActiveState"], "active")
         self.assertEqual(updated["eww-bar.service"]["UnitFileState"], "disabled")
         self.assertEqual(updated["eww-bar.service"]["ActiveState"], "inactive")
+        self.assertEqual(updated["peel-notify-ui.service"]["UnitFileState"], "disabled")
+        self.assertEqual(updated["peel-notify-ui.service"]["ActiveState"], "inactive")
 
         again = health.apply_fix("fix_services", env.settings_path, home=env.home)
         self.assertTrue(again.ok, again.message)

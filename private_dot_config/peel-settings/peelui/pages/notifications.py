@@ -23,18 +23,19 @@ class NotificationsPageMixin:
             title="Notification backend",
             description=(
                 "Choose which service owns freedesktop notifications. Peel "
-                "uses peel-notify.service and renders toasts and the drawer in "
-                "the GTK bar. SwayNC stops peel-notify, unmasks swaync.service "
-                "and enables it with its own panel and popups. Apply switches "
-                "the running service."
+                "uses peel-notify.service and renders toasts and the drawer "
+                "in both the eww and GTK bars (via the standalone overlay for "
+                "eww). SwayNC stops peel-notify, unmasks swaync.service and "
+                "enables it with its own panel and popups. Apply switches the "
+                "running service."
             ),
         )
         row = Adw.ActionRow(
             title="Backend",
-            subtitle="Peel GTK notifications (native) — peel-notify.service",
+            subtitle="Peel native notifications — peel-notify.service",
         )
         self.notifications_backend_dropdown = Gtk.DropDown.new_from_strings(
-            ["Peel (GTK bar)", "SwayNC"]
+            ["Peel (native)", "SwayNC"]
         )
         self.notifications_backend_dropdown.set_valign(Gtk.Align.CENTER)
         self.notifications_backend_dropdown.connect(
@@ -57,7 +58,7 @@ class NotificationsPageMixin:
                 )
             else:
                 row.set_subtitle(
-                    "Peel GTK notifications (native) — peel-notify.service"
+                    "Peel native notifications — peel-notify.service"
                 )
 
     def populate_notifications(self, settings: dict):

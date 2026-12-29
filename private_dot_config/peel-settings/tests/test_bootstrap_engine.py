@@ -237,6 +237,7 @@ class BootstrapEngineTests(unittest.TestCase):
         enabled_units = [c[-1] for c in enabled]
         self.assertIn("eww-bar.service", enabled_units)
         self.assertIn("peel-notify.service", enabled_units)
+        self.assertIn("peel-notify-ui.service", enabled_units)
         self.assertIn("peel-dock.service", enabled_units)
         self.assertIn("peel-lock.service", enabled_units)
         self.assertIn("peel-wallpaper.path", enabled_units)
@@ -271,6 +272,11 @@ class BootstrapEngineTests(unittest.TestCase):
         enabled = [c[-1] for c in commands if c[:3] == ["/usr/bin/systemctl", "--user", "enable"]]
         self.assertIn("peel-bar.service", enabled)
         self.assertIn("peel-notify.service", enabled)
+        self.assertIn(
+            ["/usr/bin/systemctl", "--user", "disable", "peel-notify-ui.service"],
+            commands,
+        )
+        self.assertNotIn("peel-notify-ui.service", enabled)
         self.assertNotIn("eww-bar.service", enabled)
         self.assertNotIn("swaync.service", enabled)
 
@@ -295,6 +301,10 @@ class BootstrapEngineTests(unittest.TestCase):
             ["/usr/bin/systemctl", "--user", "disable", "peel-notify.service"],
             commands,
         )
+        self.assertIn(
+            ["/usr/bin/systemctl", "--user", "disable", "peel-notify-ui.service"],
+            commands,
+        )
         enabled = [
             c[-1]
             for c in commands
@@ -302,6 +312,7 @@ class BootstrapEngineTests(unittest.TestCase):
         ]
         self.assertIn("swaync.service", enabled)
         self.assertNotIn("peel-notify.service", enabled)
+        self.assertNotIn("peel-notify-ui.service", enabled)
 
     def test_skip_flags_avoid_all_commands(self) -> None:
         runner = FakeRunner(tools=self._tools(), responder=self._responder)

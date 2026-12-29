@@ -162,7 +162,10 @@ class PeelBarApplication(Gtk.Application):
         self.focused_monitor: str | None = None
         self._last_notification_active: set[int] = set()
         self.hud_tracker = hud.HudTracker()
-        self.notification_client = NotificationClient(self._notification_callback)
+        self.notification_client = NotificationClient(
+            self._notification_callback,
+            on_drawer=self._notification_drawer_request,
+        )
         self.notifications_ui = PeelNotificationsUI(self, self.notification_client)
         self.system_status_watcher = status.SystemStatusWatcher(
             self._system_status_event
@@ -320,6 +323,20 @@ class PeelBarApplication(Gtk.Application):
             # (audio, brightness, ...) cannot revert the bar to a stale
             # notification count between fallback polls.
             self.status_monitor.apply_partial("notifications", status_payload)
+            return False
+
+        GLib.idle_add(apply)
+
+    def _notification_drawer_request(self, action: str) -> None:
+        def apply() -> bool:
+            if self._closing or not self.notifications_native:
+                return False
+            if action == "open":
+                self.open_notification_drawer()
+            elif action == "close":
+                self.close_notification_drawer()
+            else:
+                self.toggle_notification_drawer()
             return False
 
         GLib.idle_add(apply)

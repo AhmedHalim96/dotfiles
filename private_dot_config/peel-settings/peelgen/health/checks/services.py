@@ -54,6 +54,17 @@ def _expected_units(settings: dict, dirs: TargetDirs) -> list[_ExpectedUnit]:
                 description="Owns freedesktop notifications for the Peel bar",
             )
         )
+    if notify_runtime.ui_unit_required(settings):
+        units.append(
+            _ExpectedUnit(
+                name=notify_runtime.GTK_UI_UNIT,
+                unit_path=dirs.systemd_user / notify_runtime.GTK_UI_UNIT,
+                title="Notification overlay service",
+                description=(
+                    "Runs the standalone notification overlay for the eww bar"
+                ),
+            )
+        )
     if settings["dock"]["enabled"]:
         units.append(
             _ExpectedUnit(
@@ -197,6 +208,9 @@ def _service_checks(ctx: _Context) -> list[CheckResult]:
     conflict = _notification_conflict(ctx, systemctl)
     if conflict is not None:
         results.append(conflict)
+    overlay_conflict = _notification_overlay_conflict(ctx, systemctl)
+    if overlay_conflict is not None:
+        results.append(overlay_conflict)
 
     return results
 
@@ -252,6 +266,44 @@ def _failed_user_units(systemctl: str) -> list[str]:
             names.append(parts[0])
     return names[:8]
 
+def _notification_overlay_conflict(
+    ctx: _Context, systemctl: str | None
+) -> CheckResult | None:
+    """Report when the standalone overlay runs in a mode that embeds its own."""
+    if not systemctl or notify_runtime.ui_unit_required(ctx.settings):
+        return None
+    unit = notify_runtime.GTK_UI_UNIT
+    if not notify_runtime.unit_file_available(ctx.dirs, unit):
+        return None
+    state, _error = _unit_state(systemctl, unit)
+    if state is None:
+        return None
+    if (
+        state.get("ActiveState") != "active"
+        and state.get("UnitFileState") != "enabled"
+    ):
+        return None
+    runtime = notify_runtime.runtime_of(ctx.settings)
+    backend = notify_runtime.backend_of(ctx.settings)
+    reason = (
+        "the GTK bar embeds its own notification overlay"
+        if runtime == notify_runtime.GTK_RUNTIME
+        else "SwayNC owns notifications"
+    )
+    return _check(
+        "services.notifications_overlay_conflict",
+        "services",
+        "Notification overlay service",
+        f"{unit} is still active or enabled while {reason}",
+        "warn",
+        detail=(
+            f"ActiveState={state.get('ActiveState', 'unknown')}, "
+            f"UnitFileState={state.get('UnitFileState', 'unknown')}"
+        ),
+        fix_id="fix_services",
+    )
+
+
 def _service_unit_check(
     systemctl: str | None, unit: _ExpectedUnit
 ) -> CheckResult:
@@ -262,6 +314,7 @@ def _service_unit_check(
             "peel-lock.service",
             "peel-bar.service",
             "peel-notify.service",
+            "peel-notify-ui.service",
         )
         fix_id = "fix_regenerate" if generated else None
         if unit.name == "peel-wallpaper.path":

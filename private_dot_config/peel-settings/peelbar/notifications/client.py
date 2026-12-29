@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import threading
 
 from peelgen.notifications import UI_BUS_NAME, UI_INTERFACE, UI_PATH
@@ -36,9 +37,10 @@ def decode_state(body) -> dict | None:
 class NotificationClient:
     """Threaded D-Bus client with auto-reconnect."""
 
-    def __init__(self, callback, on_connection=None):
+    def __init__(self, callback, on_connection=None, on_drawer=None):
         self.callback = callback
         self.on_connection = on_connection
+        self.on_drawer = on_drawer
         self.connected = False
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -110,6 +112,9 @@ class NotificationClient:
     def resume(self, notification_id: int) -> bool:
         return self._submit("Resume", "u", [int(notification_id)])
 
+    def request_drawer(self, action: str = "toggle") -> bool:
+        return self._submit("RequestDrawer", "s", [str(action)])
+
     # ------------------------------------------------------------------
     # Worker loop
     # ------------------------------------------------------------------
@@ -118,7 +123,11 @@ class NotificationClient:
         try:
             asyncio.run(self._async_main())
         except Exception as exc:  # noqa: BLE001 - UI simply stays unavailable
-            print(f"peel-bar: notification client stopped: {exc}", flush=True)
+            print(
+                f"peel-bar: notification client stopped: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
 
     async def _async_main(self) -> None:
         try:
@@ -126,7 +135,11 @@ class NotificationClient:
             from dbus_next.constants import BusType, MessageType
             from dbus_next.message import Message
         except Exception as exc:  # noqa: BLE001 - optional dependency
-            print(f"peel-bar: notification D-Bus unavailable: {exc}", flush=True)
+            print(
+                f"peel-bar: notification D-Bus unavailable: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
             return
         self._loop = asyncio.get_running_loop()
         self._stop_event = asyncio.Event()
@@ -279,13 +292,26 @@ class NotificationClient:
     def _on_message(self, message) -> bool:
         try:
             if (
-                message.message_type.name == "SIGNAL"
-                and message.interface == UI_INTERFACE
-                and message.member == "Changed"
+                message.message_type.name != "SIGNAL"
+                or message.interface != UI_INTERFACE
             ):
+                return False
+            if message.member == "Changed":
                 state = decode_state(message.body)
                 if state is not None:
                     self._deliver(state)
+            elif message.member == "DrawerRequested":
+                action = "toggle"
+                body = message.body
+                if isinstance(body, (list, tuple)) and body:
+                    action = str(body[0] or "toggle")
+                elif isinstance(body, str):
+                    action = body or "toggle"
+                if self.on_drawer is not None:
+                    try:
+                        self.on_drawer(action)
+                    except Exception:  # noqa: BLE001
+                        pass
         except Exception:  # noqa: BLE001 - never break the bus loop
             pass
         return False
@@ -294,7 +320,11 @@ class NotificationClient:
         try:
             self.callback(state)
         except Exception as exc:  # noqa: BLE001
-            print(f"peel-bar: notification callback failed: {exc}", flush=True)
+            print(
+                f"peel-bar: notification callback failed: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
 
 
 __all__ = ["NotificationClient", "decode_state"]
