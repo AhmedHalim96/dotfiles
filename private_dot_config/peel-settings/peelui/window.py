@@ -57,6 +57,7 @@ from .pages import (
     DisplaysPageMixin,
     DockPageMixin,
     DroidCamPageMixin,
+    LauncherPageMixin,
     MangoPageMixin,
     NotificationsPageMixin,
     SystemPageMixin,
@@ -150,6 +151,7 @@ class PeelSettingsWindow(
     NotificationsPageMixin,
     DisplaysPageMixin,
     AppsPageMixin,
+    LauncherPageMixin,
     CommandsPageMixin,
     DroidCamPageMixin,
     DockPageMixin,
@@ -177,8 +179,6 @@ class PeelSettingsWindow(
         self.mango_switch_rows: dict[str, Adw.SwitchRow] = {}
         self.kitty_number_rows: dict[str, NumberRow] = {}
         self.kitty_text_rows: dict[str, TextRow] = {}
-        self.fuzzel_number_rows: dict[str, NumberRow] = {}
-        self.fuzzel_text_rows: dict[str, TextRow] = {}
         self.settings = gen.load_settings(self.settings_path)
         self.saved_text = json.dumps(self.settings, indent=2) + "\n"
         self.wallpaper_path = wp.read_variety_wallpaper()
@@ -292,6 +292,12 @@ button.peel-nav-subitem {
                 "Apps",
                 "preferences-desktop-apps-symbolic",
                 self.build_apps_page,
+            ),
+            (
+                "launcher",
+                "Launcher",
+                "system-search-symbolic",
+                self.build_launcher_page,
             ),
             (
                 "commands",
@@ -783,6 +789,7 @@ button.peel-nav-subitem {
         self.populate_displays(settings)
         self.populate_droidcam(settings)
         self.populate_apps(settings)
+        self.populate_launcher(settings)
         self.populate_commands(settings)
         self.populate_dock(settings)
         self.populate_wallpaper(settings)
@@ -827,6 +834,7 @@ button.peel-nav-subitem {
         self.collect_displays(data)
         self.collect_droidcam(data)
         self.collect_apps(data)
+        self.collect_launcher(data)
         self.collect_commands(data)
         self.collect_dock(data)
         self.collect_wallpaper(data)
@@ -1049,6 +1057,9 @@ button.peel-nav-subitem {
         if any(dirty[key] for key in ("colors", "apps", "wallpaper")):
             summary.append("kitty")
             summary.append("fuzzel")
+
+        if dirty["launcher"]:
+            summary.append("Launcher")
 
         if dirty["apps"] and data["apps"]["yazi"]["enabled"]:
             summary.append("Yazi (next launch)")

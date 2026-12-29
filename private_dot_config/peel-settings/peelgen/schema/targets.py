@@ -23,6 +23,9 @@ class TargetDirs:
     swaync: Path = field(default_factory=lambda: Path.home() / ".config/swaync")
     bar: Path = field(default_factory=lambda: Path.home() / ".config/peel-bar")
     dock: Path = field(default_factory=lambda: Path.home() / ".config/peel-dock")
+    launcher: Path = field(
+        default_factory=lambda: Path.home() / ".config/peel-launcher"
+    )
     peel: Path = field(default_factory=lambda: Path.home() / ".config/peel")
     kvantum: Path = field(default_factory=lambda: Path.home() / ".config/Kvantum")
     gtklock: Path = field(default_factory=lambda: Path.home() / ".config/gtklock")

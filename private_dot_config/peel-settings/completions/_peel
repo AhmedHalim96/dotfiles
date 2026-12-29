@@ -21,6 +21,7 @@ _peel() {
                 'wallpaper:Sync the palette from the current Variety wallpaper'
                 'bin:Create and install a new script in the configured folder'
                 'desktop:Generate a .desktop file interactively'
+                'launch:Open the configured launcher (Peel native or fuzzel)'
                 'notify:Send a system notification with duplicate suppression'
                 'record:Interactive screen recording helper'
                 'screenshot:Wayland terminal-based screenshot tool'
@@ -89,6 +90,9 @@ _peel() {
                     ;;
                 desktop)
                     _message 'optional desktop entry name'
+                    ;;
+                launch)
+                    _arguments '*:argument forwarded to the active launcher backend:'
                     ;;
                 notify)
                     _arguments \

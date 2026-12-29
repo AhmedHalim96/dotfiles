@@ -158,6 +158,15 @@ DEFAULT_COMMANDS = {
         "terminal": False,
     },
 }
+DEFAULT_LAUNCHER = {
+    "backend": "fuzzel",
+    "width": 560,
+    "lines": 12,
+    "font": "FiraCode Nerd Font:size=11",
+    "icon_theme": "Papirus",
+    "border_width": 2,
+    "border_radius": 16,
+}
 DEFAULT_DROIDCAM = {
     "mode": "wifi",
     "ip": "",
@@ -215,6 +224,7 @@ DEFAULTS = {
     "notifications": {
         "backend": "gtk",
     },
+    "launcher": dict(DEFAULT_LAUNCHER),
     "appearance": {
         "height": 28,
         "margin": 5,

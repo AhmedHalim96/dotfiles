@@ -64,6 +64,7 @@ MANGO_COLOR_ROWS = [
 DIRTY_SECTIONS = (
     "bar",
     "notifications",
+    "launcher",
     "colors",
     "appearance",
     "modules",

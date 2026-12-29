@@ -1,4 +1,4 @@
-"""The Apps tab: kitty, fuzzel, Yazi, Neovim, Zed, CopyQ, Strata,
+"""The Apps tab: kitty, Starship, Yazi, Neovim, Zed, CopyQ, Strata,
 GTK, Kvantum, gtklock, SDDM, Limine and Floorp."""
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ class AppsPageMixin:
                     "Terminal",
                     [
                         self.build_kitty_group(),
-                        self.build_fuzzel_group(),
                         self.build_starship_group(),
                     ],
                 ),
@@ -113,44 +112,6 @@ class AppsPageMixin:
         )
         self.kitty_text_rows["font_family"] = family
         group.add(family)
-        return group
-
-    def build_fuzzel_group(self):
-        group = Adw.PreferencesGroup(
-            title="fuzzel",
-            description="The generated theme is included last in fuzzel.ini.",
-        )
-        fuzzel = self.settings["apps"]["fuzzel"]
-
-        font = TextRow("Font", fuzzel["font"], lambda: self.mark_dirty("apps"))
-        self.fuzzel_text_rows["font"] = font
-        group.add(font)
-
-        icon = TextRow(
-            "Icon theme", fuzzel["icon_theme"], lambda: self.mark_dirty("apps")
-        )
-        self.fuzzel_text_rows["icon_theme"] = icon
-        group.add(icon)
-
-        for key, title, subtitle, low, high, step in (
-            ("width", "Width", "Launcher width in characters", 10, 200, 1),
-            ("lines", "Lines", "Visible result rows", 1, 50, 1),
-            ("border_width", "Border width", "Launcher outline", 0, 10, 1),
-            ("border_radius", "Corner radius", "Launcher rounding", 0, 40, 1),
-        ):
-            row = NumberRow(
-                title,
-                subtitle,
-                fuzzel[key],
-                low,
-                high,
-                step,
-                0,
-                lambda: self.mark_dirty("apps"),
-                "px" if "width" in key or "radius" in key else "",
-            )
-            self.fuzzel_number_rows[key] = row
-            group.add(row)
         return group
 
     def build_strata_group(self):
@@ -702,12 +663,6 @@ class AppsPageMixin:
         for key, row in self.kitty_text_rows.items():
             row.set_text_value(kitty.get(key, ""))
 
-        fuzzel = settings["apps"]["fuzzel"]
-        for key, row in self.fuzzel_number_rows.items():
-            row.set_value(fuzzel.get(key, 0))
-        for key, row in self.fuzzel_text_rows.items():
-            row.set_text_value(fuzzel.get(key, ""))
-
         self.strata_switch.set_active(
             bool(settings["apps"]["strata"].get("enabled", True))
         )
@@ -819,20 +774,6 @@ class AppsPageMixin:
                 "font_family": self.kitty_text_rows[
                     "font_family"
                 ].get_text_value(),
-            },
-            "fuzzel": {
-                "font": self.fuzzel_text_rows["font"].get_text_value(),
-                "icon_theme": self.fuzzel_text_rows[
-                    "icon_theme"
-                ].get_text_value(),
-                "width": round(self.fuzzel_number_rows["width"].get_value()),
-                "lines": round(self.fuzzel_number_rows["lines"].get_value()),
-                "border_width": round(
-                    self.fuzzel_number_rows["border_width"].get_value()
-                ),
-                "border_radius": round(
-                    self.fuzzel_number_rows["border_radius"].get_value()
-                ),
             },
             "strata": {
                 "enabled": self.strata_switch.get_active(),

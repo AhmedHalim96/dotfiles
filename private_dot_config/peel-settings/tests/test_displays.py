@@ -34,6 +34,7 @@ def _dirs(root: Path) -> TargetDirs:
         swaync=root / "config/swaync",
         bar=root / "config/peel-bar",
         dock=root / "config/peel-dock",
+        launcher=root / "config/peel-launcher",
         peel=root / "config/peel",
         kvantum=root / "config/Kvantum",
         gtklock=root / "config/gtklock",

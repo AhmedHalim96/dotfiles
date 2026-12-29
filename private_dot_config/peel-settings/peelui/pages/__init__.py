@@ -5,6 +5,7 @@ from .commands import CommandsPageMixin
 from .displays import DisplaysPageMixin
 from .dock import DockPageMixin
 from .droidcam import DroidCamPageMixin
+from .launcher import LauncherPageMixin
 from .mango import MangoPageMixin
 from .notifications import NotificationsPageMixin
 from .system import SystemPageMixin
@@ -17,6 +18,7 @@ __all__ = [
     "DisplaysPageMixin",
     "DockPageMixin",
     "DroidCamPageMixin",
+    "LauncherPageMixin",
     "MangoPageMixin",
     "NotificationsPageMixin",
     "SystemPageMixin",

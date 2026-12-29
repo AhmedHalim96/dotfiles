@@ -32,6 +32,7 @@ def _peel_directories(dirs: TargetDirs) -> list[Path]:
         dirs.swaync,
         dirs.bar,
         dirs.dock,
+        dirs.launcher,
         dirs.peel,
         dirs.kvantum,
         dirs.gtklock,

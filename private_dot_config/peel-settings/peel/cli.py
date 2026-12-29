@@ -14,6 +14,7 @@ from peel.bootstrap import BootstrapOptions, SUPPORTED_FAMILIES, run_bootstrap
 from peel.modules.bin_mod import create_bin_script
 from peel.modules.desk_mod import create_desktop_entry
 from peel.modules.doctor_mod import run_doctor
+from peel.modules.launch_mod import run_launch
 from peel.modules.notify_mod import send_notification
 from peel.modules.record_mod import start_recording
 from peel.modules.screenshot_mod import MODES, handle_screenshot
@@ -350,6 +351,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Specifies an icon filename or stock icon to display",
     )
 
+    # `peel launch`
+    launch_parser = subparsers.add_parser(
+        "launch",
+        add_help=False,
+        help="Open the configured launcher (Peel native or fuzzel)",
+    )
+    launch_parser.add_argument(
+        "args",
+        nargs=argparse.REMAINDER,
+        help="arguments forwarded unchanged to the active launcher backend",
+    )
+
     # `peel record`
     record_parser = subparsers.add_parser(
         "record", help="Screen recorder using wf-recorder and slurp"
@@ -398,8 +411,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    # Forward every launcher flag untouched (including --help and dmenu
+    # options) instead of letting argparse consume or reinterpret them.
+    if raw_argv and raw_argv[0] == "launch":
+        return run_launch(raw_argv[1:])
     parser = build_parser()
-    args = parser.parse_args(argv if argv is not None else sys.argv[1:])
+    args = parser.parse_args(raw_argv)
 
     if args.command in ("settings", "ui"):
         return _run_settings(args.settings, args.sync_wallpaper)
@@ -448,6 +466,8 @@ def main(argv: list[str] | None = None) -> int:
         create_bin_script(name=args.name)
     elif args.command == "desktop":
         create_desktop_entry(name=args.name)
+    elif args.command == "launch":
+        return run_launch(args.args)
     elif args.command == "notify":
         send_notification(
             summary=args.arg1,

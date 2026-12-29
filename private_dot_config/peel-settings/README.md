@@ -29,6 +29,8 @@ generated fragments for every part of the desktop:
 ~/.config/systemd/user/peel-notify-ui.service
 ~/.config/peel-dock/config.json
 ~/.config/peel-dock/theme.css
+~/.config/peel-launcher/config.json
+~/.config/peel-launcher/style.css
 ~/.config/peel/config.toml
 ~/.config/systemd/user/peel-dock.service
 ~/.local/share/peel-settings/wallpaper/lock.jpg
@@ -80,6 +82,7 @@ peel notify "Title" "Body"
 peel record --quick
 peel bin myscript
 peel desktop "My App"
+peel launch            # active launcher backend (Peel native or fuzzel)
 ```
 
 Install or refresh the CLI from this checkout:
@@ -202,7 +205,7 @@ existing commands and imports working. The implementation is split by concern:
 
 - `peel/cli.py` and `peel/modules/` — the unified `peel` CLI (`settings`, `ui`,
   `generate`, `doctor`, `bootstrap`, `wallpaper`, `screenshot`, `notify`,
-  `record`, `bin`, `desktop`) and its command modules.
+  `record`, `bin`, `desktop`, `launch`) and its command modules.
   `peel/config.py` loads `~/.config/peel/config.toml` with defaults and a
   legacy `screenshot.toml` fallback.
 - `peel/bootstrap/` — the stdlib-only cross-distro bootstrap:
@@ -232,8 +235,8 @@ existing commands and imports working. The implementation is split by concern:
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
   `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `zed`, `starship`, `floorp`,
   `copyq`,
-  `swaync`, `gtklock`, `gtk`, `sddm`, `limine`, `dock`, `commands`, `bar_gtk`,
-  `notify`), plus `floorp_ext` for packaging and registering the local
+  `swaync`, `gtklock`, `gtk`, `sddm`, `limine`, `dock`, `launcher`, `commands`,
+  `bar_gtk`, `notify`), plus `floorp_ext` for packaging and registering the local
   page-theme extension. `bar_gtk/` is a package split into `config.py`,
   `style.py`, `popup/` sections and `service.py`; `notify.py` generates the
   `peel-notify.service` and `peel-notify-ui.service` units.
@@ -243,6 +246,13 @@ existing commands and imports working. The implementation is split by concern:
   icons/images, actions, timeouts, replacement, DND, paused expiry deadlines,
   history cap and image cleanup), status snapshots and grouping/time helpers
   shared by the daemon, bar and tests.
+- `peel_launcher.py` and `peellauncher/` — native GTK4 + gtk-layer-shell
+  launcher (`apps.py` for XDG desktop-entry indexing, fuzzy ranking and
+  launching; `frecency.py` for launch history; `ui.py` for the layer-shell
+  window). `peel/modules/launch_mod.py` implements the `peel launch` backend
+  switch: `launcher.backend` selects `peel` (native) or `fuzzel`, forwarding
+  every argument unchanged and preserving stdin/stdout. The switch is read at
+  invocation time and defaults to fuzzel until the native backend is selected.
 - `peel-dock/peel_dock.py` — executable entry point for the GTK3 +
   gtk-layer-shell dock daemon. The implementation lives in the
   `peel-dock/peeldock/` package (`config`, `loaders`, `mango`, `render`,
@@ -368,10 +378,9 @@ and edits SwayNC geometry and theme settings.
   through `peelbar/notifications/bridge.py`. SwayNC position, panel and
   notification size, timeout, opacity, corner radius and the Peel theme switch
   are grouped on the same page.
-- **Apps** — kitty background opacity, font family and size; fuzzel font, icon
-  theme, width, lines and border; the Starship prompt switch; the Yazi theme
-  switch; the Neovim/LazyVim colorscheme switch with transparent-background
-  control; the Zed theme switch; the CopyQ theme
+- **Apps** — kitty background opacity, font family and size; the Starship
+  prompt switch; the Yazi theme switch; the Neovim/LazyVim colorscheme switch
+  with transparent-background control; the Zed theme switch; the CopyQ theme
   switch with its accent choice; the Strata Peel theme switch; the GTK
   “Use generated Peel theme”
   switch, theme picker (locked to Peel-Dark while generation is on), icon
@@ -379,6 +388,12 @@ and edits SwayNC geometry and theme settings.
   theme” switch; the gtklock switch and logind bridge; the SDDM Astronaut theme
   switch; the Limine palette and wallpaper switch; and the Floorp chrome
   and page palette switches with their accent choice and ignored-sites list.
+- **Launcher** — the backend switch (**Peel native** or **fuzzel**) plus both
+  launchers' styling in one dedicated page: Peel native width, visible lines,
+  font, icon theme, border width and corner radius, and fuzzel font, icon
+  theme, width, lines, border width and corner radius. Both backends read the
+  switch when `peel launch` runs, so changes take effect on the next
+  invocation without restarting anything.
 - **Commands** — settings for the `peel` CLI command modules, written to
   `~/.config/peel/config.toml`: screenshot capture behaviour, save folder,
   format and external command templates; notification dedupe window,
@@ -530,6 +545,13 @@ only print or copy a command. Dotfiles checks report the chezmoi source tree,
   rules while untouched outputs still fall back to them. An empty
   `settings.json` display list emits no rules and leaves the hand-written
   config in control.
+- **Launcher** — `~/.config/peel-launcher/config.json` and `style.css` are
+  regenerated with the palette. The backend is read when `peel launch` runs, so
+  switching between native Peel and fuzzel takes effect on the next
+  invocation; fuzzel remains available as a fallback. The native launcher
+  searches XDG desktop entries with fuzzy matching and frecency history, then
+  launches through desktop-entry semantics. Styling changes use the same
+  generated files and no daemon needs restarting.
 - **kitty / fuzzel** — the generated fragment is included last, so it wins over
   the hand-written theme. kitty reloads itself; fuzzel picks it up on next
   launch. kitty's ANSI colours are contrast-checked against the background and

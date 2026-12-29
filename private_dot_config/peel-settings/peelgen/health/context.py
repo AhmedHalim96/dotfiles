@@ -58,6 +58,7 @@ def _dirs_for_home(home: Path) -> TargetDirs:
         swaync=config / "swaync",
         bar=config / "peel-bar",
         dock=config / "peel-dock",
+        launcher=config / "peel-launcher",
         peel=config / "peel",
         kvantum=config / "Kvantum",
         gtklock=config / "gtklock",

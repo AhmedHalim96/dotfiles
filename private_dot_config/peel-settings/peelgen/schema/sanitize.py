@@ -19,6 +19,7 @@ from .defaults import (
     DEFAULT_COMMANDS,
     DEFAULT_DOCK_ITEMS,
     DEFAULT_DROIDCAM,
+    DEFAULT_LAUNCHER,
     DEFAULTS,
     MANGO_COLOR_KEYS,
     NOTIFY_URGENCIES,
@@ -425,6 +426,43 @@ def sanitize(settings: dict) -> dict:
             and raw_notifications.get("backend") in ("gtk", "swaync")
             else "gtk"
         )
+    }
+
+    raw_launcher = settings.get("launcher") or {}
+    if not isinstance(raw_launcher, dict):
+        raw_launcher = {}
+    clean["launcher"] = {
+        "backend": (
+            raw_launcher.get("backend")
+            if raw_launcher.get("backend") in ("fuzzel", "peel")
+            else DEFAULT_LAUNCHER["backend"]
+        ),
+        "width": clamp_int(
+            raw_launcher.get("width"), 300, 1400, DEFAULT_LAUNCHER["width"]
+        ),
+        "lines": clamp_int(
+            raw_launcher.get("lines"), 1, 50, DEFAULT_LAUNCHER["lines"]
+        ),
+        "font": text(
+            raw_launcher.get("font"), DEFAULT_LAUNCHER["font"], 120
+        ),
+        "icon_theme": text(
+            raw_launcher.get("icon_theme"),
+            DEFAULT_LAUNCHER["icon_theme"],
+            80,
+        ),
+        "border_width": clamp_int(
+            raw_launcher.get("border_width"),
+            0,
+            10,
+            DEFAULT_LAUNCHER["border_width"],
+        ),
+        "border_radius": clamp_int(
+            raw_launcher.get("border_radius"),
+            0,
+            40,
+            DEFAULT_LAUNCHER["border_radius"],
+        ),
     }
 
     raw = settings.get("appearance") or {}

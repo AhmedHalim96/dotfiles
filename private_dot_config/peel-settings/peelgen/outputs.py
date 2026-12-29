@@ -39,6 +39,7 @@ from .generators.eww import (
     windows_yuck,
 )
 from .generators.floorp import floorp_css, floorp_pages_css
+from .generators.launcher import launcher_config, launcher_style
 from .generators.floorp_ext import extension_status as floorp_extension_status
 from .generators.floorp_ext import write_extension as write_floorp_extension
 from .generators.fuzzel import fuzzel_conf
@@ -128,6 +129,8 @@ def generated_paths(dirs: TargetDirs) -> dict[str, Path]:
         "mango_displays": dirs.mango / "conf.d/peel-displays.conf",
         "kitty": dirs.kitty / "peel-theme.conf",
         "fuzzel": dirs.fuzzel / "peel-theme.ini",
+        "launcher_config": dirs.launcher / "config.json",
+        "launcher_style": dirs.launcher / "style.css",
         "strata": dirs.strata / "themes/peel.toml",
         "yazi": dirs.yazi / "theme.toml",
         "copyq": dirs.copyq / "themes/peel.ini",
@@ -204,6 +207,8 @@ def build_outputs(settings: dict, dirs: TargetDirs, revision: int) -> dict[str, 
         "mango_displays": displays_conf(settings),
         "kitty": kitty_conf(settings),
         "fuzzel": fuzzel_conf(settings),
+        "launcher_config": launcher_config(settings),
+        "launcher_style": launcher_style(settings),
         "strata": strata_theme(settings),
         "yazi": yazi_theme(settings, dirs),
         "copyq": copyq_theme(settings, dirs),

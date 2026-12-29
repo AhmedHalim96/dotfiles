@@ -89,6 +89,8 @@ _OUTPUT_LABELS = {
     "mango_displays": "Mango displays config",
     "kitty": "kitty theme",
     "fuzzel": "fuzzel theme",
+    "launcher_config": "Launcher config",
+    "launcher_style": "Launcher style",
     "strata": "Strata theme",
     "yazi": "Yazi theme",
     "copyq": "CopyQ theme",
