@@ -10,19 +10,25 @@ import sys
 from pathlib import Path
 
 from peel import __version__
-from peel.bootstrap import BootstrapOptions, SUPPORTED_FAMILIES, run_bootstrap
-from peel.modules.bin_mod import create_bin_script
-from peel.modules.desk_mod import create_desktop_entry
-from peel.modules.doctor_mod import run_doctor
 from peel.modules.launch_mod import run_launch
-from peel.modules.notify_mod import send_notification
-from peel.modules.record_mod import start_recording
-from peel.modules.screenshot_mod import MODES, handle_screenshot
-from peelgen import health
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SETTINGS_SCRIPT = PROJECT_ROOT / "peel_settings.py"
 GENERATE_SCRIPT = PROJECT_ROOT / "gen_config.py"
+
+
+def run_doctor(*args, **kwargs):
+    """Import the doctor on demand so `peel launch` skips unrelated modules."""
+    from peel.modules.doctor_mod import run_doctor as impl
+
+    return impl(*args, **kwargs)
+
+
+def run_bootstrap(options, *args, **kwargs):
+    """Import bootstrap on demand so `peel launch` skips unrelated modules."""
+    from peel.bootstrap import run_bootstrap as impl
+
+    return impl(options, *args, **kwargs)
 
 
 def _settings_argv(settings: str | None, sync_wallpaper: bool = False) -> list[str]:
@@ -89,6 +95,10 @@ def _generate(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from peel.bootstrap import SUPPORTED_FAMILIES
+    from peel.modules.screenshot_mod import MODES
+    from peelgen import health
+
     parser = argparse.ArgumentParser(
         prog="peel",
         description=(
@@ -436,6 +446,8 @@ def main(argv: list[str] | None = None) -> int:
             sync_chezmoi_to=args.sync_chezmoi_to,
         )
     if args.command == "bootstrap":
+        from peel.bootstrap import BootstrapOptions
+
         return run_bootstrap(
             BootstrapOptions(
                 distro=args.distro,
@@ -463,12 +475,18 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     if args.command == "bin":
+        from peel.modules.bin_mod import create_bin_script
+
         create_bin_script(name=args.name)
     elif args.command == "desktop":
+        from peel.modules.desk_mod import create_desktop_entry
+
         create_desktop_entry(name=args.name)
     elif args.command == "launch":
         return run_launch(args.args)
     elif args.command == "notify":
+        from peel.modules.notify_mod import send_notification
+
         send_notification(
             summary=args.arg1,
             body=args.arg2,
@@ -477,8 +495,12 @@ def main(argv: list[str] | None = None) -> int:
             icon=args.icon,
         )
     elif args.command == "record":
+        from peel.modules.record_mod import start_recording
+
         start_recording(quick=args.quick, monitor=args.monitor)
     elif args.command == "screenshot":
+        from peel.modules.screenshot_mod import handle_screenshot
+
         handle_screenshot(
             mode=args.mode,
             monitor=args.monitor,

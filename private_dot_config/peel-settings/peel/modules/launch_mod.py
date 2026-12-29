@@ -22,6 +22,10 @@ DEFAULT_LAUNCHER_CONFIG = (
     Path.home() / ".config" / "peel-launcher" / "config.json"
 )
 BACKENDS = ("fuzzel", "peel")
+LAYER_SHELL_LIBRARIES = (
+    Path("/usr/lib/libgtk4-layer-shell.so"),
+    Path("/usr/lib64/libgtk4-layer-shell.so"),
+)
 
 
 def settings_path(override: Path | str | None = None) -> Path:
@@ -105,12 +109,36 @@ def build_command(
     return ["fuzzel", *args]
 
 
+def add_layer_shell_preload(env: dict[str, str]) -> None:
+    """Preload gtk4-layer-shell for the native launcher before exec.
+
+    ``peel_launcher.py`` also handles this when invoked directly, but doing it
+    here avoids one extra Python re-exec on the keybinding hot path.
+    """
+    if os.environ.get("PEEL_LAUNCHER_NO_PRELOAD"):
+        return
+    existing = env.get("LD_PRELOAD", "").strip()
+    if "libgtk4-layer-shell" in existing:
+        return
+    for candidate in LAYER_SHELL_LIBRARIES:
+        if candidate.is_file():
+            env["LD_PRELOAD"] = (
+                f"{existing}:{candidate}" if existing else str(candidate)
+            )
+            return
+
+
 def run_launch(
     argv: list[str] | None = None,
     settings_file: Path | str | None = None,
 ) -> int:
     env = os.environ.copy()
-    command = build_command(argv, settings_file=settings_file)
+    backend = current_backend(settings_file)
+    command = build_command(
+        argv, backend=backend, settings_file=settings_file
+    )
+    if backend == "peel":
+        add_layer_shell_preload(env)
     try:
         os.execvpe(command[0], command, env)
     except FileNotFoundError:

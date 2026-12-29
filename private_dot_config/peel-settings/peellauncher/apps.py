@@ -460,7 +460,8 @@ def load_path_executables(
     seen: set[str] = set()
     for directory in directories:
         try:
-            items = sorted(directory.iterdir(), key=lambda item: item.name)
+            with os.scandir(directory) as iterator:
+                items = sorted(iterator, key=lambda item: item.name)
         except OSError:
             continue
         for item in items:
@@ -468,7 +469,9 @@ def load_path_executables(
             if name in (".", "..") or name in seen:
                 continue
             try:
-                if not item.is_file() or not os.access(item, os.X_OK):
+                # DirEntry.is_file() uses d_type where available, avoiding an
+                # extra stat on every file in large PATH directories.
+                if not item.is_file() or not os.access(item.path, os.X_OK):
                     continue
             except OSError:
                 continue
@@ -476,12 +479,12 @@ def load_path_executables(
             entries.append(
                 AppEntry(
                     desktop_id=f"exec:{name}",
-                    path=str(item),
+                    path=item.path,
                     name=name,
                     comment="Executable in PATH",
                     icon="utilities-terminal",
                     exec=name,
-                    command=(str(item),),
+                    command=(item.path,),
                 )
             )
     return entries

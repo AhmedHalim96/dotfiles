@@ -65,7 +65,7 @@ _screenshot() {
     '--no-notify[Suppress desktop notification]' \
     '--no-clipboard[Skip clipboard copy]' \
     '--no-save[Discard file after capture (clipboard only)]' \
-    '--menu[Force fuzzel interactive menu]' \
+    '--menu[Force launcher interactive menu]' \
     '::mode:_screenshot_modes'
 }
 

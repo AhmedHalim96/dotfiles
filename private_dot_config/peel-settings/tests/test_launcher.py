@@ -15,7 +15,7 @@ from peel import cli
 from peel.modules import launch_mod
 from peelgen.generators.launcher import launcher_config, launcher_style
 from peelgen.schema import DEFAULTS, TargetDirs, sanitize
-from peellauncher import apps, dmenu, frecency, layout
+from peellauncher import apps, dmenu, frecency, icons, layout
 from peellauncher import options as launcher_options
 from tests.support import minimal_settings
 
@@ -222,6 +222,43 @@ class LauncherBackendTests(unittest.TestCase):
         self.assertEqual(code, 127)
         self.assertEqual(calls[0][0], "fuzzel")
         self.assertEqual(calls[0][1], ["fuzzel", "--prompt", "x"])
+
+    def test_run_launch_preloads_layer_shell_for_native_backend(self) -> None:
+        settings = self.root / "settings.json"
+        settings.write_text(
+            json.dumps({"launcher": {"backend": "peel"}}), encoding="utf-8"
+        )
+        script = self.root / "peel_launcher.py"
+        library = self.root / "libgtk4-layer-shell.so"
+        library.write_bytes(b"lib")
+        calls = []
+
+        def fail_exec(*args):
+            calls.append(args)
+            raise FileNotFoundError
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "PEEL_UI_PYTHON": "/usr/bin/python3",
+                "PEEL_LAUNCHER_SCRIPT": str(script),
+                "LD_PRELOAD": "/opt/lib/libsomething.so",
+            },
+        ), mock.patch.object(
+            launch_mod, "LAYER_SHELL_LIBRARIES", (library,)
+        ), mock.patch.object(
+            launch_mod.os, "execvpe", side_effect=fail_exec
+        ):
+            code = launch_mod.run_launch(["--dmenu"], settings_file=settings)
+        self.assertEqual(code, 127)
+        self.assertEqual(calls[0][0], "/usr/bin/python3")
+        self.assertEqual(
+            calls[0][1], ["/usr/bin/python3", str(script), "--dmenu"]
+        )
+        self.assertEqual(
+            calls[0][2]["LD_PRELOAD"],
+            f"/opt/lib/libsomething.so:{library}",
+        )
 
     def test_cli_forwards_all_launcher_flags(self) -> None:
         with mock.patch.object(
@@ -812,6 +849,12 @@ class LauncherOptionsTests(unittest.TestCase):
         self.assertEqual(opts.prompt, "Ask")
         self.assertTrue(opts.prompt_only)
         self.assertTrue(opts.show_actions)
+        self.assertTrue(opts.password)
+        self.assertTrue(
+            launcher_options.parse_args(["--password=*"]).password
+        )
+        with self.assertRaises(launcher_options.UsageError):
+            launcher_options.parse_args(["--password=ab"])
 
         cli = launcher_options.parse_args(
             [
@@ -1258,6 +1301,110 @@ class LauncherPlacementMarginsTests(unittest.TestCase):
         )
         self.assertEqual(opts.match_fields, ("generic",))
         self.assertTrue(opts.show_actions)
+
+
+class LauncherIconsTests(unittest.TestCase):
+    def _touch(self, path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"icon")
+        return path
+
+    def _write_index(
+        self, theme_dir: Path, directories: list[str], inherits: str = ""
+    ) -> None:
+        lines = ["[Icon Theme]", "Name=Test"]
+        if inherits:
+            lines.append(f"Inherits={inherits}")
+        lines.append("Directories=" + ",".join(directories))
+        for entry in directories:
+            size = int(entry.split("x", 1)[0])
+            context = entry.rsplit("/", 1)[-1]
+            lines.extend(
+                [
+                    "",
+                    f"[{entry}]",
+                    f"Size={size}",
+                    "Type=Threshold",
+                    f"Context={context}",
+                ]
+            )
+        (theme_dir / "index.theme").parent.mkdir(
+            parents=True, exist_ok=True
+        )
+        (theme_dir / "index.theme").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8"
+        )
+
+    def test_resolves_theme_chain_overrides_and_pixmaps(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            user_root = tmp / "user-icons"
+            sys_root = tmp / "sys-icons"
+            pix_root = tmp / "pixmaps"
+
+            theme = user_root / "TestTheme"
+            self._write_index(
+                theme, ["24x24/apps", "32x32/apps"], inherits="hicolor"
+            )
+            local_icon = self._touch(theme / "24x24/apps/foo.svg")
+            self._touch(theme / "48x48/apps/foo.svg")
+
+            sys_theme = sys_root / "TestTheme"
+            self._write_index(
+                sys_theme, ["24x24/apps", "48x48/apps"], inherits="hicolor"
+            )
+            self._touch(sys_theme / "24x24/apps/foo.svg")
+            sys_icon = self._touch(sys_theme / "48x48/apps/sysonly.png")
+
+            # User hicolor intentionally has no index.theme; the system
+            # template must still expose its icons.
+            user_hicolor_icon = self._touch(
+                user_root / "hicolor/32x32/apps/useronly.png"
+            )
+            self._write_index(
+                sys_root / "hicolor", ["32x32/apps"]
+            )
+            self._touch(sys_root / "hicolor/32x32/apps/sysonly-hicolor.png")
+
+            xpm_icon = self._touch(pix_root / "legacy.xpm")
+
+            resolver = icons.IconResolver(
+                "TestTheme",
+                24,
+                icon_roots=[user_root, sys_root],
+                pixmap_roots=[pix_root],
+            )
+            self.assertEqual(resolver.resolve("foo"), str(local_icon))
+            self.assertEqual(resolver.resolve("sysonly"), str(sys_icon))
+            self.assertEqual(
+                resolver.resolve("useronly"), str(user_hicolor_icon)
+            )
+            self.assertEqual(resolver.resolve("legacy"), str(xpm_icon))
+            self.assertIsNone(resolver.resolve("missing-icon"))
+            self.assertEqual(
+                resolver.resolve(str(local_icon)), str(local_icon)
+            )
+            self.assertIsNone(resolver.resolve(str(tmp / "missing.svg")))
+            # Cached negative results stay negative.
+            self.assertIsNone(resolver.resolve("missing-icon"))
+
+    def test_prefers_nearest_size_not_below_requested(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            root = tmp / "icons"
+            theme = root / "SizeTheme"
+            dirs = ["16x16/apps", "32x32/apps", "48x48/apps"]
+            self._write_index(theme, dirs)
+            self._touch(theme / "16x16/apps/app.svg")
+            chosen = self._touch(theme / "32x32/apps/app.svg")
+            self._touch(theme / "48x48/apps/app.svg")
+            resolver = icons.IconResolver(
+                "SizeTheme",
+                24,
+                icon_roots=[root],
+                pixmap_roots=[],
+            )
+            self.assertEqual(resolver.resolve("app"), str(chosen))
 
 
 if __name__ == "__main__":

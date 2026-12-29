@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -18,7 +17,6 @@ gi.require_version("Gtk4LayerShell", "1.0")
 gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Gtk4LayerShell, Pango  # noqa: E402
 
-from . import apps, dmenu, frecency  # noqa: E402
 from .layout import placement_margins, resolve_placement  # noqa: E402
 from . import options as launcher_options  # noqa: E402
 from .options import LauncherOptions, UsageError  # noqa: E402
@@ -154,13 +152,55 @@ def _connector(monitor) -> str:
         return ""
 
 
-def cursor_monitor_name() -> str | None:
+def _mmsg_socket_cursor_monitor() -> str | None:
+    """Query Mango's IPC socket directly for the cursor monitor.
+
+    Spawning ``mmsg`` takes several milliseconds (and tens of milliseconds if
+    the launcher's gtk4-layer-shell LD_PRELOAD leaks into it), while the
+    socket query itself takes microseconds.
+    """
+    path = os.environ.get("MANGO_INSTANCE_SIGNATURE", "").strip()
+    if not path:
+        return None
     try:
+        import socket
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.2)
+            sock.connect(path)
+            sock.sendall(b"get cursorpos\n")
+            chunks: list[bytes] = []
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                if b"\n" in chunk:
+                    break
+        line = b"".join(chunks).split(b"\n", 1)[0]
+        payload = json.loads(line.decode("utf-8", errors="replace"))
+        if isinstance(payload, dict):
+            return str(payload.get("monitor") or "") or None
+    except Exception:  # noqa: BLE001 - compositor IPC is optional
+        return None
+    return None
+
+
+def cursor_monitor_name() -> str | None:
+    monitor = _mmsg_socket_cursor_monitor()
+    if monitor is not None:
+        return monitor
+    try:
+        import subprocess
+
+        from . import apps
+
         result = subprocess.run(
             ["mmsg", "get", "cursorpos"],
             capture_output=True,
             text=True,
             timeout=0.3,
+            env=apps.launch_environment(),
         )
         payload = json.loads(result.stdout or "{}")
         return str(payload.get("monitor") or "") or None
@@ -168,7 +208,7 @@ def cursor_monitor_name() -> str | None:
         return None
 
 
-class LauncherApplication(Gtk.Application):
+class LauncherApplication(Gio.Application):
     def __init__(
         self,
         config: dict,
@@ -178,6 +218,12 @@ class LauncherApplication(Gtk.Application):
     ):
         effective_options = options or LauncherOptions()
         dmenu_mode = effective_options.mode == "dmenu"
+        # Use Gio.Application (not Gtk.Application): Gtk.Application's
+        # startup registers with GTK's icon machinery and scans the full icon
+        # theme before the first window can map, adding hundreds of
+        # milliseconds on large SVG themes. Gio.Application still provides
+        # single-instance activation for app mode, while dmenu pipelines stay
+        # independent so stdin/stdout and exit codes are preserved.
         super().__init__(
             application_id=None if dmenu_mode else APP_ID,
             flags=(
@@ -209,6 +255,8 @@ class LauncherApplication(Gtk.Application):
         self._path_names: set[str] = set()
         self._load_more_scheduled = False
         self._result_generation = 0
+        self._entries_loaded = False
+        self._load_source_id: int | None = None
         self._configured_lines = 12
         self._vertical_available = 1080
         self._visible_lines = 12
@@ -218,7 +266,8 @@ class LauncherApplication(Gtk.Application):
         self._loading = False
         self._initial_select_pending = True
         self._auto_select_scheduled = False
-        self._icon_cache: dict[str, tuple[str, str] | None] = {}
+        self._icon_cache: dict[str, str | None] = {}
+        self._icon_resolver: IconResolver | None = None
 
     def _ensure_style(self) -> None:
         if self._style_loaded:
@@ -246,14 +295,6 @@ class LauncherApplication(Gtk.Application):
                 font_provider,
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
             )
-        icon_theme = str(self.config.get("icon_theme") or "").strip()
-        if icon_theme:
-            settings = Gtk.Settings.get_default()
-            if settings is not None:
-                try:
-                    settings.set_property("gtk-icon-theme-name", icon_theme)
-                except (AttributeError, TypeError, GLib.Error):
-                    pass
 
     def do_activate(self) -> None:  # noqa: N802 - GObject vfunc
         if not self._held:
@@ -307,10 +348,13 @@ class LauncherApplication(Gtk.Application):
             monitor, monitor_w, monitor_h, _connector(monitor)
         )
         assert self.window is not None
+        self._entries_loaded = False
         self.window.present()
         if self.entry is not None:
             self.entry.grab_focus()
-        self._load_entries()
+        # Let GTK paint the prompt first, matching fuzzel's perceived startup:
+        # the window appears immediately and rows populate on the next idle.
+        self._load_source_id = GLib.idle_add(self._begin_load_entries)
 
     def _placement_for(self, monitor_name: str) -> dict:
         """Return configured placement, including a per-monitor override."""
@@ -350,7 +394,7 @@ class LauncherApplication(Gtk.Application):
     def _build_window(
         self, monitor, monitor_w: int, monitor_h: int, monitor_name: str = ""
     ) -> None:
-        window = Gtk.Window(application=self)
+        window = Gtk.Window()
         window.set_decorated(False)
         window.set_resizable(False)
         window.set_default_size(max(1, monitor_w), max(1, monitor_h))
@@ -452,6 +496,10 @@ class LauncherApplication(Gtk.Application):
         )
         self.entry.set_hexpand(True)
         self.entry.set_has_frame(False)
+        if self.options.password:
+            self.entry.set_visibility(False)
+            self.entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+        self.entry.set_text(self.options.search or "")
         self.entry.connect("changed", lambda *_: self._refresh_results())
         self.entry.connect("activate", lambda *_: self._launch_selected())
         search_row.append(prompt)
@@ -581,7 +629,16 @@ class LauncherApplication(Gtk.Application):
             scroller.set_max_content_height(limit)
         return False
 
+    def _begin_load_entries(self) -> bool:
+        self._load_source_id = None
+        self._load_entries()
+        return False
+
     def _load_entries(self) -> None:
+        if self.window is None or self.entry is None:
+            return
+        from . import apps, frecency
+
         self.history_path = Path(
             os.environ.get("PEEL_LAUNCHER_HISTORY")
             or str(frecency.default_history_path())
@@ -602,12 +659,7 @@ class LauncherApplication(Gtk.Application):
                 self._path_names = set()
         self._initial_select_pending = True
         self._auto_select_scheduled = False
-        self._loading = True
-        try:
-            if self.entry is not None:
-                self.entry.set_text(self.options.search or "")
-        finally:
-            self._loading = False
+        self._entries_loaded = True
         self._refresh_results()
 
     def _on_key_pressed(self, _controller, keyval, _keycode, state) -> bool:
@@ -651,6 +703,8 @@ class LauncherApplication(Gtk.Application):
                 return self.options.select_index
             return 0
         if self.options.select is not None:
+            from . import dmenu
+
             needle = self.options.select.strip().lower()
             if needle:
                 for index, item in enumerate(self.results):
@@ -672,8 +726,15 @@ class LauncherApplication(Gtk.Application):
         return 0
 
     def _refresh_results(self) -> None:
-        if self.listbox is None or self.entry is None or self._loading:
+        if (
+            self.listbox is None
+            or self.entry is None
+            or self._loading
+            or not self._entries_loaded
+        ):
             return
+        from . import apps, dmenu
+
         raw_text = self.entry.get_text()
         query = raw_text.strip()
         if self.options.mode == "dmenu":
@@ -716,7 +777,13 @@ class LauncherApplication(Gtk.Application):
             self.rows = []
         finally:
             self._row_build_guard = False
-        self._append_result_rows(RESULT_BATCH_SIZE)
+        if self._configured_lines > 0:
+            initial_batch = max(
+                1, min(RESULT_BATCH_SIZE, self._configured_lines + 2)
+            )
+        else:
+            initial_batch = 1
+        self._append_result_rows(initial_batch)
         has_results = bool(self.results)
         list_enabled = self._configured_lines > 0
         if self.scroller is not None:
@@ -827,6 +894,8 @@ class LauncherApplication(Gtk.Application):
             self._schedule_more_results()
 
     def _build_row(self, item, index: int) -> Gtk.ListBoxRow:
+        from . import dmenu
+
         row = Gtk.ListBoxRow()
         row.add_css_class("peel-launcher-row")
         row.set_activatable(True)
@@ -850,14 +919,10 @@ class LauncherApplication(Gtk.Application):
         ):
             resolved = self._resolve_icon(icon_name)
             if resolved is not None:
-                kind, value = resolved
                 icon_widget = Gtk.Image()
                 icon_widget.set_pixel_size(self._icon_size())
                 icon_widget.add_css_class("peel-launcher-icon")
-                if kind == "file":
-                    icon_widget.set_from_file(value)
-                else:
-                    icon_widget.set_from_icon_name(value)
+                icon_widget.set_from_file(resolved)
                 if icon_position == "left":
                     content.append(icon_widget)
         labels = Gtk.Box(
@@ -888,17 +953,17 @@ class LauncherApplication(Gtk.Application):
         row.add_controller(motion)
         return row
 
-    def _resolve_icon(self, icon_name: str) -> tuple[str, str] | None:
+    def _resolve_icon(self, icon_name: str) -> str | None:
         if icon_name in self._icon_cache:
             return self._icon_cache[icon_name]
-        display = Gdk.Display.get_default()
-        theme = None
-        if display is not None:
-            try:
-                theme = Gtk.IconTheme.get_for_display(display)
-            except Exception:  # noqa: BLE001 - optional across GTK builds
-                theme = None
-        resolved: tuple[str, str] | None = None
+        if self._icon_resolver is None:
+            from .icons import IconResolver
+
+            self._icon_resolver = IconResolver(
+                theme=str(self.config.get("icon_theme") or ""),
+                size=self._icon_size(),
+            )
+        resolved: str | None = None
         for raw in str(icon_name).split(","):
             candidate = raw.strip()
             if not candidate:
@@ -906,14 +971,14 @@ class LauncherApplication(Gtk.Application):
             path = Path(candidate).expanduser()
             try:
                 if path.is_file():
-                    resolved = ("file", str(path))
+                    resolved = str(path)
                     break
             except OSError:
                 pass
             if candidate.startswith(("/", "~")):
                 continue
-            if theme is None or theme.has_icon(candidate):
-                resolved = ("name", candidate)
+            resolved = self._icon_resolver.resolve(candidate)
+            if resolved is not None:
                 break
         self._icon_cache[icon_name] = resolved
         return resolved
@@ -988,6 +1053,8 @@ class LauncherApplication(Gtk.Application):
         raw_text = self.entry.get_text()
         if not raw_text:
             return
+        from . import dmenu
+
         self._finish_dmenu(
             dmenu.accepted_output(None, raw_text, self.options)
         )
@@ -995,6 +1062,8 @@ class LauncherApplication(Gtk.Application):
     def _launch_index(self, index: int) -> None:
         if not (0 <= index < len(self.results)):
             return
+        from . import dmenu, frecency
+
         item = self.results[index]
         if isinstance(item, dmenu.DmenuEntry):
             value = dmenu.accepted_output(item, "", self.options)
@@ -1019,6 +1088,8 @@ class LauncherApplication(Gtk.Application):
         """Fuzzel's Shift+Enter execute-input: return the typed prompt text."""
         if self.entry is None:
             return
+        from . import dmenu
+
         self._finish_dmenu(
             dmenu.accepted_output(None, self.entry.get_text(), self.options)
         )
@@ -1028,7 +1099,9 @@ class LauncherApplication(Gtk.Application):
         self.result_code = 0
         self.hide_launcher(quit=True)
 
-    def _do_launch(self, entry: apps.AppEntry) -> bool:
+    def _do_launch(self, entry: "apps.AppEntry") -> bool:
+        from . import apps
+
         try:
             launched = apps.launch_entry(
                 entry,
@@ -1068,6 +1141,10 @@ class LauncherApplication(Gtk.Application):
         self.rows = []
         self.results = []
         self._auto_select_scheduled = False
+        self._entries_loaded = False
+        if self._load_source_id is not None:
+            GLib.source_remove(self._load_source_id)
+            self._load_source_id = None
         if window is not None:
             try:
                 window.hide()
@@ -1122,8 +1199,10 @@ def main(argv: list[str] | None = None) -> int:
         print(str(exc).removeprefix("error: "), file=sys.stderr)
         return 1
 
-    dmenu_entries: list[dmenu.DmenuEntry] = []
+    dmenu_entries: list = []
     if opts.mode == "dmenu" and not opts.prompt_only:
+        from . import dmenu
+
         try:
             data = sys.stdin.buffer.read()
         except AttributeError:

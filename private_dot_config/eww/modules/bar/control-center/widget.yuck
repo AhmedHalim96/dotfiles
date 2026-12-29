@@ -558,7 +558,6 @@
             :timeout "2s"
             :tooltip "Quick Settings"
             :onclick "eww update cc_page_index=0; ~/.config/eww/scripts/popup-at-cursor cc_popup"
-            :onrightclick "eww update cc_page_index=0; ~/.config/eww/scripts/popup-at-cursor cc_popup --no-toggle"
     (box :class "cc-bar-inner" :space-evenly false :spacing 6 :valign "center"
       (label  :class "cc-bar-icon wifi ${wifi.enabled ? (wifi.connected ? 'on' : 'idle') : 'off'}"
              :text "${wifi.icon}")

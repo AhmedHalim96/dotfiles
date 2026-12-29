@@ -28,7 +28,7 @@ DIR_ICONS = {
 }
 
 default_config: dict[str, str | int] = {
-    "dmenu_cmd": "fuzzel --placeholder '' --dmenu",
+    "dmenu_cmd": "peel launch --placeholder '' --dmenu",
     "file_manager": os.environ.get("XDG_CURRENT_DESKTOP", "nemo"),
     "cache_timeout": 12 * 60 * 60,
 }

@@ -16,8 +16,8 @@ HISTORY_FILE = CACHE_DIR / "history.json"
 DEFAULT_CONFIG = {
     "terminal_cmd": "kitty -e",
     "placeholder": " Run Command",
-    "dmenu_cmd": "fuzzel --placeholder '' --dmenu",
-    "input_cmd": "fuzzel --placeholder '' --dmenu",
+    "dmenu_cmd": "peel launch --placeholder '' --dmenu",
+    "input_cmd": "peel launch --placeholder '' --dmenu",
     "commands": [
         {"name": "󰷈 Edit Config File", "in_terminal": False, "cmd": f"zeditor {CONF_FILE}"}
     ],

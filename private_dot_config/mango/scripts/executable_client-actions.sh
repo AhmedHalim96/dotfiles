@@ -30,7 +30,7 @@ declare -A actions=(
     ["󰐥 force kill"]="kill -9 '$pid'"
 )
 
-# 3. Define display order in fuzzel
+# 3. Define display order in the launcher
 order=(
     " maximize"
     "󰆏 copy title"
@@ -39,8 +39,8 @@ order=(
     "󰐥 force kill"
 )
 
-# 4. Render options via fuzzel in dmenu mode
-choice=$(printf "%s\n" "${order[@]}" | fuzzel --dmenu --prompt="" --placeholder="choose an option")
+# 4. Render options via the configured launcher in dmenu mode
+choice=$(printf "%s\n" "${order[@]}" | peel launch --dmenu --prompt="" --placeholder="choose an option")
 
 # 5. Execute chosen command
 if [[ -n "$choice" && -n "${actions[$choice]}" ]]; then

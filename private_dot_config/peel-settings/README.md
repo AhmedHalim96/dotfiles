@@ -258,11 +258,17 @@ existing commands and imports working. The implementation is split by concern:
   `launcher.backend` selects `peel` (native) or `fuzzel`, forwarding every
   argument unchanged and preserving stdin/stdout. The switch is read at
   invocation time and defaults to fuzzel until the native backend is selected.
+  Mango keybindings and helper scripts (`run-cmd`, `zopen`, `conf-editor`,
+  `client-actions.sh`, `screenshot`, `fuzzel-pass`, and the file watcher)
+  invoke `peel launch` instead of `fuzzel` directly, so changing
+  `launcher.backend` in Settings applies to every launcher entry point on the
+  next invocation without editing keybindings or scripts.
   The native launcher implements the commonly used fuzzel interface:
   `--dmenu`/`--dmenu0`, `--index`, `--only-match`, `-R/--no-run-if-empty`,
   `--with-nth`/`--accept-nth`/`--match-nth`/`--nth-delimiter`, prompt,
-  placeholder, lines, width, icons, selection/search/auto-select, anchor and
-  margins, output monitor, font/icon theme, `-F/--fields`
+  placeholder, lines, width, icons, `--password` hidden input,
+  selection/search/auto-select, anchor and margins, output monitor,
+  font/icon theme, `-F/--fields`
   (`filename,name,generic,exec,categories,keywords,comment`),
   `--show-actions` desktop action entries, launch prefix/terminal, config,
   override and check-config options, plus `--list-executables-in-path` with
@@ -412,7 +418,9 @@ and edits SwayNC geometry and theme settings.
   hidden), border width and corner radius, plus fuzzel font, icon theme, width,
   lines, border width and corner radius. Both backends read the switch and
   generated `config.json` when `peel launch` runs, so changes take effect on
-  the next invocation without restarting anything. CLI `-a`, `--x-margin` and
+  the next invocation without restarting anything. Mango keybindings and the
+  helper scripts call `peel launch`, so they follow the same backend switch
+  automatically. CLI `-a`, `--x-margin` and
   `--y-margin` still override the configured placement for a single launch.
 - **Commands** — settings for the `peel` CLI command modules, written to
   `~/.config/peel/config.toml`: screenshot capture behaviour, save folder,
@@ -578,8 +586,9 @@ only print or copy a command. Dotfiles checks report the chezmoi source tree,
   `--*-nth` column to stdout; Shift+Enter returns the typed text like fuzzel's
   execute-input binding, and cancellation returns exit code 2. Runtime
   flags (`-p`, `--placeholder`, `-l`, `-w`, `-o`, `-f`, `--icon-theme`,
-  `--hide-prompt`, `-I`, `-a`, margins, `-F/--fields`, `--show-actions`,
-  `--config`/`--override`, `--check-config`, `--help`, `--version`) work
+  `--hide-prompt`, `-I`, `--password`, `-a`, margins, `-F/--fields`,
+  `--show-actions`, `--config`/`--override`, `--check-config`, `--help`,
+  `--version`) work
   alongside the generated config, and fuzzel-style INI configs (including
   `include=`) can be loaded with `--config`. Placement is stored in
   `config.json` as `anchor`, `x_margin`, `y_margin` and `monitor_positions`

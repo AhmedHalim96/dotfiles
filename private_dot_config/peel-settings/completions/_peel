@@ -111,6 +111,7 @@ _peel() {
                         '--width[Window width in characters]:width:' \
                         '-I[Hide icons]' \
                         '--no-icons[Hide icons]' \
+                        '--password[Hide typed input (password prompt)]::character:' \
                         '-F[Comma-separated fields to match]:fields:(filename name generic exec categories keywords comment)' \
                         '--fields[Comma-separated fields to match]:fields:(filename name generic exec categories keywords comment)' \
                         '--show-actions[Include desktop actions in the list]' \

@@ -44,6 +44,7 @@ class LauncherOptions:
     lines: int | None = None
     width_chars: int | None = None
     no_icons: bool = False
+    password: bool = False
     font: str | None = None
     icon_theme: str | None = None
     output: str | None = None
@@ -313,7 +314,6 @@ _IGNORED_LONG_VALUES = {
 }
 
 _IGNORED_LONG_OPTIONAL = {
-    "password",
     "log-colorize",
     "filter-desktop",
 }
@@ -427,6 +427,13 @@ def parse_args(argv: list[str] | None = None) -> LauncherOptions:
                 _LONG_VALUE_SPECIAL[name](opts, value)
             elif name in _IGNORED_LONG_VALUES:
                 _value, index = _take_long_value(args, index, name, inline)
+            elif name == "password":
+                if inline is not None and len(inline) > 1:
+                    raise UsageError(
+                        "error: --password: password character must be a "
+                        "single character"
+                    )
+                _assign(opts, "password", True)
             elif name in _IGNORED_LONG_OPTIONAL:
                 # Only consume an explicit ``=value`` form; the bare form uses
                 # its default and must not swallow the next option.
@@ -504,6 +511,7 @@ def help_text() -> str:
         "  -l, --lines=COUNT           maximum visible result rows (0 hides list)\n"
         "  -w, --width=CHARS           approximate window width in characters\n"
         "  -I, --no-icons              hide icons\n"
+        "      --password[=CHARACTER]  hide typed input (password prompt)\n"
         "  -F, --fields=FIELDS         comma-separated fields to match\n"
         "                              (filename,name,generic,exec,categories,\n"
         "                              keywords,comment)\n"

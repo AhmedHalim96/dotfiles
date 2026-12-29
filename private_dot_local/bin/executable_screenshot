@@ -81,11 +81,11 @@ DEFAULTS: dict = {
     "editor_writes_output": True,   # False for editors like GIMP that don't take an -o flag
 
     # dmenu / launcher (must support reading newline-delimited items from stdin)
-    # fuzzel:  "fuzzel --dmenu --prompt {prompt}"
+    # configured launcher: "peel launch --dmenu --prompt {prompt}"
     # wofi:    "wofi --dmenu --prompt {prompt}"
     # rofi:    "rofi -dmenu -p {prompt}"
     # bemenu:  "bemenu --prompt {prompt}"
-    "dmenu_cmd": "fuzzel --dmenu --prompt {prompt}",
+    "dmenu_cmd": "peel launch --dmenu --prompt {prompt}",
 
     # Clipboard
     "clipboard_copy_cmd":  "wl-copy --type {mime}",   # {mime} → image/png or text/plain
@@ -164,8 +164,8 @@ editor_writes_output = true
 # editor_writes_output = false
 
 # dmenu / launcher — {prompt} is replaced with the menu title.
-# rofi (default):
-dmenu_cmd = "rofi -dmenu -p {prompt}"
+# configured launcher (Peel or fuzzel):
+dmenu_cmd = "peel launch --dmenu --prompt {prompt}"
 
 # wofi alternative:
 # dmenu_cmd = "wofi --dmenu --prompt {prompt}"
