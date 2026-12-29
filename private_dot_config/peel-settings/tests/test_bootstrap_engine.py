@@ -274,6 +274,35 @@ class BootstrapEngineTests(unittest.TestCase):
         self.assertNotIn("eww-bar.service", enabled)
         self.assertNotIn("swaync.service", enabled)
 
+    def test_swaync_backend_unmasks_and_enables_swaync_service(self) -> None:
+        self._state()
+        settings_path = self.home / ".config/peel-settings/settings.json"
+        settings = json.loads(settings_path.read_text(encoding="utf-8"))
+        settings["notifications"] = {"backend": "swaync"}
+        settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+        swaync_unit = self.home / ".config/systemd/user/swaync.service"
+        swaync_unit.symlink_to("/dev/null")
+        runner = FakeRunner(tools=self._tools(), responder=self._responder)
+        options = BootstrapOptions(assume_yes=True, skip_shell=True)
+        code, out, err = self._run(options, runner)
+        self.assertEqual(code, 0, out + err)
+        commands = runner.global_commands()
+        self.assertIn(
+            ["/usr/bin/systemctl", "--user", "unmask", "swaync.service"],
+            commands,
+        )
+        self.assertIn(
+            ["/usr/bin/systemctl", "--user", "disable", "peel-notify.service"],
+            commands,
+        )
+        enabled = [
+            c[-1]
+            for c in commands
+            if c[:3] == ["/usr/bin/systemctl", "--user", "enable"]
+        ]
+        self.assertIn("swaync.service", enabled)
+        self.assertNotIn("peel-notify.service", enabled)
+
     def test_skip_flags_avoid_all_commands(self) -> None:
         runner = FakeRunner(tools=self._tools(), responder=self._responder)
         options = BootstrapOptions(

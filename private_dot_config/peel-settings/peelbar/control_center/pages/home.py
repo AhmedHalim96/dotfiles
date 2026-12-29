@@ -11,7 +11,6 @@ from ..constants import (  # noqa: E402
     PAGE_BLUETOOTH,
     PAGE_BRIGHTNESS,
     PAGE_HOME,
-    PAGE_NOTIFICATIONS,
     PAGE_POWER,
     PAGE_SOUND,
     PAGE_WIFI,
@@ -62,7 +61,7 @@ class ControlCenterHomePageMixin:
             self._label(str(notifications.get("icon") or ""), "peel-cc-header-icon")
         )
         notif_button.connect(
-            "clicked", lambda *_args: self.set_page(PAGE_NOTIFICATIONS)
+            "clicked", lambda *_args: self._open_notification_center()
         )
         buttons.append(notif_button)
         settings_button = self._button(
@@ -194,7 +193,7 @@ class ControlCenterHomePageMixin:
                             else "off"
                         )
                     ),
-                    lambda: self.set_page(PAGE_NOTIFICATIONS),
+                    lambda: self._open_notification_center(),
                     on_right=self._toggle_dnd,
                 ),
             )

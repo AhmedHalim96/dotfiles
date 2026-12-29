@@ -11,18 +11,22 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 import zlib
 from pathlib import Path
 from unittest import mock
 
 from peelbar import hud
+from peelbar.notifications import geometry
 from peelbar.notifications.client import decode_state
 from peelbar.status.notifications import read_notifications
 from peelgen import notifications
 from peelgen.generators.bar_gtk import bar_style
 from peelgen.notifications import NotificationStore
-from tests.support import minimal_settings
+from peelgen.schema import DEFAULTS, sanitize
+from tests.support import PeelTestEnv, minimal_settings
 
 
 def _rgba_image_data(width: int = 2, height: int = 2) -> list:
@@ -448,6 +452,130 @@ class HudTrackerTests(unittest.TestCase):
         }
         self.assertEqual(hud.bluetooth_hud(ignored)["title"], "Bluetooth")
 
+    def test_brightness_hud_suppresses_baseline_and_emits_changes(self) -> None:
+        tracker = hud.HudTracker()
+        self.assertIsNone(
+            tracker.brightness({"pct": 30, "icon": "󰃞"})
+        )
+        self.assertIsNone(
+            tracker.brightness({"pct": 30, "icon": "󰃞"})
+        )
+        spec = tracker.brightness({"pct": 65, "icon": "󰃟"})
+        self.assertIsNotNone(spec)
+        self.assertEqual(spec["kind"], "brightness")
+        self.assertEqual(spec["title"], "65%")
+        self.assertEqual(spec["subtitle"], "Brightness")
+        self.assertAlmostEqual(spec["progress"], 0.65)
+
+    def test_power_hud_handles_connect_charge_and_battery_alerts(self) -> None:
+        tracker = hud.HudTracker()
+        battery = {
+            "capacity": 80,
+            "connected": False,
+            "state": "discharging",
+            "icon": "󰁺",
+        }
+        self.assertIsNone(tracker.power(battery))
+        # Percentage drift on battery must not spam the HUD.
+        self.assertIsNone(
+            tracker.power(dict(battery, capacity=78))
+        )
+        plugged = dict(battery, capacity=78, connected=True, state="charging")
+        spec = tracker.power(plugged)
+        self.assertEqual(spec["title"], "Charging")
+        self.assertEqual(spec["tone"], "charging")
+        self.assertAlmostEqual(spec["progress"], 0.78)
+        full = tracker.power(
+            dict(plugged, state="full", capacity=100)
+        )
+        self.assertEqual(full["title"], "Fully charged")
+        self.assertEqual(full["tone"], "connected")
+        unplugged = tracker.power(
+            dict(full, connected=False, state="discharging", capacity=100)
+        )
+        self.assertEqual(unplugged["title"], "On battery")
+        self.assertEqual(unplugged["tone"], "battery")
+        low = tracker.power(
+            dict(unplugged, state="low", capacity=25)
+        )
+        self.assertEqual(low["title"], "Low battery")
+        self.assertEqual(low["tone"], "low")
+        critical = tracker.power(
+            dict(unplugged, state="critical", capacity=10)
+        )
+        self.assertEqual(critical["title"], "Critical battery")
+        self.assertEqual(critical["tone"], "critical")
+
+    def test_backlight_signature_reads_sysfs_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(hud.backlight_signature(root), ())
+            device = root / "amdgpu_bl0"
+            device.mkdir()
+            (device / "brightness").write_text("100\n", encoding="utf-8")
+            (device / "max_brightness").write_text("1000\n", encoding="utf-8")
+            self.assertEqual(
+                hud.backlight_signature(root),
+                (("amdgpu_bl0", 100, 1000),),
+            )
+            (device / "brightness").write_text("250\n", encoding="utf-8")
+            self.assertEqual(
+                hud.backlight_signature(root),
+                (("amdgpu_bl0", 250, 1000),),
+            )
+
+    def test_brightness_watcher_emits_debounced_update(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            device = root / "backlight"
+            device.mkdir()
+            (device / "brightness").write_text("100\n", encoding="utf-8")
+            (device / "max_brightness").write_text("1000\n", encoding="utf-8")
+            received: list[dict] = []
+            event = threading.Event()
+
+            def callback(state: dict) -> None:
+                received.append(state)
+                event.set()
+
+            watcher = hud.BrightnessWatcher(
+                callback, debounce=0.02, interval=0.01, root=root
+            )
+            self.addCleanup(watcher.stop)
+            with mock.patch(
+                "peelbar.status.audio.read_brightness",
+                return_value={"pct": 25, "icon": "󰃞"},
+            ):
+                watcher.start()
+                (device / "brightness").write_text("250\n", encoding="utf-8")
+                self.assertTrue(event.wait(1.5))
+            self.assertEqual(received[-1]["pct"], 25)
+
+
+class NotificationGeometryTests(unittest.TestCase):
+    def test_drawer_height_accounts_for_bar_exclusive_zone(self) -> None:
+        height = geometry.drawer_height(1080, 30)
+        self.assertEqual(
+            height,
+            1080
+            - 30
+            - geometry.DRAWER_TOP_GAP
+            - geometry.DRAWER_BOTTOM_GAP,
+        )
+        # The explicit surface plus its top gap fits inside the usable area
+        # while leaving the bottom gap on screen.
+        self.assertLessEqual(
+            geometry.DRAWER_TOP_GAP + height + geometry.DRAWER_BOTTOM_GAP,
+            1080 - 30,
+        )
+        self.assertEqual(geometry.drawer_height(50, 30), 2)
+        self.assertEqual(
+            geometry.drawer_height(900, 26, top_gap=4, bottom_gap=10),
+            860,
+        )
+        self.assertGreater(geometry.TOAST_TOP_GAP, 0)
+        self.assertGreater(geometry.HUD_TOP_GAP, 0)
+
 
 class NotificationServiceTests(unittest.TestCase):
     def test_notify_service_unit_is_generated(self) -> None:
@@ -476,6 +604,84 @@ class NotificationServiceTests(unittest.TestCase):
         self.assertEqual(expected["notify_service"], unit)
 
 
+class NotificationBackendTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def _env(self) -> PeelTestEnv:
+        env = PeelTestEnv(self.root)
+        env.start(self, minimal_settings())
+        return env
+
+    def test_sanitize_notification_backend_defaults_and_values(self) -> None:
+        defaults = json.loads(json.dumps(DEFAULTS))
+        self.assertEqual(sanitize(defaults)["notifications"]["backend"], "gtk")
+        defaults["notifications"] = {"backend": "swaync"}
+        self.assertEqual(
+            sanitize(defaults)["notifications"]["backend"], "swaync"
+        )
+        defaults["notifications"] = {"backend": "unknown"}
+        self.assertEqual(sanitize(defaults)["notifications"]["backend"], "gtk")
+
+    def test_swaync_status_probe_stays_neutral(self) -> None:
+        state = read_notifications(self.root / "missing.json", backend="swaync")
+        self.assertEqual(state["count"], 0)
+        self.assertFalse(state["dnd"])
+        self.assertIn("SwayNC", state["tooltip"])
+
+    def test_switch_backend_transfers_notification_service_ownership(self) -> None:
+        from peelgen import notify_runtime
+
+        env = self._env()
+        env.write_unit_files()
+        dirs = env.target_dirs()
+
+        switched, detail = notify_runtime.switch_backend(dirs, "swaync")
+        self.assertTrue(switched, detail)
+        units = env.systemctl_state()["units"]
+        self.assertEqual(units["peel-notify.service"]["ActiveState"], "inactive")
+        self.assertEqual(
+            units["peel-notify.service"]["UnitFileState"], "disabled"
+        )
+        self.assertEqual(units["swaync.service"]["ActiveState"], "active")
+        self.assertEqual(units["swaync.service"]["UnitFileState"], "enabled")
+        self.assertEqual(units["swaync.service"]["LoadState"], "loaded")
+
+        switched, detail = notify_runtime.switch_backend(dirs, "gtk")
+        self.assertTrue(switched, detail)
+        units = env.systemctl_state()["units"]
+        self.assertEqual(units["swaync.service"]["ActiveState"], "inactive")
+        self.assertEqual(units["swaync.service"]["UnitFileState"], "masked")
+        self.assertEqual(units["swaync.service"]["LoadState"], "masked")
+        self.assertEqual(units["peel-notify.service"]["ActiveState"], "active")
+        self.assertEqual(
+            units["peel-notify.service"]["UnitFileState"], "enabled"
+        )
+        active = [
+            name
+            for name in ("peel-notify.service", "swaync.service")
+            if units[name]["ActiveState"] == "active"
+        ]
+        self.assertEqual(active, ["peel-notify.service"])
+
+    def test_switch_to_swaync_requires_client_binary(self) -> None:
+        from peelgen import notify_runtime
+
+        env = self._env()
+        env.write_unit_files()
+        (env.bin / "swaync-client").unlink()
+        switched, detail = notify_runtime.switch_backend(
+            env.target_dirs(), "swaync"
+        )
+        self.assertFalse(switched)
+        self.assertIn("swaync-client", detail)
+        units = env.systemctl_state()["units"]
+        self.assertEqual(units["peel-notify.service"]["ActiveState"], "active")
+        self.assertEqual(units["swaync.service"]["ActiveState"], "inactive")
+
+
 class NotificationStyleTests(unittest.TestCase):
     def test_bar_style_includes_notification_overlays(self) -> None:
         style = bar_style(minimal_settings())
@@ -486,6 +692,9 @@ class NotificationStyleTests(unittest.TestCase):
             ".peel-notify-bell-icon",
             ".peel-hud",
             ".peel-hud-progress",
+            ".peel-hud.hud-brightness",
+            ".peel-hud.hud-power",
+            "hud-tone-critical",
             "hud-muted",
         ):
             self.assertIn(selector, style)

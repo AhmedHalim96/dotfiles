@@ -1,4 +1,4 @@
-"""The Apps tab: kitty, fuzzel, Yazi, Neovim, Zed, CopyQ, SwayNC, Strata,
+"""The Apps tab: kitty, fuzzel, Yazi, Neovim, Zed, CopyQ, Strata,
 GTK, Kvantum, gtklock, SDDM, Limine and Floorp."""
 
 from __future__ import annotations
@@ -46,7 +46,6 @@ class AppsPageMixin:
                     "Desktop",
                     [
                         self.build_copyq_group(),
-                        self.build_swaync_group(),
                         self.build_strata_group(),
                     ],
                 ),

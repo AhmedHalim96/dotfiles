@@ -6,6 +6,9 @@ import os
 import pwd
 from pathlib import Path
 
+from peelgen import notify_runtime
+from peelgen.schema import TargetDirs
+
 from ..context import BootstrapContext
 from ..util import result_detail
 
@@ -35,6 +38,11 @@ def stage_root_helper(ctx: BootstrapContext) -> None:
         ctx.detail("Root helper installed")
 
 
+def unit_dir_has_swaync(user_dir: Path) -> bool:
+    path = user_dir / notify_runtime.SWAYNC_UNIT
+    return path.is_file() or path.is_symlink()
+
+
 def desired_units(ctx: BootstrapContext) -> list[str]:
     settings = ctx.load_settings()
     runtime = str((settings.get("bar") or {}).get("runtime") or "eww")
@@ -43,7 +51,8 @@ def desired_units(ctx: BootstrapContext) -> list[str]:
     dry = ctx.options.dry_run
 
     def local_unit(name: str) -> bool:
-        return dry or (user_dir / name).is_file()
+        path = user_dir / name
+        return dry or path.is_file() or (path.is_symlink() and path.exists())
 
     units: list[str] = []
 
@@ -54,7 +63,16 @@ def desired_units(ctx: BootstrapContext) -> list[str]:
     add("chezmoi-sync.timer", local_unit("chezmoi-sync.timer"))
     add(bar_unit, local_unit(bar_unit))
     dock = bool((settings.get("dock") or {}).get("enabled", False))
-    add("peel-notify.service", local_unit("peel-notify.service"))
+    backend = notify_runtime.backend_of(settings)
+    if backend == notify_runtime.SWAYNC_BACKEND:
+        dirs = TargetDirs(systemd_user=user_dir)
+        swaync_available = (
+            unit_dir_has_swaync(user_dir)
+            or notify_runtime.unit_file_available(dirs, notify_runtime.SWAYNC_UNIT)
+        )
+        add(notify_runtime.SWAYNC_UNIT, dry or swaync_available)
+    else:
+        add(notify_runtime.GTK_UNIT, local_unit(notify_runtime.GTK_UNIT))
     add("peel-dock.service", dock and local_unit("peel-dock.service"))
     apps = settings.get("apps") or {}
     gtklock = bool((apps.get("gtklock") or {}).get("enabled", False))
@@ -101,6 +119,35 @@ def stage_services(ctx: BootstrapContext) -> None:
             + " ".join(units)
         )
         return
+    backend = notify_runtime.backend_of(ctx.load_settings())
+    user_dir = ctx.home / ".config/systemd/user"
+    swaync_link = user_dir / notify_runtime.SWAYNC_UNIT
+    swaync_masked = False
+    if swaync_link.is_symlink():
+        try:
+            swaync_masked = os.readlink(swaync_link) == "/dev/null"
+        except OSError:
+            swaync_masked = False
+    if backend == notify_runtime.SWAYNC_BACKEND and swaync_masked:
+        result = ctx.runner.run(
+            [systemctl, "--user", "unmask", notify_runtime.SWAYNC_UNIT]
+        )
+        if result.returncode != 0:
+            ctx.warn(
+                f"Could not unmask {notify_runtime.SWAYNC_UNIT}: "
+                f"{result_detail(result)}"
+            )
+    if backend == notify_runtime.SWAYNC_BACKEND:
+        old_unit = user_dir / notify_runtime.GTK_UNIT
+        if old_unit.is_file():
+            result = ctx.runner.run(
+                [systemctl, "--user", "disable", notify_runtime.GTK_UNIT]
+            )
+            if result.returncode != 0:
+                ctx.warn(
+                    f"Could not disable {notify_runtime.GTK_UNIT}: "
+                    f"{result_detail(result)}"
+                )
     reload_result = ctx.runner.run([systemctl, "--user", "daemon-reload"])
     if reload_result.returncode != 0:
         ctx.warn(

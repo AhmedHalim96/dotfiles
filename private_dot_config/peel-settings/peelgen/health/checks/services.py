@@ -9,6 +9,7 @@ from pathlib import Path
 from ..common import run_tool
 from ..context import _last_line
 from ..models import CheckResult, _Context, _ExpectedUnit, _check
+from ... import notify_runtime
 from ...schema import TargetDirs
 
 
@@ -32,14 +33,27 @@ def _expected_units(settings: dict, dirs: TargetDirs) -> list[_ExpectedUnit]:
                 description="Hand-written unit that supervises eww and the bar",
             )
         ]
-    units.append(
-        _ExpectedUnit(
-            name="peel-notify.service",
-            unit_path=dirs.systemd_user / "peel-notify.service",
-            title="Notification daemon service",
-            description="Owns freedesktop notifications for the Peel bar",
+    if notify_runtime.backend_of(settings) == notify_runtime.SWAYNC_BACKEND:
+        units.append(
+            _ExpectedUnit(
+                name=notify_runtime.SWAYNC_UNIT,
+                unit_path=notify_runtime.package_unit_path(
+                    notify_runtime.SWAYNC_UNIT
+                ),
+                title="SwayNC notification service",
+                description="Owns freedesktop notifications while SwayNC is selected",
+                package_unit=True,
+            )
         )
-    )
+    else:
+        units.append(
+            _ExpectedUnit(
+                name=notify_runtime.GTK_UNIT,
+                unit_path=dirs.systemd_user / notify_runtime.GTK_UNIT,
+                title="Notification daemon service",
+                description="Owns freedesktop notifications for the Peel bar",
+            )
+        )
     if settings["dock"]["enabled"]:
         units.append(
             _ExpectedUnit(
@@ -176,10 +190,54 @@ def _service_checks(ctx: _Context) -> list[CheckResult]:
                     )
                 )
 
-    for unit in _expected_units(ctx.settings, ctx.dirs):
+    expected = _expected_units(ctx.settings, ctx.dirs)
+    for unit in expected:
         results.append(_service_unit_check(systemctl, unit))
 
+    conflict = _notification_conflict(ctx, systemctl)
+    if conflict is not None:
+        results.append(conflict)
+
     return results
+
+
+def _notification_conflict(ctx: _Context, systemctl: str | None) -> CheckResult | None:
+    """Report when the unselected notification daemon is still active/enabled."""
+    if not systemctl:
+        return None
+    backend = notify_runtime.backend_of(ctx.settings)
+    other = (
+        notify_runtime.GTK_UNIT
+        if backend == notify_runtime.SWAYNC_BACKEND
+        else notify_runtime.SWAYNC_UNIT
+    )
+    if not notify_runtime.unit_file_available(ctx.dirs, other):
+        return None
+    state, _error = _unit_state(systemctl, other)
+    if state is None:
+        return None
+    if (
+        state.get("ActiveState") != "active"
+        and state.get("UnitFileState") != "enabled"
+    ):
+        return None
+    chosen = (
+        notify_runtime.SWAYNC_UNIT
+        if backend == notify_runtime.SWAYNC_BACKEND
+        else notify_runtime.GTK_UNIT
+    )
+    return _check(
+        "services.notifications_conflict",
+        "services",
+        "Notification service ownership",
+        f"{other} is still active or enabled while {chosen} is selected",
+        "warn",
+        detail=(
+            f"ActiveState={state.get('ActiveState', 'unknown')}, "
+            f"UnitFileState={state.get('UnitFileState', 'unknown')}"
+        ),
+        fix_id="fix_services",
+    )
 
 def _failed_user_units(systemctl: str) -> list[str]:
     result = run_tool(
@@ -198,7 +256,7 @@ def _service_unit_check(
     systemctl: str | None, unit: _ExpectedUnit
 ) -> CheckResult:
     check_id = "services." + _unit_slug(unit.name)
-    if not unit.unit_path.is_file():
+    if not unit.package_unit and not unit.unit_path.is_file():
         generated = unit.name in (
             "peel-dock.service",
             "peel-lock.service",

@@ -33,6 +33,13 @@ from .bluetooth import (
     read_bluetooth,
 )
 from .common import empty_mpris, run_command
+from .events import (
+    SystemStatusWatcher,
+    access_point_network,
+    build_profile_state,
+    build_wifi_state,
+    decode_ssid,
+)
 from .constants import (
     ART_CACHE_DIR,
     ART_FAILURE_TTL,
@@ -90,7 +97,12 @@ __all__ = [
     "PROFILE_ICONS",
     "PROFILES",
     "StatusMonitor",
+    "SystemStatusWatcher",
+    "access_point_network",
     "art_to_path",
+    "build_profile_state",
+    "build_wifi_state",
+    "decode_ssid",
     "audio_icon",
     "bluetooth_device_icon",
     "brightness_icon",

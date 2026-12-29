@@ -15,6 +15,9 @@ def bar_config(settings: dict) -> str:
         "colors": dict(settings["colors"]),
         "appearance": dict(settings["appearance"]),
         "modules": dict(settings["modules"]),
+        "notifications": dict(
+            settings.get("notifications") or {"backend": "gtk"}
+        ),
         "monitors": [
             {
                 "name": str(monitor.get("name") or ""),

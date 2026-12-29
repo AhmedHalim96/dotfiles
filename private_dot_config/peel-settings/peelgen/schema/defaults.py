@@ -212,6 +212,9 @@ DEFAULTS = {
     "bar": {
         "runtime": "eww",
     },
+    "notifications": {
+        "backend": "gtk",
+    },
     "appearance": {
         "height": 28,
         "margin": 5,

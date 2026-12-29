@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import time
 import unittest
@@ -9,7 +10,8 @@ from pathlib import Path
 from unittest import mock
 
 from peelbar import data, status
-from peelbar.status.monitor import StatusMonitor
+from peelbar.status.events import SystemStatusWatcher
+from peelbar.status.monitor import PARTIAL_TTL, StatusMonitor
 from peelbar.status.mpris_dbus import MprisWatcher
 from peelgen.generators.bar_gtk import bar_style
 from tests.support import minimal_settings
@@ -69,6 +71,122 @@ class StatusParserTests(unittest.TestCase):
         self.assertEqual(status.wifi_icon(0, True), "󰤯")
         self.assertEqual(status.wifi_icon(25), "󰤟")
         self.assertEqual(status.wifi_icon(99), "󰤨")
+
+    def test_networkmanager_wifi_state_builder(self) -> None:
+        self.assertEqual(status.decode_ssid([72, 111, 109, 101]), "Home")
+        self.assertEqual(status.decode_ssid(b"Guest"), "Guest")
+        self.assertEqual(status.decode_ssid("Cafe"), "Cafe")
+        active = status.access_point_network(
+            "/ap/1",
+            {
+                "Ssid": [72, 111, 109, 101],
+                "Strength": 72,
+                "RsnFlags": 1,
+            },
+            "/ap/1",
+        )
+        self.assertTrue(active["active"])
+        self.assertEqual(active["ssid"], "Home")
+        self.assertEqual(active["security"], "WPA/WPA2")
+        state = status.build_wifi_state(
+            True,
+            "/ap/1",
+            {
+                "/ap/1": {
+                    "Ssid": [72, 111, 109, 101],
+                    "Strength": 72,
+                    "RsnFlags": 1,
+                },
+                "/ap/2": {
+                    "Ssid": [72, 111, 109, 101],
+                    "Strength": 20,
+                    "Flags": 0,
+                },
+                "/ap/3": {
+                    "Ssid": [71, 117, 101, 115, 116],
+                    "Strength": 35,
+                    "Flags": 0,
+                    "WpaFlags": 0,
+                    "RsnFlags": 0,
+                },
+            },
+            "192.168.1.51",
+        )
+        self.assertTrue(state["connected"])
+        self.assertEqual(state["ssid"], "Home")
+        self.assertEqual(state["signal"], 72)
+        self.assertEqual(state["ip"], "192.168.1.51")
+        self.assertEqual([item["ssid"] for item in state["networks"]], ["Home", "Guest"])
+        self.assertEqual(state["networks"][1]["security"], "Open")
+        disabled = status.build_wifi_state(False, "/", {})
+        self.assertFalse(disabled["enabled"])
+        self.assertEqual(disabled["networks"], [])
+
+    def test_power_profile_state_builder(self) -> None:
+        state = status.build_profile_state("performance")
+        self.assertEqual(state["active"], "performance")
+        self.assertEqual(state["icon"], status.PROFILE_ICONS["performance"])
+        self.assertEqual(len(state["profiles"]), 3)
+        self.assertEqual(status.build_profile_state("bogus")["active"], "balanced")
+
+    def test_system_status_watcher_queries_networkmanager_and_profiles(self) -> None:
+        class FakeWatcher(SystemStatusWatcher):
+            async def _call(self, **kwargs):
+                member = kwargs.get("member")
+                path = kwargs.get("path")
+                if member == "GetDevices":
+                    return [["/dev/eth0", "/dev/wlan0"]]
+                if member == "GetAllAccessPoints":
+                    return [["/ap/1", "/ap/3"]]
+                return None
+
+            async def _get_property(self, path, interface, prop):
+                values = {
+                    ("/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "WirelessEnabled"): True,
+                    ("/dev/eth0", "org.freedesktop.NetworkManager.Device", "DeviceType"): 1,
+                    ("/dev/wlan0", "org.freedesktop.NetworkManager.Device", "DeviceType"): 2,
+                    ("/dev/wlan0", "org.freedesktop.NetworkManager.Device.Wireless", "ActiveAccessPoint"): "/ap/1",
+                    ("/dev/wlan0", "org.freedesktop.NetworkManager.Device", "Ip4Config"): "/ip4/1",
+                    ("/ip4/1", "org.freedesktop.NetworkManager.IP4Config", "AddressData"): [
+                        {"address": "10.0.0.5"}
+                    ],
+                }
+                return values.get((path, interface, prop))
+
+            async def _get_all(self, path, interface):
+                if path == "/ap/1":
+                    return {"Ssid": [72, 111, 109, 101], "Strength": 80, "RsnFlags": 1}
+                return {"Ssid": [71, 117, 101, 115, 116], "Strength": 30}
+
+            async def _get_profile_property(self, prop):
+                self.profile_prop = prop
+                return "power-saver"
+
+        watcher = FakeWatcher(lambda _kind, _state: None)
+        wifi = asyncio.run(watcher._build_wifi_state())
+        self.assertTrue(wifi["connected"])
+        self.assertEqual(wifi["ssid"], "Home")
+        self.assertEqual(wifi["ip"], "10.0.0.5")
+        self.assertEqual([net["ssid"] for net in wifi["networks"]], ["Home", "Guest"])
+        profile = asyncio.run(watcher._build_profile_state())
+        self.assertEqual(watcher.profile_prop, "ActiveProfile")
+        self.assertEqual(profile["active"], "power-saver")
+
+    def test_read_brightness_prefers_sysfs_and_falls_back(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            device = root / "amdgpu_bl2"
+            device.mkdir()
+            (device / "brightness").write_text("250\n", encoding="utf-8")
+            (device / "max_brightness").write_text("1000\n", encoding="utf-8")
+            with mock.patch("peelbar.status.audio.shutil.which", return_value=None):
+                self.assertEqual(status.read_brightness(root)["pct"], 25)
+                self.assertEqual(status.read_brightness(root / "missing")["pct"], 100)
+            with mock.patch(
+                "peelbar.status.audio.run_command",
+                side_effect=["500", "1000"],
+            ):
+                self.assertEqual(status.read_brightness(root / "missing")["pct"], 50)
 
     def test_bluetooth_parsers(self) -> None:
         show = status.parse_bluetooth_show(
@@ -334,6 +452,45 @@ class StatusParserTests(unittest.TestCase):
         received[-1]["mpris"]["title"] = "Changed"
         self.assertEqual(monitor._mpris_cache["title"], "Song")
 
+    def test_status_monitor_apply_partial_updates_immediately_and_merges(self) -> None:
+        received = []
+        monitor = StatusMonitor(received.append)
+        # Before the first full poll partial snapshots are only cached.
+        monitor.apply_partial("wifi", {"enabled": True, "connected": True, "ssid": "Home"})
+        self.assertEqual(received, [])
+        self.assertEqual(monitor._partials["wifi"][0]["ssid"], "Home")
+
+        monitor._last_state = status.empty_status()
+        monitor.apply_partial(
+            "wifi", {"enabled": True, "connected": True, "ssid": "Home"}
+        )
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[-1]["wifi"]["ssid"], "Home")
+        self.assertEqual(received[-1]["mpris"], status.empty_mpris())
+        # Identical partial updates do not trigger needless panel redraws.
+        monitor.apply_partial(
+            "wifi", {"enabled": True, "connected": True, "ssid": "Home"}
+        )
+        self.assertEqual(len(received), 1)
+
+        # A slow poll started before the event must not overwrite fresh data.
+        stale = status.empty_status()
+        monitor._overlay_partials(stale)
+        self.assertEqual(stale["wifi"]["ssid"], "Home")
+        # Expired partials eventually yield to the polling fallback.
+        monitor._partials["wifi"] = (
+            {"enabled": True, "connected": True, "ssid": "Old"},
+            time.monotonic() - PARTIAL_TTL - 1.0,
+        )
+        fresh_poll = status.empty_status()
+        monitor._overlay_partials(fresh_poll)
+        self.assertEqual(fresh_poll["wifi"]["ssid"], "")
+        # Consumer mutations must not corrupt the shared cache.
+        monitor.apply_partial("audio", {"volume": 42, "is_muted": False})
+        received[-1]["audio"]["volume"] = 99
+        self.assertEqual(monitor._partials["audio"][0]["volume"], 42)
+        self.assertEqual(monitor._last_state["audio"]["volume"], 42)
+
 
 @unittest.skipUnless(HAVE_GTK_BINDINGS, "GTK bindings unavailable")
 class ControlCenterUpdateTests(unittest.TestCase):
@@ -393,6 +550,22 @@ class ControlCenterUpdateTests(unittest.TestCase):
             ControlCenter._mpris_signature_for(dict(mpris, art="/tmp/next.png")),
             signature,
         )
+
+    def test_notifications_detail_page_removed_and_controls_open_drawer(self) -> None:
+        from peelbar.control_center import constants
+
+        self.assertFalse(hasattr(constants, "PAGE_NOTIFICATIONS"))
+        center = self._center()
+        center.monitor_name = "HDMI-A-1"
+        opened: list[str] = []
+
+        class FakeApp:
+            def open_notification_drawer(self, monitor_name):
+                opened.append(monitor_name)
+
+        center.app = FakeApp()
+        center._open_notification_center()
+        self.assertEqual(opened, ["HDMI-A-1"])
 
 
 class BarPopupStyleTests(unittest.TestCase):

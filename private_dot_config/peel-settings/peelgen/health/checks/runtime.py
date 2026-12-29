@@ -102,6 +102,37 @@ def _runtime_checks(ctx: _Context) -> list[CheckResult]:
             )
         )
 
+    backend = ((settings.get("notifications") or {}).get("backend") or "gtk")
+    if backend == "swaync":
+        missing_swaync = [
+            name
+            for name in ("swaync", "swaync-client")
+            if shutil.which(name) is None
+        ]
+        if missing_swaync:
+            results.append(
+                _check(
+                    "runtime.notification_tools",
+                    "runtime",
+                    "SwayNC notification tools",
+                    "Missing: " + ", ".join(missing_swaync),
+                    "error",
+                    detail=(
+                        "SwayNC is the selected notification backend, so both "
+                        "swaync and swaync-client must be installed."
+                    ),
+                )
+            )
+        else:
+            results.append(
+                _check(
+                    "runtime.notification_tools",
+                    "runtime",
+                    "SwayNC notification tools",
+                    "swaync and swaync-client are available",
+                )
+            )
+
     matugen = shutil.which("matugen")
     if matugen:
         results.append(

@@ -22,6 +22,13 @@ from gi.repository import (  # noqa: E402
 )
 
 from peelgen.notifications import group_by_app, relative_time  # noqa: E402
+from .geometry import (  # noqa: E402
+    DRAWER_BOTTOM_GAP,
+    DRAWER_TOP_GAP,
+    HUD_TOP_GAP,
+    TOAST_TOP_GAP,
+    drawer_height,
+)
 
 MAX_TOASTS = 4
 HUD_DURATION_MS = 1800
@@ -66,12 +73,11 @@ class PeelNotificationsUI:
     # Geometry / layer shell helpers
     # ------------------------------------------------------------------
 
-    def _bar_height(self) -> float:
+    def _bar_reserved_height(self) -> float:
+        """Height reserved by the bar's top exclusive zone."""
         appearance = (getattr(self.app, "config", {}) or {}).get("appearance") or {}
-        height = float(appearance.get("height", 30)) + float(
-            appearance.get("margin", 5)
-        )
-        return max(34.0, min(80.0, height))
+        height = float(appearance.get("height", 28))
+        return max(0.0, min(120.0, height))
 
     def _active_monitor_name(self) -> str | None:
         focused = getattr(self.app, "focused_monitor", None)
@@ -206,9 +212,15 @@ class PeelNotificationsUI:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _label(text: str, *classes: str, wrap: bool = False, max_lines: int = 0) -> Gtk.Label:
+    def _label(
+        text: str,
+        *classes: str,
+        wrap: bool = False,
+        max_lines: int = 0,
+        xalign: float = 0.0,
+    ) -> Gtk.Label:
         label = Gtk.Label(label=str(text))
-        label.set_xalign(0.0)
+        label.set_xalign(xalign)
         for name in classes:
             label.add_css_class(name)
         if wrap:
@@ -217,6 +229,14 @@ class PeelNotificationsUI:
             if max_lines > 0:
                 label.set_lines(max_lines)
                 label.set_ellipsize(Pango.EllipsizeMode.END)
+        return label
+
+    @classmethod
+    def _icon_label(cls, text: str, *classes: str) -> Gtk.Label:
+        """A centered glyph label suitable for use as a button child."""
+        label = cls._label(text, *classes, xalign=0.5)
+        label.set_halign(Gtk.Align.CENTER)
+        label.set_valign(Gtk.Align.CENTER)
         return label
 
     @staticmethod
@@ -231,6 +251,7 @@ class PeelNotificationsUI:
     def _button(*classes: str, tooltip: str = "") -> Gtk.Button:
         button = Gtk.Button()
         button.set_focus_on_click(False)
+        button.set_valign(Gtk.Align.CENTER)
         button.add_css_class("peel-notify-button")
         for name in classes:
             if name:
@@ -379,7 +400,7 @@ class PeelNotificationsUI:
         close = self._button(
             "peel-notify-close", tooltip="Dismiss notification"
         )
-        close.set_child(self._label("󰅖", "peel-notify-close-icon"))
+        close.set_child(self._icon_label("󰅖", "peel-notify-close-icon"))
         close.set_valign(Gtk.Align.START)
         close.set_halign(Gtk.Align.END)
         close.set_margin_top(4)
@@ -452,7 +473,7 @@ class PeelNotificationsUI:
         Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.TOP, True)
         Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.RIGHT, True)
         Gtk4LayerShell.set_margin(
-            win, Gtk4LayerShell.Edge.TOP, int(round(self._bar_height() + 10))
+            win, Gtk4LayerShell.Edge.TOP, int(round(TOAST_TOP_GAP))
         )
         Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.RIGHT, 14)
         stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -565,10 +586,14 @@ class PeelNotificationsUI:
         self.drawer_open = True
         self.drawer_monitor = monitor
         closer = self._create_closer(monitor)
-        width, monitor_h = self._monitor_geometry(monitor)
-        del width
-        top = int(round(self._bar_height() + 6))
-        height = max(360, monitor_h - top - 12)
+        _width, monitor_h = self._monitor_geometry(monitor)
+        top = int(round(DRAWER_TOP_GAP))
+        height = drawer_height(
+            monitor_h,
+            self._bar_reserved_height(),
+            top_gap=DRAWER_TOP_GAP,
+            bottom_gap=DRAWER_BOTTOM_GAP,
+        )
         win = self._layer_window(
             monitor,
             namespace="peel-notify-drawer",
@@ -579,10 +604,9 @@ class PeelNotificationsUI:
         )
         Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.TOP, True)
         Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.RIGHT, True)
-        Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.BOTTOM, True)
         Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.TOP, top)
         Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.RIGHT, 10)
-        Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.BOTTOM, 12)
+        Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.BOTTOM, DRAWER_BOTTOM_GAP)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         box.add_css_class("peel-drawer")
         box.set_size_request(392, -1)
@@ -653,7 +677,7 @@ class PeelNotificationsUI:
             tooltip="Do Not Disturb",
         )
         dnd_button.set_child(
-            self._label(
+            self._icon_label(
                 "" if dnd else "",
                 "peel-drawer-header-icon",
             )
@@ -667,7 +691,9 @@ class PeelNotificationsUI:
         clear_button = self._button(
             "peel-drawer-icon-button", tooltip="Clear all notifications"
         )
-        clear_button.set_child(self._label("󰎟", "peel-drawer-header-icon"))
+        clear_button.set_child(
+            self._icon_label("󰎟", "peel-drawer-header-icon")
+        )
         clear_button.connect("clicked", lambda *_args: self.client.clear_all())
         clear_button.set_sensitive(bool(notifications))
         header.append(clear_button)
@@ -675,7 +701,9 @@ class PeelNotificationsUI:
         close_button = self._button(
             "peel-drawer-icon-button", tooltip="Close"
         )
-        close_button.set_child(self._label("󰅖", "peel-drawer-header-icon"))
+        close_button.set_child(
+            self._icon_label("󰅖", "peel-drawer-header-icon")
+        )
         close_button.connect("clicked", lambda *_args: self.close_drawer())
         header.append(close_button)
         box.append(header)
@@ -685,12 +713,19 @@ class PeelNotificationsUI:
             empty.add_css_class("peel-drawer-empty")
             empty.set_valign(Gtk.Align.CENTER)
             empty.set_vexpand(True)
-            empty.append(self._label("", "peel-drawer-empty-icon"))
-            empty.append(self._label("No Notifications", "peel-drawer-empty-title"))
+            empty.append(
+                self._label("", "peel-drawer-empty-icon", xalign=0.5)
+            )
+            empty.append(
+                self._label(
+                    "No Notifications", "peel-drawer-empty-title", xalign=0.5
+                )
+            )
             empty.append(
                 self._label(
                     "You're all caught up.",
                     "peel-drawer-empty-sub",
+                    xalign=0.5,
                 )
             )
             box.append(empty)
@@ -774,7 +809,7 @@ class PeelNotificationsUI:
         )
         Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.TOP, True)
         Gtk4LayerShell.set_margin(
-            win, Gtk4LayerShell.Edge.TOP, int(round(self._bar_height() + 12))
+            win, Gtk4LayerShell.Edge.TOP, int(round(HUD_TOP_GAP))
         )
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         box.add_css_class("peel-hud")
@@ -792,6 +827,7 @@ class PeelNotificationsUI:
         subtitle: str = "",
         progress: float | None = None,
         muted: bool = False,
+        tone: str = "",
     ) -> None:
         if self._hud_timeout is not None:
             try:
@@ -805,15 +841,26 @@ class PeelNotificationsUI:
         if box is None or win is None:
             return
         self._clear_box(box)
-        for name in ("keyboard", "volume", "bluetooth", "muted"):
+        for name in (
+            "keyboard",
+            "volume",
+            "bluetooth",
+            "brightness",
+            "power",
+            "muted",
+        ):
             box.remove_css_class(f"hud-{name}")
+        for name in list(box.get_css_classes()):
+            if name.startswith("hud-tone-"):
+                box.remove_css_class(name)
         box.add_css_class(f"hud-{kind}")
         if muted:
             box.add_css_class("hud-muted")
+        if tone:
+            box.add_css_class(f"hud-tone-{tone}")
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         row.set_valign(Gtk.Align.CENTER)
-        icon_label = self._label(icon, "peel-hud-icon")
-        icon_label.set_valign(Gtk.Align.CENTER)
+        icon_label = self._icon_label(icon, "peel-hud-icon")
         icon_label.set_size_request(34, -1)
         row.append(icon_label)
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)

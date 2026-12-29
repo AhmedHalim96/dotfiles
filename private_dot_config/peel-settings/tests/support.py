@@ -285,6 +285,12 @@ class PeelTestEnv:
                 "peel-dock.service": dict(unit),
                 "peel-lock.service": dict(unit),
                 "peel-notify.service": dict(unit),
+                "swaync.service": {
+                    "LoadState": "masked",
+                    "ActiveState": "inactive",
+                    "SubState": "dead",
+                    "UnitFileState": "masked",
+                },
                 "peel-wallpaper.path": {
                     **unit,
                     "SubState": "waiting",
@@ -356,6 +362,8 @@ class PeelTestEnv:
             python=python,
         )
         self._script("eww", "import sys; sys.exit(0)\n")
+        self._script("swaync", "import sys; sys.exit(0)\n")
+        self._script("swaync-client", "import sys; sys.exit(0)\n")
         self._script("matugen", "import sys; sys.exit(0)\n")
         self._script("mmsg", "import sys; print('focused')\n")
         self._script("slurp", "import sys; sys.exit(0)\n")
@@ -457,7 +465,15 @@ class PeelTestEnv:
 
             if args and args[0] == "--user" and len(args) >= 3:
                 action, unit = args[1], args[2]
-                if action in ("enable", "disable", "start", "stop", "restart"):
+                if action in (
+                    "enable",
+                    "disable",
+                    "start",
+                    "stop",
+                    "restart",
+                    "mask",
+                    "unmask",
+                ):
                     data = load()
                     units = data.get("units", {})
                     if unit not in units:
@@ -465,9 +481,20 @@ class PeelTestEnv:
                         sys.exit(1)
                     state = units[unit]
                     if action == "enable":
+                        state["LoadState"] = "loaded"
                         state["UnitFileState"] = "enabled"
                     elif action == "disable":
                         state["UnitFileState"] = "disabled"
+                    elif action == "mask":
+                        state["LoadState"] = "masked"
+                        state["UnitFileState"] = "masked"
+                        state["ActiveState"] = "inactive"
+                        state["SubState"] = "dead"
+                    elif action == "unmask":
+                        state["LoadState"] = "loaded"
+                        state["UnitFileState"] = "disabled"
+                        state["ActiveState"] = "inactive"
+                        state["SubState"] = "dead"
                     elif action in ("start", "restart"):
                         if unit == "peel-bar.service" and os.environ.get("FAKE_GTK_BAR_START_FAIL") == "1":
                             state["ActiveState"] = "failed"

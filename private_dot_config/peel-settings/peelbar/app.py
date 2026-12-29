@@ -123,6 +123,14 @@ class PeelBarApplication(Gtk.Application):
         self.ready_path = ready_path
         self.windows: list[Gtk.Window] = []
         self._closing = False
+        notifications = config.get("notifications") or {}
+        self.notifications_backend = (
+            "swaync"
+            if isinstance(notifications, dict)
+            and notifications.get("backend") == "swaync"
+            else "gtk"
+        )
+        self.notifications_native = self.notifications_backend != "swaync"
 
         self.tags_state = {"tags": {}, "active_layout": {}}
         self.tag_containers: dict[str, Gtk.Box] = {}
@@ -145,18 +153,25 @@ class PeelBarApplication(Gtk.Application):
         self.caps_watcher: data.CapsWatcher | None = None
         self.network_monitor = data.NetworkMonitor()
         self.cpu_monitor = data.CpuMonitor()
-        self.status_monitor = status.StatusMonitor(self._status_callback)
+        self.status_monitor = status.StatusMonitor(
+            self._status_callback,
+            notifications_backend=self.notifications_backend,
+        )
         self.popups = PopupManager(self)
         self.control_center = ControlCenter(self)
         self.focused_monitor: str | None = None
         self._last_notification_active: set[int] = set()
-        self._bt_baseline_done = False
         self.hud_tracker = hud.HudTracker()
         self.notification_client = NotificationClient(self._notification_callback)
         self.notifications_ui = PeelNotificationsUI(self, self.notification_client)
+        self.system_status_watcher = status.SystemStatusWatcher(
+            self._system_status_event
+        )
         self.audio_watcher = hud.AudioWatcher(self._audio_hud_event)
         self.bluetooth_watcher = hud.BluetoothWatcher(self._bluetooth_hud_event)
-        self._tick_count = 0
+        self.brightness_watcher = hud.BrightnessWatcher(self._brightness_hud_event)
+        self.power_watcher = hud.PowerWatcher(self._power_hud_event)
+        self.timer_stream = data.TimerStream(self._timer_event)
         self._timer_signature: tuple | None = None
         self._weather_busy = False
 
@@ -228,10 +243,15 @@ class PeelBarApplication(Gtk.Application):
         self.focused_monitor = next(iter(self.monitor_windows), None)
         self._update_focused_monitor()
         self._start_watchers()
-        self.notification_client.start()
+        self.status_monitor.start()
+        self.system_status_watcher.start()
+        if self.notifications_native:
+            self.notification_client.start()
         self.audio_watcher.start()
         self.bluetooth_watcher.start()
-        self.status_monitor.start()
+        self.brightness_watcher.start()
+        self.power_watcher.start()
+        self.timer_stream.start()
         self._tick()
         self._update_network()
         self._update_stats()
@@ -251,9 +271,13 @@ class PeelBarApplication(Gtk.Application):
             pass
         self.control_center.cancel_pending()
         self.status_monitor.stop()
+        self.system_status_watcher.stop()
         self.notification_client.stop()
         self.audio_watcher.stop()
         self.bluetooth_watcher.stop()
+        self.brightness_watcher.stop()
+        self.power_watcher.stop()
+        self.timer_stream.stop()
         try:
             self.notifications_ui.close()
         except Exception:  # noqa: BLE001 - teardown must not raise
@@ -292,6 +316,10 @@ class PeelBarApplication(Gtk.Application):
             self._last_notification_active = active
             self.notifications_ui.apply_state(state)
             self.control_center.apply_notification_status(status_payload)
+            # Keep the status snapshot in sync too, so later partial updates
+            # (audio, brightness, ...) cannot revert the bar to a stale
+            # notification count between fallback polls.
+            self.status_monitor.apply_partial("notifications", status_payload)
             return False
 
         GLib.idle_add(apply)
@@ -300,29 +328,30 @@ class PeelBarApplication(Gtk.Application):
         audio_state = state.get("audio")
         if isinstance(audio_state, dict):
             self._show_hud(self.hud_tracker.audio(audio_state))
+        brightness_state = state.get("brightness")
+        if isinstance(brightness_state, dict):
+            self._show_hud(self.hud_tracker.brightness(brightness_state))
+        battery_state = state.get("battery")
+        if isinstance(battery_state, dict):
+            self._show_hud(self.hud_tracker.power(battery_state))
         bluetooth_state = state.get("bluetooth")
         if isinstance(bluetooth_state, dict):
-            if not self._bt_baseline_done:
-                self.hud_tracker.bluetooth(bluetooth_state)
-                self._bt_baseline_done = True
-            elif not getattr(self.bluetooth_watcher, "active", False):
-                self._show_hud(self.hud_tracker.bluetooth(bluetooth_state))
+            self._show_hud(self.hud_tracker.bluetooth(bluetooth_state))
+
+    def _system_status_event(self, kind: str, state: dict) -> None:
+        self.status_monitor.apply_partial(kind, state)
 
     def _audio_hud_event(self, state: dict) -> None:
-        def apply() -> bool:
-            if not self._closing:
-                self._show_hud(self.hud_tracker.audio(state))
-            return False
+        self.status_monitor.apply_partial("audio", state)
 
-        GLib.idle_add(apply)
+    def _brightness_hud_event(self, state: dict) -> None:
+        self.status_monitor.apply_partial("brightness", state)
+
+    def _power_hud_event(self, state: dict) -> None:
+        self.status_monitor.apply_partial("battery", state)
 
     def _bluetooth_hud_event(self, state: dict) -> None:
-        def apply() -> bool:
-            if not self._closing:
-                self._show_hud(self.hud_tracker.bluetooth(state))
-            return False
-
-        GLib.idle_add(apply)
+        self.status_monitor.apply_partial("bluetooth", state)
 
     def _show_hud(self, spec: dict | None) -> None:
         if not spec:
@@ -354,19 +383,49 @@ class PeelBarApplication(Gtk.Application):
         except Exception:  # noqa: BLE001 - keep the last known monitor
             pass
 
+    def _swaync_client(self, *args: str) -> bool:
+        if shutil.which("swaync-client") is None:
+            return False
+        run_command(["swaync-client", *args])
+        return True
+
+    def toggle_notifications_dnd(self) -> None:
+        if not self.notifications_native:
+            self._swaync_client("--toggle-dnd")
+            return
+        if self.notification_client.connected:
+            dnd = bool((self.notifications_ui.state or {}).get("dnd"))
+            self.notification_client.set_dnd(not dnd)
+
+    def clear_notifications(self) -> None:
+        if not self.notifications_native:
+            self._swaync_client("--close-all")
+            return
+        if self.notification_client.connected:
+            self.notification_client.clear_all()
+
     def toggle_notification_drawer(self, monitor_name: str | None = None) -> None:
+        if not self.notifications_native:
+            self._swaync_client("--toggle-panel")
+            return
         if self.notifications_ui.drawer_open:
             self.notifications_ui.close_drawer()
         else:
             self.open_notification_drawer(monitor_name)
 
     def open_notification_drawer(self, monitor_name: str | None = None) -> None:
+        if not self.notifications_native:
+            self._swaync_client("--open-panel")
+            return
         self._update_focused_monitor()
         if monitor_name not in self.monitor_windows:
             monitor_name = self.focused_monitor
         self.notifications_ui.open_drawer(monitor_name)
 
     def close_notification_drawer(self) -> None:
+        if not self.notifications_native:
+            self._swaync_client("--close-panel")
+            return
         try:
             self.notifications_ui.close_drawer()
         except Exception:  # noqa: BLE001
@@ -828,12 +887,8 @@ class PeelBarApplication(Gtk.Application):
         for label in self.clock_labels:
             if label.get_label() != clock_text:
                 label.set_label(clock_text)
-        self._tick_count += 1
-        if self._tick_count % 2 == 0:
-            self._update_network()
-            self._update_stats()
-            self._update_focused_monitor()
-        self._update_timer()
+        if not self.timer_stream.active:
+            self._update_timer()
         return True
 
     def _update_network(self) -> bool:
@@ -859,13 +914,13 @@ class PeelBarApplication(Gtk.Application):
             box.set_tooltip_text(f"CPU load: {cpu_text}")
         return True
 
-    def _update_timer(self) -> bool:
-        state = data.read_timer_state()
-        if state is None:
-            return True
+    def _timer_event(self, state: dict) -> None:
+        self._schedule(self._apply_timer_state, state)
+
+    def _apply_timer_state(self, state: dict) -> None:
         signature = (state["text"], state["class"])
         if signature == self._timer_signature:
-            return True
+            return
         self._timer_signature = signature
         for box, label in self.timer_widgets:
             label.set_label(state["text"])
@@ -880,6 +935,11 @@ class PeelBarApplication(Gtk.Application):
                 box.remove_css_class(name)
             for name in state["class"].split():
                 box.add_css_class(name)
+
+    def _update_timer(self) -> bool:
+        state = data.read_timer_state()
+        if state is not None:
+            self._apply_timer_state(state)
         return True
 
     def _weather_timeout(self) -> bool:

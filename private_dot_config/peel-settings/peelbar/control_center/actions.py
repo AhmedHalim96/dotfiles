@@ -71,6 +71,10 @@ class ControlCenterActionsMixin:
         return getattr(self.app, "notification_client", None)
 
     def _toggle_dnd(self) -> None:
+        toggle = getattr(self.app, "toggle_notifications_dnd", None)
+        if toggle is not None:
+            toggle()
+            return
         client = self._notification_client()
         if client is None or not client.connected:
             return
@@ -90,6 +94,10 @@ class ControlCenterActionsMixin:
             self.app.popups.close()
 
     def _clear_notifications(self) -> None:
+        clear = getattr(self.app, "clear_notifications", None)
+        if clear is not None:
+            clear()
+            return
         client = self._notification_client()
         if client is not None and client.connected:
             client.clear_all()

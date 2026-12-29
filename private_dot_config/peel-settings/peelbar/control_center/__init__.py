@@ -20,7 +20,6 @@ from .constants import (
     PAGE_BLUETOOTH,
     PAGE_BRIGHTNESS,
     PAGE_HOME,
-    PAGE_NOTIFICATIONS,
     PAGE_POWER,
     PAGE_SOUND,
     PAGE_WIFI,
@@ -29,7 +28,6 @@ from .pages.battery import ControlCenterBatteryPageMixin
 from .pages.bluetooth import ControlCenterBluetoothPageMixin
 from .pages.brightness import ControlCenterBrightnessPageMixin
 from .pages.home import ControlCenterHomePageMixin
-from .pages.notifications import ControlCenterNotificationsPageMixin
 from .pages.power import ControlCenterPowerPageMixin
 from .pages.sound import ControlCenterSoundPageMixin
 from .pages.wifi import ControlCenterWifiPageMixin
@@ -49,7 +47,6 @@ class ControlCenter(
     ControlCenterSoundPageMixin,
     ControlCenterBrightnessPageMixin,
     ControlCenterBatteryPageMixin,
-    ControlCenterNotificationsPageMixin,
     ControlCenterPowerPageMixin,
 ):
     def __init__(self, app):
@@ -77,7 +74,6 @@ __all__ = [
     "PAGE_BLUETOOTH",
     "PAGE_BRIGHTNESS",
     "PAGE_HOME",
-    "PAGE_NOTIFICATIONS",
     "PAGE_POWER",
     "PAGE_SOUND",
     "PAGE_WIFI",

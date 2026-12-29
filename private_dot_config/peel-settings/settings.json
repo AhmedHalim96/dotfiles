@@ -19,6 +19,9 @@
   "bar": {
     "runtime": "gtk"
   },
+  "notifications": {
+    "backend": "gtk"
+  },
   "appearance": {
     "height": 30,
     "margin": 5,

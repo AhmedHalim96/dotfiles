@@ -1,9 +1,10 @@
-"""Combined status snapshots and the background polling thread."""
+"""Combined status snapshots, event-driven updates and a slow polling fallback."""
 
 from __future__ import annotations
 
 import copy
 import threading
+import time
 
 from .audio import audio_icon, brightness_icon, read_audio, read_brightness
 from .battery import read_battery, read_power_profile
@@ -15,21 +16,35 @@ from .mpris_dbus import MprisWatcher
 from .notifications import read_notifications
 from .wifi import _empty_wifi, read_wifi
 
+PARTIAL_KINDS = {
+    "wifi",
+    "bluetooth",
+    "audio",
+    "brightness",
+    "battery",
+    "profile",
+    "notifications",
+}
+PARTIAL_TTL = 90.0
+
 
 def collect_status(
     detailed: bool = False,
     selected_player: str | None = None,
     fetch_art: bool = False,
     include_mpris: bool = True,
+    notifications_backend: str = "gtk",
 ) -> dict:
     return {
         "wifi": read_wifi(),
-        "bluetooth": read_bluetooth(detailed=detailed),
+        # Always fetch detailed Bluetooth state so poll snapshots stay
+        # consistent with the detailed snapshots pushed by the D-Bus watcher.
+        "bluetooth": read_bluetooth(detailed=True),
         "audio": read_audio(),
         "brightness": read_brightness(),
         "battery": read_battery(),
         "profile": read_power_profile(),
-        "notifications": read_notifications(),
+        "notifications": read_notifications(backend=notifications_backend),
         "mpris": (
             read_mpris(selected_player, fetch_art=fetch_art and detailed)
             if detailed and include_mpris
@@ -75,12 +90,19 @@ def empty_status() -> dict:
 
 
 class StatusMonitor:
-    """Poll system status in a background thread and invoke ``callback``."""
+    """Publish status snapshots from event watchers with a slow poll fallback."""
 
-    def __init__(self, callback, interval: float = 5.0, detailed_interval: float = 2.5):
+    def __init__(
+        self,
+        callback,
+        interval: float = 30.0,
+        detailed_interval: float = 15.0,
+        notifications_backend: str = "gtk",
+    ):
         self.callback = callback
         self.interval = interval
         self.detailed_interval = detailed_interval
+        self.notifications_backend = notifications_backend
         self._detailed = False
         self._selected_player: str | None = None
         self._wake = threading.Event()
@@ -88,7 +110,7 @@ class StatusMonitor:
         self._thread: threading.Thread | None = None
         self._state_lock = threading.Lock()
         # Serialize status callbacks from the poller thread and the D-Bus
-        # watcher thread so a slower full poll cannot overwrite a newer MPRIS
+        # watcher threads so a slower full poll cannot overwrite a newer
         # snapshot.
         self._callback_lock = threading.Lock()
         # Keep the latest MPRIS snapshot so non-detailed polls (and a fresh
@@ -96,6 +118,9 @@ class StatusMonitor:
         self._mpris_cache: dict | None = None
         self._last_state: dict | None = None
         self._watcher: MprisWatcher | None = None
+        # Event watcher snapshots are authoritative (until they go quiet for
+        # PARTIAL_TTL seconds) so stale poll results cannot overwrite them.
+        self._partials: dict[str, tuple[dict, float]] = {}
 
     def start(self) -> None:
         if self._thread is not None:
@@ -182,6 +207,38 @@ class StatusMonitor:
             except Exception as exc:  # noqa: BLE001
                 print(f"peel-bar: status callback failed: {exc}")
 
+    def apply_partial(self, kind: str, value: dict) -> None:
+        """Apply an event watcher update immediately and notify listeners."""
+        if kind not in PARTIAL_KINDS or not isinstance(value, dict):
+            return
+        payload = copy.deepcopy(value)
+        with self._callback_lock:
+            if self._stop.is_set():
+                return
+            with self._state_lock:
+                self._partials[kind] = (copy.deepcopy(payload), time.monotonic())
+                base = self._last_state
+                if base is None:
+                    # The initial full poll will merge this pending snapshot.
+                    return
+                snapshot = copy.deepcopy(base)
+                snapshot[kind] = payload
+                if snapshot == base:
+                    return
+                self._last_state = copy.deepcopy(snapshot)
+            try:
+                self.callback(snapshot)
+            except Exception as exc:  # noqa: BLE001
+                print(f"peel-bar: status callback failed: {exc}")
+
+    def _overlay_partials(self, state: dict) -> None:
+        now = time.monotonic()
+        with self._state_lock:
+            partials = list(self._partials.items())
+        for kind, (payload, stamp) in partials:
+            if now - stamp <= PARTIAL_TTL:
+                state[kind] = copy.deepcopy(payload)
+
     def _collect(self, detailed: bool, selected_player: str | None) -> dict:
         watcher_active = self._watcher_active()
         if watcher_active:
@@ -190,12 +247,14 @@ class StatusMonitor:
                 selected_player=selected_player,
                 fetch_art=detailed,
                 include_mpris=False,
+                notifications_backend=self.notifications_backend,
             )
         else:
             state = collect_status(
                 detailed=detailed,
                 selected_player=selected_player,
                 fetch_art=detailed,
+                notifications_backend=self.notifications_backend,
             )
         if watcher_active:
             with self._state_lock:
@@ -234,6 +293,10 @@ class StatusMonitor:
                                 state["mpris"] = copy.deepcopy(
                                     self._mpris_cache
                                 )
+                    # Event watchers are authoritative for their fields while
+                    # fresh; this also protects the initial poll from racing
+                    # an event emitted during startup.
+                    self._overlay_partials(state)
                     with self._state_lock:
                         self._last_state = copy.deepcopy(state)
                     try:

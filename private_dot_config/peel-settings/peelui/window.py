@@ -18,7 +18,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 
 import gen_config as gen
 import wallpaper as wp
-from peelgen import bar_runtime
+from peelgen import bar_runtime, notify_runtime
 
 from .common import (
     APP_ICON_NAME,
@@ -58,6 +58,7 @@ from .pages import (
     DockPageMixin,
     DroidCamPageMixin,
     MangoPageMixin,
+    NotificationsPageMixin,
     SystemPageMixin,
     WallpaperPageMixin,
 )
@@ -146,6 +147,7 @@ class _AnimatedCollapsible(Gtk.Widget):
 class PeelSettingsWindow(
     BarPageMixin,
     MangoPageMixin,
+    NotificationsPageMixin,
     DisplaysPageMixin,
     AppsPageMixin,
     CommandsPageMixin,
@@ -278,6 +280,12 @@ button.peel-nav-subitem {
                 "DroidCam",
                 "camera-web-symbolic",
                 self.build_droidcam_page,
+            ),
+            (
+                "notifications",
+                "Notifications",
+                "preferences-system-notifications-symbolic",
+                self.build_notifications_page,
             ),
             (
                 "apps",
@@ -770,6 +778,7 @@ button.peel-nav-subitem {
     def populate(self, settings: dict):
         self.settings = settings
         self.populate_bar(settings)
+        self.populate_notifications(settings)
         self.populate_mango(settings)
         self.populate_displays(settings)
         self.populate_droidcam(settings)
@@ -813,6 +822,7 @@ button.peel-nav-subitem {
     def collect(self) -> dict:
         data = copy.deepcopy(self.settings)
         self.collect_bar(data)
+        self.collect_notifications(data)
         self.collect_mango(data)
         self.collect_displays(data)
         self.collect_droidcam(data)
@@ -880,6 +890,9 @@ button.peel-nav-subitem {
         settings_text = json.dumps(data, indent=2) + "\n"
         previous_runtime = bar_runtime.runtime_of(self.settings)
         target_runtime = bar_runtime.runtime_of(data)
+        previous_backend = notify_runtime.backend_of(self.settings)
+        target_backend = notify_runtime.backend_of(data)
+        notifications_switched = False
         eww = eww_binary()
         eww_available = shutil.which(eww) is not None
         if target_runtime == "eww" and not eww_available:
@@ -919,6 +932,11 @@ button.peel-nav-subitem {
                 self._restore(dirs, previous_text)
             except Exception as exc:  # noqa: BLE001 - always try to revive the bar
                 message += f" (restore failed: {exc})"
+            if notifications_switched:
+                try:
+                    notify_runtime.switch_backend(dirs, previous_backend)
+                except Exception:
+                    pass
             recover_old_bar()
             return False, message
 
@@ -982,6 +1000,18 @@ button.peel-nav-subitem {
                 return fail_apply("eww did not start with the new config: " + detail)
             summary.append("Bar")
 
+        if target_backend != previous_backend:
+            notifications_switched = True
+            switched, detail = notify_runtime.switch_backend(dirs, target_backend)
+            if not switched:
+                return fail_apply("Notification backend did not switch: " + detail)
+            summary.append(
+                "Notifications (SwayNC)"
+                if target_backend == "swaync"
+                else "Notifications (Peel GTK)"
+            )
+        swaync_started = notifications_switched and target_backend == "swaync"
+
         dock_theme_changed = any(dirty[key] for key in ("colors", "wallpaper"))
         if dirty["dock"]:
             if data["dock"]["enabled"]:
@@ -1044,12 +1074,20 @@ button.peel-nav-subitem {
             elif status == "saved":
                 summary.append("CopyQ (next launch)")
 
-        if dirty["apps"] and data["apps"]["swaync"]["enabled"]:
+        if (
+            dirty["apps"]
+            and data["apps"]["swaync"]["enabled"]
+            and not swaync_started
+        ):
             if reload_swaync():
                 summary.append("SwayNC")
             else:
                 summary.append("SwayNC (next launch)")
-        elif dirty["apps"] and self.settings["apps"]["swaync"]["enabled"]:
+        elif (
+            dirty["apps"]
+            and self.settings["apps"]["swaync"]["enabled"]
+            and not swaync_started
+        ):
             reload_swaync()
             summary.append("SwayNC (restored)")
 

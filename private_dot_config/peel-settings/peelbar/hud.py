@@ -1,10 +1,11 @@
-"""Transient system HUDs: keyboard layout, volume/mute and Bluetooth.
+"""Transient system HUDs: keyboard layout, volume/mute, Bluetooth, brightness
+and power/battery events.
 
 The pure :class:`HudTracker` suppresses the initial state and only emits a HUD
 when a meaningful property changes.  The watchers are background event
-sources (``pactl subscribe`` and BlueZ D-Bus signals) with debouncing; the
-status poller also feeds the same tracker as a fallback, so duplicate events
-collapse into a single HUD update.
+sources (``pactl subscribe``, BlueZ/UPower D-Bus signals and a sysfs backlight
+poller) with debouncing; the status poller also feeds the same tracker as a
+fallback, so duplicate events collapse into a single HUD update.
 """
 
 from __future__ import annotations
@@ -16,11 +17,15 @@ import shutil
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 from . import data
 
 AUDIO_DEBOUNCE = 0.14
 BLUETOOTH_DEBOUNCE = 0.35
+POWER_DEBOUNCE = 0.25
+BRIGHTNESS_POLL = 0.12
+BRIGHTNESS_DEBOUNCE = 0.08
 
 _BLUETOOTH_IGNORED_TITLES = {"", "connected", "disconnected", "disabled", "unknown"}
 
@@ -73,6 +78,87 @@ def bluetooth_hud(state: dict) -> dict:
     }
 
 
+def brightness_hud(state: dict) -> dict:
+    brightness = state if isinstance(state, dict) else {}
+    pct = max(0, min(100, int(brightness.get("pct") or 0)))
+    return {
+        "kind": "brightness",
+        "icon": str(brightness.get("icon") or "󰃠"),
+        "title": f"{pct}%",
+        "subtitle": "Brightness",
+        "progress": pct / 100.0,
+    }
+
+
+def _power_alert(state_name: str) -> int:
+    if state_name == "critical":
+        return 2
+    if state_name == "low":
+        return 1
+    return 0
+
+
+def power_hud(state: dict) -> dict:
+    battery = state if isinstance(state, dict) else {}
+    capacity = max(0, min(100, int(battery.get("capacity") or 0)))
+    state_name = str(battery.get("state") or "unknown")
+    connected = bool(battery.get("connected"))
+    icon = str(battery.get("icon") or "󰂑")
+    alert = _power_alert(state_name)
+    if alert == 2:
+        title = "Critical battery"
+        subtitle = f"{capacity}% remaining"
+        tone = "critical"
+    elif alert == 1:
+        title = "Low battery"
+        subtitle = f"{capacity}% remaining"
+        tone = "low"
+    elif connected:
+        if state_name == "charging":
+            title = "Charging"
+            subtitle = f"{capacity}%"
+            tone = "charging"
+        elif state_name == "full":
+            title = "Fully charged"
+            subtitle = f"{capacity}%"
+            tone = "connected"
+        else:
+            title = "Power connected"
+            subtitle = f"{capacity}%"
+            tone = "connected"
+    else:
+        title = "On battery"
+        subtitle = f"{capacity}% remaining"
+        tone = "battery"
+    return {
+        "kind": "power",
+        "icon": icon,
+        "title": title,
+        "subtitle": subtitle,
+        "progress": capacity / 100.0,
+        "tone": tone,
+    }
+
+
+def backlight_signature(root: Path | str | None = None) -> tuple:
+    """Return a cheap snapshot of backlight sysfs values for change polling."""
+    base = Path(root) if root is not None else Path("/sys/class/backlight")
+    values: list[tuple[str, int, int]] = []
+    try:
+        entries = sorted(base.iterdir())
+    except OSError:
+        return ()
+    for entry in entries:
+        try:
+            brightness = int((entry / "brightness").read_text().strip())
+            maximum = int((entry / "max_brightness").read_text().strip())
+        except (OSError, ValueError):
+            continue
+        if maximum > 0:
+            values.append((entry.name, brightness, maximum))
+    return tuple(values)
+
+
 class HudTracker:
     """Change detector shared by the event watchers and status poller."""
 
@@ -80,6 +166,8 @@ class HudTracker:
         self._keyboard: str | None = None
         self._audio: tuple | None = None
         self._bluetooth: tuple | None = None
+        self._brightness: tuple | None = None
+        self._power: tuple | None = None
 
     def keyboard(self, full_layout: str) -> dict | None:
         full = " ".join(str(full_layout or "").split()) or "English (US)"
@@ -114,6 +202,30 @@ class HudTracker:
         first = self._bluetooth is None
         self._bluetooth = signature
         return None if first else bluetooth_hud(bt)
+
+    def brightness(self, state: dict) -> dict | None:
+        brightness = state if isinstance(state, dict) else {}
+        pct = max(0, min(100, int(brightness.get("pct") or 0)))
+        signature = (pct,)
+        if signature == self._brightness:
+            return None
+        first = self._brightness is None
+        self._brightness = signature
+        return None if first else brightness_hud(brightness)
+
+    def power(self, state: dict) -> dict | None:
+        battery = state if isinstance(state, dict) else {}
+        enabled = bool(battery.get("connected"))
+        state_name = str(battery.get("state") or "unknown")
+        charge_state = (
+            state_name if enabled and state_name in {"charging", "full"} else ""
+        )
+        signature = (enabled, charge_state, _power_alert(state_name))
+        if signature == self._power:
+            return None
+        first = self._power is None
+        self._power = signature
+        return None if first else power_hud(battery)
 
 
 class AudioWatcher:
@@ -399,11 +511,245 @@ class BluetoothWatcher:
         self._loop.create_task(run())
 
 
+class BrightnessWatcher:
+    """Poll sysfs backlight files and emit after brightness settles."""
+
+    def __init__(
+        self,
+        callback,
+        *,
+        debounce: float = BRIGHTNESS_DEBOUNCE,
+        interval: float = BRIGHTNESS_POLL,
+        root: Path | str | None = None,
+    ):
+        self.callback = callback
+        self.debounce = debounce
+        self.interval = interval
+        self.root = root
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._last: tuple = ()
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        # Snapshot synchronously so a change between start() and the first
+        # poll cannot be mistaken for the initial baseline.
+        self._last = backlight_signature(self.root)
+        self._thread = threading.Thread(
+            target=self._run, name="peelbar-hud-brightness", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=0.5)
+
+    def _emit(self) -> None:
+        if self._stop.is_set():
+            return
+        try:
+            from .status.audio import read_brightness
+
+            self.callback(read_brightness(self.root))
+        except Exception as exc:  # noqa: BLE001 - keep watcher alive
+            print(f"peel-bar: brightness HUD refresh failed: {exc}", flush=True)
+
+    def _run(self) -> None:
+        last = self._last
+        dirty = False
+        deadline = 0.0
+        while not self._stop.is_set():
+            current = backlight_signature(self.root)
+            now = time.monotonic()
+            if current != last:
+                last = current
+                self._last = current
+                dirty = True
+                deadline = now + self.debounce
+            if dirty and now >= deadline:
+                dirty = False
+                if current:
+                    self._emit()
+            self._stop.wait(self.interval)
+
+
+class PowerWatcher:
+    """Listen for UPower AC/battery changes on the system D-Bus."""
+
+    def __init__(self, callback, debounce: float = POWER_DEBOUNCE):
+        self.callback = callback
+        self.debounce = debounce
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._stop_event: asyncio.Event | None = None
+        self._bus = None
+        self._timer = None
+        self.active = False
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        try:
+            import dbus_next  # noqa: F401
+        except Exception:  # noqa: BLE001 - status polling fallback remains
+            return
+        self._thread = threading.Thread(
+            target=self._thread_main, name="peelbar-hud-power", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        loop = self._loop
+        event = self._stop_event
+        if loop is not None and event is not None:
+            try:
+                loop.call_soon_threadsafe(event.set)
+            except RuntimeError:
+                pass
+        if self._thread is not None:
+            self._thread.join(timeout=0.8)
+
+    def _thread_main(self) -> None:
+        try:
+            asyncio.run(self._async_main())
+        except Exception as exc:  # noqa: BLE001 - polling fallback remains
+            if not self._stop.is_set():
+                print(f"peel-bar: power watcher stopped: {exc}", flush=True)
+
+    async def _call(self, Message, MessageType, **kwargs):
+        if self._bus is None:
+            return None
+        reply = await self._bus.call(Message(**kwargs))
+        if reply is not None and reply.message_type == MessageType.METHOD_RETURN:
+            return reply.body
+        return None
+
+    async def _async_main(self) -> None:
+        from dbus_next.aio import MessageBus
+        from dbus_next.constants import BusType
+        from dbus_next.message import Message, MessageType
+
+        self._loop = asyncio.get_running_loop()
+        self._stop_event = asyncio.Event()
+        if self._stop.is_set():
+            return
+        try:
+            bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        except Exception as exc:  # noqa: BLE001 - no system bus
+            print(f"peel-bar: power D-Bus unavailable: {exc}", flush=True)
+            return
+        self._bus = bus
+        self.active = True
+        for rule in (
+            "type='signal',sender='org.freedesktop.UPower',"
+            "interface='org.freedesktop.DBus.Properties',"
+            "member='PropertiesChanged',arg0='org.freedesktop.UPower.Device'",
+            "type='signal',sender='org.freedesktop.UPower',"
+            "interface='org.freedesktop.DBus.Properties',"
+            "member='PropertiesChanged',arg0='org.freedesktop.UPower'",
+            "type='signal',sender='org.freedesktop.UPower',"
+            "interface='org.freedesktop.UPower',member='DeviceAdded'",
+            "type='signal',sender='org.freedesktop.UPower',"
+            "interface='org.freedesktop.UPower',member='DeviceRemoved'",
+        ):
+            try:
+                await self._call(
+                    Message,
+                    MessageType,
+                    destination="org.freedesktop.DBus",
+                    path="/org/freedesktop/DBus",
+                    interface="org.freedesktop.DBus",
+                    member="AddMatch",
+                    signature="s",
+                    body=[rule],
+                )
+            except Exception:  # noqa: BLE001 - best effort
+                pass
+        bus.add_message_handler(self._on_message)
+        try:
+            await self._stop_event.wait()
+        finally:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            self.active = False
+            try:
+                bus.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+            self._bus = None
+
+    def _on_message(self, message) -> bool:
+        try:
+            if not message.message_type.name == "SIGNAL":
+                return False
+            if not str(message.path or "").startswith("/org/freedesktop/UPower"):
+                return False
+            member = str(message.member or "")
+            interface = str(message.interface or "")
+            if interface == "org.freedesktop.DBus.Properties":
+                if member != "PropertiesChanged":
+                    return False
+                body = message.body or []
+                changed_iface = str(body[0]) if body else ""
+                if changed_iface not in (
+                    "org.freedesktop.UPower.Device",
+                    "org.freedesktop.UPower",
+                ):
+                    return False
+            elif interface != "org.freedesktop.UPower" or member not in (
+                "DeviceAdded",
+                "DeviceRemoved",
+            ):
+                return False
+            loop = self._loop
+            if loop is None:
+                return False
+            loop.call_soon_threadsafe(self._schedule_emit)
+        except Exception:  # noqa: BLE001 - never break the bus loop
+            pass
+        return False
+
+    def _schedule_emit(self) -> None:
+        loop = self._loop
+        if loop is None or self._stop.is_set():
+            return
+        if self._timer is not None:
+            self._timer.cancel()
+        self._timer = loop.call_later(self.debounce, self._emit)
+
+    def _emit(self) -> None:
+        self._timer = None
+        if self._stop.is_set():
+            return
+
+        async def run() -> None:
+            try:
+                from .status.battery import read_battery
+
+                state = await asyncio.to_thread(read_battery)
+                if not self._stop.is_set():
+                    self.callback(state)
+            except Exception as exc:  # noqa: BLE001 - keep watcher alive
+                print(f"peel-bar: power HUD refresh failed: {exc}", flush=True)
+
+        self._loop.create_task(run())
+
+
 __all__ = [
     "AudioWatcher",
     "BluetoothWatcher",
+    "BrightnessWatcher",
     "HudTracker",
+    "PowerWatcher",
     "audio_hud",
+    "backlight_signature",
     "bluetooth_hud",
+    "brightness_hud",
     "keyboard_hud",
+    "power_hud",
 ]

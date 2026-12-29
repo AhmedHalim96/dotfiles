@@ -417,6 +417,16 @@ def sanitize(settings: dict) -> dict:
         )
     }
 
+    raw_notifications = settings.get("notifications") or {}
+    clean["notifications"] = {
+        "backend": (
+            raw_notifications.get("backend")
+            if isinstance(raw_notifications, dict)
+            and raw_notifications.get("backend") in ("gtk", "swaync")
+            else "gtk"
+        )
+    }
+
     raw = settings.get("appearance") or {}
     clean["appearance"] = {
         "height": clamp_int(raw.get("height"), 16, 80, 28),

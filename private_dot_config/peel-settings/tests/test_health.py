@@ -300,6 +300,15 @@ class HealthTests(unittest.TestCase):
             minimal_names, ["eww-bar.service", "peel-notify.service"]
         )
 
+        swaync_settings = minimal_settings()
+        swaync_settings["notifications"] = {"backend": "swaync"}
+        units = health._expected_units(swaync_settings, dirs)
+        self.assertEqual(
+            [unit.name for unit in units],
+            ["eww-bar.service", "swaync.service"],
+        )
+        self.assertTrue(units[1].package_unit)
+
         settings = sanitize(json.loads(json.dumps(DEFAULTS)))
         settings["wallpaper"]["auto_sync"] = True
         names = [unit.name for unit in health._expected_units(settings, dirs)]
@@ -313,6 +322,91 @@ class HealthTests(unittest.TestCase):
                 "peel-wallpaper.path",
             ],
         )
+
+    def test_swaync_backend_requires_notification_tools(self) -> None:
+        env = self._env()
+        env.make_healthy()
+        settings = env.load_settings()
+        settings["notifications"] = {"backend": "swaync"}
+        env.write_settings(settings)
+        checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        self.assertEqual(checks["runtime.notification_tools"].status, "ok")
+        (env.bin / "swaync-client").unlink()
+        checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        self.assertEqual(checks["runtime.notification_tools"].status, "error")
+        self.assertIn("swaync-client", checks["runtime.notification_tools"].summary)
+
+    def test_fix_services_switches_notification_daemon_for_backend(self) -> None:
+        env = self._env()
+        env.make_healthy()
+        settings = env.load_settings()
+        settings["notifications"] = {"backend": "swaync"}
+        env.write_settings(settings)
+        env.write_unit_files()
+
+        checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        self.assertIn("services.swaync", checks)
+        self.assertNotIn("services.peel-notify", checks)
+        self.assertEqual(checks["services.swaync"].fix_id, "fix_services")
+
+        fixed = health.apply_fix(
+            "fix_services", env.settings_path, home=env.home
+        )
+        self.assertTrue(fixed.ok, fixed.message)
+        self.assertIn("stopped peel-notify.service", fixed.changed)
+        self.assertIn("disabled peel-notify.service", fixed.changed)
+        self.assertIn("unmasked swaync.service", fixed.changed)
+        self.assertIn("enabled swaync.service", fixed.changed)
+        self.assertIn("started swaync.service", fixed.changed)
+        units = env.systemctl_state()["units"]
+        self.assertEqual(units["peel-notify.service"]["ActiveState"], "inactive")
+        self.assertEqual(
+            units["peel-notify.service"]["UnitFileState"], "disabled"
+        )
+        self.assertEqual(units["swaync.service"]["ActiveState"], "active")
+        self.assertEqual(units["swaync.service"]["UnitFileState"], "enabled")
+
+        checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        self.assertEqual(checks["services.swaync"].status, "ok")
+        self.assertNotIn("services.notifications_conflict", checks)
+
+        settings = env.load_settings()
+        settings["notifications"] = {"backend": "gtk"}
+        env.write_settings(settings)
+        (env.home / ".config/systemd/user/swaync.service").write_text(
+            "[Unit]\n", encoding="utf-8"
+        )
+        state = env.systemctl_state()
+        state["units"]["swaync.service"].update(
+            LoadState="loaded",
+            ActiveState="active",
+            SubState="running",
+            UnitFileState="enabled",
+        )
+        env.write_systemctl_state(state)
+        checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        self.assertEqual(
+            checks["services.notifications_conflict"].fix_id, "fix_services"
+        )
+
+        fixed = health.apply_fix(
+            "fix_services", env.settings_path, home=env.home
+        )
+        self.assertTrue(fixed.ok, fixed.message)
+        self.assertIn("stopped swaync.service", fixed.changed)
+        self.assertIn("disabled swaync.service", fixed.changed)
+        self.assertIn("enabled peel-notify.service", fixed.changed)
+        self.assertIn("started peel-notify.service", fixed.changed)
+        units = env.systemctl_state()["units"]
+        self.assertEqual(units["swaync.service"]["ActiveState"], "inactive")
+        self.assertEqual(units["swaync.service"]["UnitFileState"], "disabled")
+        self.assertEqual(units["peel-notify.service"]["ActiveState"], "active")
+        self.assertEqual(
+            units["peel-notify.service"]["UnitFileState"], "enabled"
+        )
+        checks = _by_id(health.run_checks(env.settings_path, home=env.home))
+        self.assertEqual(checks["services.peel-notify"].status, "ok")
+        self.assertNotIn("services.notifications_conflict", checks)
 
     def test_missing_generated_unit_and_companion(self) -> None:
         settings = minimal_settings()

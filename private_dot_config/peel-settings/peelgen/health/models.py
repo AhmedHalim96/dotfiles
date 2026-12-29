@@ -69,6 +69,7 @@ class _ExpectedUnit:
     title: str
     description: str
     companion: Path | None = None
+    package_unit: bool = False
 
 def fix_meta(fix_id: str | None) -> dict[str, str]:
     if not fix_id:

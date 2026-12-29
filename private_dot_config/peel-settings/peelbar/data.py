@@ -515,6 +515,16 @@ def fetch_weather(location: str = "Cairo", timeout: float = 5.0) -> dict:
         }
 
 
+def parse_timer_state(data) -> dict | None:
+    if not isinstance(data, dict):
+        return None
+    return {
+        "text": str(data.get("text") or "󰔟 25:00"),
+        "class": str(data.get("class") or ""),
+        "stage": str(data.get("stage") or ""),
+    }
+
+
 def read_timer_state(path: Path | str = TIMER_STATUS_PATH) -> dict | None:
     try:
         lines = [
@@ -530,10 +540,89 @@ def read_timer_state(path: Path | str = TIMER_STATUS_PATH) -> dict | None:
         data = json.loads(lines[-1])
     except json.JSONDecodeError:
         return None
-    if not isinstance(data, dict):
-        return None
-    return {
-        "text": str(data.get("text") or "󰔟 25:00"),
-        "class": str(data.get("class") or ""),
-        "stage": str(data.get("stage") or ""),
-    }
+    return parse_timer_state(data)
+
+
+class TimerStream:
+    """Follow ``/tmp/timer_status.log`` like ``tail -F`` instead of polling."""
+
+    def __init__(self, callback, path: Path | str = TIMER_STATUS_PATH):
+        self.callback = callback
+        self.path = str(path)
+        self._stop = threading.Event()
+        self._proc: subprocess.Popen | None = None
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self.active = False
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(
+            target=self._run, name="peelbar-timer-stream", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        with self._lock:
+            proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                proc = subprocess.Popen(
+                    ["tail", "-F", "-n", "1", self.path],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    bufsize=1,
+                )
+            except OSError:
+                return
+            with self._lock:
+                self._proc = proc
+            self.active = True
+            try:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    if self._stop.is_set():
+                        break
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        payload = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    state = parse_timer_state(payload)
+                    if state is None:
+                        continue
+                    try:
+                        self.callback(state)
+                    except Exception as exc:  # noqa: BLE001 - keep stream alive
+                        print(f"peel-bar: timer callback failed: {exc}")
+            except Exception:
+                pass
+            finally:
+                self.active = False
+                with self._lock:
+                    if self._proc is proc:
+                        self._proc = None
+                if proc.poll() is None:
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=1)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+            if not self._stop.is_set():
+                self._stop.wait(1.0)

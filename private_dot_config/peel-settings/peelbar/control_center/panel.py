@@ -12,7 +12,6 @@ from .constants import (  # noqa: E402
     PAGE_BLUETOOTH,
     PAGE_BRIGHTNESS,
     PAGE_HOME,
-    PAGE_NOTIFICATIONS,
     PAGE_POWER,
     PAGE_SOUND,
     PAGE_WIFI,
@@ -27,8 +26,8 @@ class ControlCenterPanelMixin:
         if not self.active or self.panel_box is None:
             return
         now = time.monotonic()
-        if now - self.last_action < 0.8:
-            self._defer("render", 900, self._render_after_action)
+        if now - self.last_action < 0.15:
+            self._defer("render", 180, self._render_after_action)
             return
         self._apply_clock()
         self._apply_mpris_slot()
@@ -49,8 +48,8 @@ class ControlCenterPanelMixin:
     def _render_after_action(self) -> None:
         if not self.active:
             return
-        if time.monotonic() - self.last_action < 0.5:
-            self._defer("render", 600, self._render_after_action)
+        if time.monotonic() - self.last_action < 0.12:
+            self._defer("render", 150, self._render_after_action)
             return
         self._apply_clock()
         self._apply_mpris_slot()
@@ -197,8 +196,6 @@ class ControlCenterPanelMixin:
                 "battery": state.get("battery"),
                 "profile": state.get("profile"),
             }
-        if self.page == PAGE_NOTIFICATIONS:
-            return {"notifications": state.get("notifications")}
         return {}
 
     def _signature(self) -> tuple:
@@ -232,7 +229,6 @@ class ControlCenterPanelMixin:
             PAGE_SOUND: self._sound_page,
             PAGE_BRIGHTNESS: self._brightness_page,
             PAGE_BATTERY: self._battery_page,
-            PAGE_NOTIFICATIONS: self._notifications_page,
             PAGE_POWER: self._power_page,
         }
         builder = builders.get(self.page, self._home_page)

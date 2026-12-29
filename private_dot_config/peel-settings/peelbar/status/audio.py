@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+from pathlib import Path
 
 from .common import run_command
 
@@ -135,15 +136,34 @@ def brightness_icon(pct: int) -> str:
     return "󰃠"
 
 
-def read_brightness() -> dict:
-    pct = 100
-    if shutil.which("brightnessctl") is not None:
+def read_brightness(root: Path | str | None = None) -> dict:
+    """Read backlight percentage from sysfs, falling back to brightnessctl."""
+    pct: int | None = None
+    base = Path(root) if root is not None else Path("/sys/class/backlight")
+    try:
+        entries = sorted(base.iterdir())
+    except OSError:
+        entries = []
+    for entry in entries:
+        try:
+            current = float((entry / "brightness").read_text(encoding="utf-8").strip())
+            maximum = float(
+                (entry / "max_brightness").read_text(encoding="utf-8").strip()
+            )
+        except (OSError, ValueError):
+            continue
+        if maximum > 0:
+            pct = int(round(current / maximum * 100))
+            break
+    if pct is None and shutil.which("brightnessctl") is not None:
         try:
             current = float(run_command(["brightnessctl", "get"], timeout=0.8).strip())
             maximum = float(run_command(["brightnessctl", "max"], timeout=0.8).strip())
             if maximum > 0:
                 pct = int(round(current / maximum * 100))
         except ValueError:
-            pct = 100
+            pct = None
+    if pct is None:
+        pct = 100
     pct = max(0, min(100, pct))
     return {"pct": pct, "icon": brightness_icon(pct)}

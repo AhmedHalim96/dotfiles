@@ -9,6 +9,7 @@ from ..common import run_tool
 from ..checks.services import _expected_units, _failed_user_units, _unit_state
 from ..context import _last_line
 from ..models import FIXES, FixResult, _Context, _ExpectedUnit
+from ... import notify_runtime
 from ...schema import TargetDirs
 
 
@@ -37,7 +38,7 @@ def _fix_services(ctx: _Context) -> FixResult:
     errors: list[str] = []
     pending: list[tuple[_ExpectedUnit, dict[str, str]]] = []
     for unit in units:
-        if not unit.unit_path.is_file():
+        if not unit.package_unit and not unit.unit_path.is_file():
             errors.append(f"{unit.name}: unit file is missing")
             continue
         state, error = _unit_state(systemctl, unit.name)
@@ -50,7 +51,7 @@ def _fix_services(ctx: _Context) -> FixResult:
             pending.append((unit, state))
     runtime = ((ctx.settings.get("bar") or {}).get("runtime") or "eww")
     other_unit = "peel-bar.service" if runtime == "eww" else "eww-bar.service"
-    conflict_state: dict[str, str] | None = None
+    conflicts: list[tuple[str, dict[str, str]]] = []
     if (ctx.dirs.systemd_user / other_unit).is_file():
         state, error = _unit_state(systemctl, other_unit)
         if state is None:
@@ -59,8 +60,23 @@ def _fix_services(ctx: _Context) -> FixResult:
             state.get("UnitFileState") == "enabled"
             or state.get("ActiveState") == "active"
         ):
-            conflict_state = state
-    if not pending and conflict_state is None:
+            conflicts.append((other_unit, state))
+    backend = notify_runtime.backend_of(ctx.settings)
+    other_notify = (
+        notify_runtime.GTK_UNIT
+        if backend == notify_runtime.SWAYNC_BACKEND
+        else notify_runtime.SWAYNC_UNIT
+    )
+    if notify_runtime.unit_file_available(ctx.dirs, other_notify):
+        state, error = _unit_state(systemctl, other_notify)
+        if state is None:
+            errors.append(f"{other_notify}: {error}")
+        elif (
+            state.get("UnitFileState") == "enabled"
+            or state.get("ActiveState") == "active"
+        ):
+            conflicts.append((other_notify, state))
+    if not pending and not conflicts:
         if errors:
             return FixResult(
                 fix_id,
@@ -99,10 +115,10 @@ def _fix_services(ctx: _Context) -> FixResult:
         )
     changed.append("systemd user units reloaded")
 
-    if conflict_state is not None:
+    for conflict_unit, conflict_state in conflicts:
         if conflict_state.get("ActiveState") == "active":
             result = run_tool(
-                [systemctl, "--user", "stop", other_unit], timeout=20
+                [systemctl, "--user", "stop", conflict_unit], timeout=20
             )
             if result is None or result.returncode != 0:
                 detail = (
@@ -113,12 +129,12 @@ def _fix_services(ctx: _Context) -> FixResult:
                         or f"exit {result.returncode}"
                     )
                 )
-                errors.append(f"stop {other_unit}: {detail}")
+                errors.append(f"stop {conflict_unit}: {detail}")
             else:
-                changed.append(f"stopped {other_unit}")
+                changed.append(f"stopped {conflict_unit}")
         if conflict_state.get("UnitFileState") == "enabled":
             result = run_tool(
-                [systemctl, "--user", "disable", other_unit], timeout=15
+                [systemctl, "--user", "disable", conflict_unit], timeout=15
             )
             if result is None or result.returncode != 0:
                 detail = (
@@ -129,12 +145,31 @@ def _fix_services(ctx: _Context) -> FixResult:
                         or f"exit {result.returncode}"
                     )
                 )
-                errors.append(f"disable {other_unit}: {detail}")
+                errors.append(f"disable {conflict_unit}: {detail}")
             else:
-                changed.append(f"disabled {other_unit}")
+                changed.append(f"disabled {conflict_unit}")
 
     for unit, state in pending:
         if state.get("UnitFileState") != "enabled":
+            if state.get("LoadState") == "masked":
+                result = run_tool(
+                    [systemctl, "--user", "unmask", unit.name], timeout=15
+                )
+                if result is None or result.returncode != 0:
+                    detail = (
+                        "timed out"
+                        if result is None
+                        else (
+                            _last_line(result.stderr or result.stdout)
+                            or f"exit {result.returncode}"
+                        )
+                    )
+                    errors.append(f"unmask {unit.name}: {detail}")
+                else:
+                    changed.append(f"unmasked {unit.name}")
+                    run_tool(
+                        [systemctl, "--user", "daemon-reload"], timeout=15
+                    )
             result = run_tool(
                 [systemctl, "--user", "enable", unit.name], timeout=15
             )
@@ -183,7 +218,7 @@ def _fix_services(ctx: _Context) -> FixResult:
             changed,
             FIXES[fix_id]["risk"],
         )
-    updated = len(pending) + (1 if conflict_state is not None else 0)
+    updated = len(pending) + len(conflicts)
     return FixResult(
         fix_id,
         True,
