@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import tempfile
@@ -14,7 +15,8 @@ from peel import cli
 from peel.modules import launch_mod
 from peelgen.generators.launcher import launcher_config, launcher_style
 from peelgen.schema import DEFAULTS, TargetDirs, sanitize
-from peellauncher import apps, frecency
+from peellauncher import apps, dmenu, frecency, layout
+from peellauncher import options as launcher_options
 from tests.support import minimal_settings
 
 
@@ -28,6 +30,12 @@ class LauncherSettingsTests(unittest.TestCase):
         defaults = sanitize(json.loads(json.dumps(DEFAULTS)))
         self.assertEqual(defaults["launcher"]["backend"], "fuzzel")
         self.assertEqual(defaults["launcher"]["width"], 560)
+        self.assertEqual(defaults["launcher"]["icon_size"], 30)
+        self.assertEqual(defaults["launcher"]["icon_position"], "left")
+        self.assertEqual(defaults["launcher"]["anchor"], "top")
+        self.assertEqual(defaults["launcher"]["x_margin"], 16)
+        self.assertEqual(defaults["launcher"]["y_margin"], 180)
+        self.assertEqual(defaults["launcher"]["monitor_positions"], {})
         raw = json.loads(json.dumps(DEFAULTS))
         raw["launcher"] = {
             "backend": "peel",
@@ -35,18 +43,64 @@ class LauncherSettingsTests(unittest.TestCase):
             "lines": 20,
             "font": "JetBrainsMono Nerd Font:size=12",
             "icon_theme": "Papirus-Dark",
+            "icon_size": 44,
+            "icon_position": "right",
             "border_width": 4,
             "border_radius": 22,
+            "anchor": "bottom-right",
+            "x_margin": 40,
+            "y_margin": 96,
+            "monitor_positions": {
+                "eDP-1": {
+                    "anchor": "top-left",
+                    "x_margin": 12,
+                    "y_margin": 64,
+                },
+                "HDMI-A-1": {"anchor": "invalid", "y_margin": "bad"},
+                "": {"anchor": "top"},
+                "bad": "value",
+            },
         }
         clean = sanitize(raw)
         self.assertEqual(clean["launcher"]["backend"], "peel")
         self.assertEqual(clean["launcher"]["width"], 900)
         self.assertEqual(clean["launcher"]["lines"], 20)
-        raw["launcher"] = {"backend": "unknown", "width": 5, "lines": 999}
+        self.assertEqual(clean["launcher"]["icon_size"], 44)
+        self.assertEqual(clean["launcher"]["icon_position"], "right")
+        self.assertEqual(clean["launcher"]["anchor"], "bottom-right")
+        self.assertEqual(clean["launcher"]["x_margin"], 40)
+        self.assertEqual(clean["launcher"]["y_margin"], 96)
+        self.assertEqual(
+            clean["launcher"]["monitor_positions"]["eDP-1"],
+            {"anchor": "top-left", "x_margin": 12, "y_margin": 64},
+        )
+        self.assertEqual(
+            clean["launcher"]["monitor_positions"]["HDMI-A-1"],
+            {"anchor": "bottom-right", "x_margin": 40, "y_margin": 96},
+        )
+        self.assertEqual(
+            set(clean["launcher"]["monitor_positions"]),
+            {"eDP-1", "HDMI-A-1"},
+        )
+        raw["launcher"] = {
+            "backend": "unknown",
+            "width": 5,
+            "lines": 999,
+            "icon_size": 999,
+            "icon_position": "sideways",
+            "anchor": "bogus",
+            "x_margin": -4,
+            "y_margin": 99999,
+        }
         clean = sanitize(raw)
         self.assertEqual(clean["launcher"]["backend"], "fuzzel")
         self.assertEqual(clean["launcher"]["width"], 300)
         self.assertEqual(clean["launcher"]["lines"], 50)
+        self.assertEqual(clean["launcher"]["icon_size"], 64)
+        self.assertEqual(clean["launcher"]["icon_position"], "left")
+        self.assertEqual(clean["launcher"]["anchor"], "top")
+        self.assertEqual(clean["launcher"]["x_margin"], 0)
+        self.assertEqual(clean["launcher"]["y_margin"], 4000)
 
     def test_generated_launcher_config_and_style(self) -> None:
         settings = sanitize(json.loads(json.dumps(DEFAULTS)))
@@ -56,14 +110,30 @@ class LauncherSettingsTests(unittest.TestCase):
                 "width": 640,
                 "lines": 8,
                 "font": "JetBrainsMono Nerd Font:size=12",
+                "icon_size": 42,
+                "icon_position": "hidden",
                 "border_width": 3,
                 "border_radius": 20,
+                "anchor": "top-right",
+                "x_margin": 32,
+                "y_margin": 120,
+                "monitor_positions": {
+                    "DP-1": {"anchor": "bottom", "x_margin": 8, "y_margin": 48}
+                },
             }
         )
         config = json.loads(launcher_config(settings))
         self.assertEqual(config["backend"], "peel")
         self.assertEqual(config["width"], 640)
         self.assertEqual(config["lines"], 8)
+        self.assertEqual(config["icon_size"], 42)
+        self.assertEqual(config["icon_position"], "hidden")
+        self.assertEqual(config["anchor"], "top-right")
+        self.assertEqual(config["x_margin"], 32)
+        self.assertEqual(config["y_margin"], 120)
+        self.assertEqual(
+            config["monitor_positions"]["DP-1"]["anchor"], "bottom"
+        )
         style = launcher_style(settings)
         self.assertIn("window.peel-launcher-window", style)
         self.assertIn(".peel-launcher-panel", style)
@@ -71,6 +141,7 @@ class LauncherSettingsTests(unittest.TestCase):
         self.assertIn("border-radius: 20px", style)
         self.assertIn('font-family: "JetBrainsMono Nerd Font", monospace;', style)
         self.assertIn("font-size: 12pt;", style)
+        self.assertIn("-gtk-icon-size: 42px;", style)
         self.assertIn("row.peel-launcher-row:selected", style)
 
     def test_generated_paths_include_launcher_files(self) -> None:
@@ -297,6 +368,896 @@ class LauncherAppsTests(unittest.TestCase):
             name="Missing",
         )
         self.assertFalse(apps.launch_entry(entry))
+
+    def test_expand_desktop_actions_and_launch_selected_action(self) -> None:
+        entry = apps.AppEntry(
+            desktop_id="terminal.desktop",
+            path=str(self.root / "terminal.desktop"),
+            name="Terminal",
+            exec="kitty",
+            icon="kitty",
+            actions=(
+                apps.DesktopAction(
+                    "newwindow", "New Window", "kitty --single-instance"
+                ),
+            ),
+        )
+        expanded = apps.expand_desktop_actions([entry])
+        self.assertEqual([item.name for item in expanded], [
+            "Terminal", "Terminal — New Window"
+        ])
+        action_entry = expanded[1]
+        self.assertEqual(action_entry.action_id, "newwindow")
+        self.assertEqual(action_entry.icon, "kitty")
+        with mock.patch.object(
+            apps, "launch_command", return_value=True
+        ) as launch:
+            self.assertTrue(
+                apps.launch_entry(action_entry, prefix=("app2unit", "--"))
+            )
+        launch.assert_called_once_with(
+            ("kitty", "--single-instance"),
+            prefix=("app2unit", "--"),
+            extra_env={
+                "DESKTOP_ENTRY_ID": "terminal.desktop",
+                "FUZZEL_DESKTOP_FILE_ID": "terminal.desktop",
+            },
+        )
+
+    def test_match_fields_restrict_search_fields(self) -> None:
+        entry = apps.AppEntry(
+            desktop_id="terminal.desktop",
+            path="/tmp/terminal.desktop",
+            name="Terminal",
+            generic="Terminal Emulator",
+            comment="Run shell commands",
+            keywords=("shell", "console"),
+            categories=("System", "TerminalEmulator"),
+            exec="kitty",
+        )
+        self.assertEqual(
+            [item.name for item in apps.rank_entries([entry], "shell")],
+            ["Terminal"],
+        )
+        self.assertEqual(
+            apps.rank_entries([entry], "shell", fields=("name",)),
+            [],
+        )
+        self.assertEqual(
+            [item.name for item in apps.rank_entries(
+                [entry], "shell", fields=("keywords",)
+            )],
+            ["Terminal"],
+        )
+        self.assertEqual(
+            [item.name for item in apps.rank_entries(
+                [entry], "TerminalEmulator", fields=("categories",)
+            )],
+            ["Terminal"],
+        )
+        self.assertEqual(
+            apps.rank_entries([entry], "kitty", fields=("name", "generic")),
+            [],
+        )
+        self.assertEqual(
+            [item.name for item in apps.rank_entries(
+                [entry], "kitty", fields=("exec",)
+            )],
+            ["Terminal"],
+        )
+
+
+class LauncherOptionsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.base = {
+            "backend": "fuzzel",
+            "width": 560,
+            "lines": 12,
+            "font": "FiraCode Nerd Font:size=11",
+            "icon_theme": "Papirus",
+            "border_width": 2,
+            "border_radius": 16,
+        }
+
+    def test_parse_fuzzel_compatible_flags(self) -> None:
+        opts = launcher_options.parse_args(
+            [
+                "-dR",
+                "-I",
+                "--prompt",
+                "Pick",
+                "--placeholder=Type here",
+                "-l",
+                "8",
+                "-w40",
+                "--index",
+                "--only-match",
+                "--with-nth",
+                "2",
+                "--accept-nth={2}",
+                "--nth-delimiter=,",
+                "--output=HDMI-A-1",
+                "-a",
+                "bottom-right",
+                "--x-margin=24",
+                "--y-margin",
+                "12",
+            ]
+        )
+        self.assertEqual(opts.mode, "dmenu")
+        self.assertTrue(opts.no_run_if_empty)
+        self.assertTrue(opts.no_icons)
+        self.assertEqual(opts.prompt, "Pick")
+        self.assertEqual(opts.placeholder, "Type here")
+        self.assertEqual(opts.lines, 8)
+        self.assertEqual(opts.width_chars, 40)
+        self.assertTrue(opts.index)
+        self.assertTrue(opts.only_match)
+        self.assertEqual(opts.with_nth, "2")
+        self.assertEqual(opts.accept_nth, "{2}")
+        self.assertEqual(opts.nth_delimiter, ",")
+        self.assertEqual(opts.output, "HDMI-A-1")
+        self.assertEqual(opts.anchor, "bottom-right")
+        self.assertEqual(opts.x_margin, 24)
+        self.assertEqual(opts.y_margin, 12)
+        self.assertTrue(opts.layout_explicit)
+
+    def test_fields_and_show_actions_cli_ini_and_json_config(self) -> None:
+        opts = launcher_options.parse_args(
+            ["--fields=name,keywords", "--show-actions"]
+        )
+        self.assertEqual(opts.match_fields, ("name", "keywords"))
+        self.assertTrue(opts.show_actions)
+        opts = launcher_options.parse_args(["-F", "generic comment"])
+        self.assertEqual(opts.match_fields, ("generic", "comment"))
+        with self.assertRaises(launcher_options.UsageError):
+            launcher_options.parse_args(["--fields=name,unknown"])
+        ini = self.root / "action-fields.ini"
+        ini.write_text(
+            "[main]\nfields=name,keywords\nshow-actions=yes\n",
+            encoding="utf-8",
+        )
+        _config, resolved = launcher_options.resolve_launcher_options(
+            self.base, launcher_options.parse_args(["--config", str(ini)])
+        )
+        self.assertEqual(resolved.match_fields, ("name", "keywords"))
+        self.assertTrue(resolved.show_actions)
+        bad = self.root / "bad-fields.ini"
+        bad.write_text("[main]\nfields=name,nope\n", encoding="utf-8")
+        self.assertIsNotNone(launcher_options.check_config_file(bad))
+        native = self.root / "placement.json"
+        native.write_text(
+            json.dumps(
+                {
+                    "width": 700,
+                    "anchor": "bottom-left",
+                    "x_margin": 24,
+                    "y_margin": 72,
+                    "monitor_positions": {
+                        "HDMI-A-1": {
+                            "anchor": "top",
+                            "x_margin": 0,
+                            "y_margin": 40,
+                        }
+                    },
+                    "show_actions": True,
+                    "match_fields": ["name", "comment"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        config, resolved = launcher_options.resolve_launcher_options(
+            self.base,
+            launcher_options.parse_args(["--config", str(native)]),
+        )
+        self.assertEqual(config["anchor"], "bottom-left")
+        self.assertEqual(config["x_margin"], 24)
+        self.assertEqual(config["y_margin"], 72)
+        self.assertIn("HDMI-A-1", config["monitor_positions"])
+        self.assertTrue(resolved.show_actions)
+        self.assertEqual(resolved.match_fields, ("name", "comment"))
+
+    def test_parse_rejects_unknown_and_conflicting_options(self) -> None:
+        with self.assertRaises(launcher_options.UsageError):
+            launcher_options.parse_args(["--definitely-invalid"])
+        with self.assertRaises(launcher_options.UsageError):
+            launcher_options.parse_args(
+                ["--select", "firefox", "--select-index", "2"]
+            )
+        with self.assertRaises(launcher_options.UsageError):
+            launcher_options.parse_args(["--lines", "not-a-number"])
+
+    def test_width_zero_delimiter_validation_and_terminal_default(self) -> None:
+        opts = launcher_options.parse_args(["-w0", "--nth-delimiter=,"])
+        self.assertEqual(opts.width_chars, 0)
+        self.assertEqual(opts.nth_delimiter, ",")
+        for bad in ("::", "", "é"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(launcher_options.UsageError):
+                    launcher_options.parse_args([f"--nth-delimiter={bad}"])
+        with mock.patch.dict(os.environ, {"TERMINAL": "kitty --single-instance"}):
+            config, resolved = launcher_options.resolve_launcher_options(
+                self.base, launcher_options.parse_args(["-w0"])
+            )
+        self.assertEqual(config["width"], launcher_options.width_pixels(0))
+        self.assertEqual(
+            resolved.terminal, ("kitty", "--single-instance", "-e")
+        )
+        with mock.patch.dict(os.environ, {"TERMINAL": "kitty"}):
+            _config, explicit = launcher_options.resolve_launcher_options(
+                self.base,
+                launcher_options.parse_args(["-T", "foot -e"]),
+            )
+        self.assertEqual(explicit.terminal, ("foot", "-e"))
+
+    def test_dpi_and_ignored_optional_arguments_are_validated(self) -> None:
+        for value in ("auto", "no", "yes"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    launcher_options.parse_args(
+                        ["--dpi-aware", value]
+                    ).mode,
+                    "apps",
+                )
+                self.assertEqual(
+                    launcher_options.parse_args(["-D", value]).mode,
+                    "apps",
+                )
+        for bad in (
+            ["-D", "--check-config"],
+            ["--dpi-aware=bogus"],
+            ["--filter-desktop=yes"],
+            ["--log-colorize=sometimes"],
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(launcher_options.UsageError):
+                    launcher_options.parse_args(bad)
+        bad_ini = self.root / "bad-dpi.ini"
+        bad_ini.write_text("[main]\ndpi-aware=sometimes\n", encoding="utf-8")
+        self.assertIsNotNone(launcher_options.check_config_file(bad_ini))
+
+    def test_ini_comments_and_quoted_escapes(self) -> None:
+        ini = self.root / "quoted.ini"
+        ini.write_text(
+            "[main]\n"
+            'prompt="ask \\"me\\" \\\\ ok" # trailing comment\n'
+            "width=40 # another comment\n",
+            encoding="utf-8",
+        )
+        config, opts = launcher_options.resolve_launcher_options(
+            self.base, launcher_options.parse_args(["--config", str(ini)])
+        )
+        self.assertEqual(opts.prompt, 'ask "me" \\ ok')
+        self.assertEqual(config["width"], launcher_options.width_pixels(40))
+        self.assertIsNone(launcher_options.check_config_file(ini))
+
+    def test_config_ini_override_and_cli_precedence(self) -> None:
+        ini = self.root / "launcher.ini"
+        ini.write_text(
+            "[main]\n"
+            "lines=7\n"
+            "width=50\n"
+            "font=Ini Font:size=10\n"
+            "prompt=ini> \n"
+            "icons=no\n"
+            "anchor=top-left\n",
+            encoding="utf-8",
+        )
+        cli = launcher_options.parse_args(
+            [
+                "--config",
+                str(ini),
+                "--lines",
+                "4",
+                "--prompt",
+                "cli> ",
+                "--override=lines=9",
+                "--override=icon-theme=OverrideIcons",
+            ]
+        )
+        config, opts = launcher_options.resolve_launcher_options(
+            self.base, cli
+        )
+        self.assertEqual(config["lines"], 4)
+        self.assertEqual(config["width"], launcher_options.width_pixels(50))
+        self.assertEqual(config["font"], "Ini Font:size=10")
+        self.assertEqual(config["icon_theme"], "OverrideIcons")
+        self.assertEqual(opts.prompt, "cli> ")
+        self.assertTrue(opts.no_icons)
+        self.assertEqual(opts.anchor, "top-left")
+        self.assertTrue(opts.layout_explicit)
+
+    def test_prompt_only_dmenu_hides_result_lines(self) -> None:
+        cli = launcher_options.parse_args(
+            ["--dmenu", "--prompt-only=Search", "--lines", "8"]
+        )
+        config, opts = launcher_options.resolve_launcher_options(
+            self.base, cli
+        )
+        self.assertEqual(opts.prompt, "Search")
+        self.assertTrue(opts.prompt_only)
+        self.assertEqual(opts.lines, 0)
+        self.assertEqual(config["lines"], 0)
+        self.assertEqual(
+            launcher_options.initial_prompt(opts), "Search"
+        )
+
+    def test_config_json_overlay_and_check_config(self) -> None:
+        native = self.root / "native.json"
+        native.write_text(
+            json.dumps(
+                {
+                    "backend": "peel",
+                    "width": 700,
+                    "lines": 6,
+                    "font": "JSON Font:size=13",
+                }
+            ),
+            encoding="utf-8",
+        )
+        cli = launcher_options.parse_args(
+            ["--config", str(native), "-l", "5"]
+        )
+        config, _opts = launcher_options.resolve_launcher_options(
+            self.base, cli
+        )
+        self.assertEqual(config["width"], 700)
+        self.assertEqual(config["lines"], 5)
+        self.assertEqual(config["font"], "JSON Font:size=13")
+        self.assertIsNone(
+            launcher_options.check_config_file(native)
+        )
+        invalid = self.root / "bad.ini"
+        invalid.write_text("[main]\nlines\n", encoding="utf-8")
+        self.assertIsNotNone(
+            launcher_options.check_config_file(invalid)
+        )
+        self.assertIsNotNone(
+            launcher_options.check_config_file(self.root / "missing.ini")
+        )
+        self.assertIsNone(
+            launcher_options.check_config_file(
+                self.root / "missing.ini", missing_ok=True
+            )
+        )
+
+    def test_config_include_quotes_dmenu_section_and_validation(self) -> None:
+        inc = self.root / "included.ini"
+        inc.write_text(
+            "[main]\n"
+            "lines=4\n"
+            'prompt="inc> "\n'
+            "icons-enabled=no\n"
+            "terminal=kitty -e\n"
+            "[colors]\n"
+            "background=000000ff\n",
+            encoding="utf-8",
+        )
+        ini = self.root / "main.ini"
+        ini.write_text(
+            "[main]\n"
+            "lines=9\n"
+            "width=40\n"
+            f"include={inc}\n"
+            "placeholder=later\n"
+            "minimal-lines=yes\n"
+            "layer=top\n"
+            "[dmenu]\n"
+            "mode=index\n"
+            "exit-immediately-if-empty=yes\n",
+            encoding="utf-8",
+        )
+        cli = launcher_options.parse_args(["--config", str(ini)])
+        config, opts = launcher_options.resolve_launcher_options(
+            self.base, cli
+        )
+        self.assertEqual(config["lines"], 4)
+        self.assertEqual(config["width"], launcher_options.width_pixels(40))
+        self.assertEqual(opts.prompt, "inc> ")
+        self.assertEqual(opts.placeholder, "later")
+        self.assertTrue(opts.no_icons)
+        self.assertEqual(opts.terminal, ("kitty", "-e"))
+        self.assertTrue(opts.minimal_lines)
+        self.assertEqual(opts.layer, "top")
+        self.assertTrue(opts.index)
+        self.assertTrue(opts.no_run_if_empty)
+        self.assertIsNone(launcher_options.check_config_file(ini))
+
+        bad_include = self.root / "bad-include.ini"
+        bad_include.write_text(
+            "[main]\ninclude=relative.ini\n", encoding="utf-8"
+        )
+        self.assertIsNotNone(
+            launcher_options.check_config_file(bad_include)
+        )
+        bad_dmenu = self.root / "bad-dmenu.ini"
+        bad_dmenu.write_text(
+            "[dmenu]\nmode=bogus\n", encoding="utf-8"
+        )
+        self.assertIsNotNone(
+            launcher_options.check_config_file(bad_dmenu)
+        )
+        cycle = self.root / "cycle.ini"
+        cycle.write_text(
+            f"[main]\ninclude={cycle}\n", encoding="utf-8"
+        )
+        self.assertIsNotNone(launcher_options.check_config_file(cycle))
+
+    def test_compat_flags_overrides_and_terminal(self) -> None:
+        opts = launcher_options.parse_args(
+            [
+                "-i",
+                "-D",
+                "auto",
+                "--gamma-correct",
+                "--filter-desktop=no",
+                "--filter-desktop",
+                "--no-sort",
+                "--hide-before-typing",
+                "--use-bold",
+                "--show-actions",
+                "--background=000000ff",
+                "--keyboard-focus=on-demand",
+                "--log-colorize=never",
+                "--password",
+                "-T",
+                "kitty -e",
+                "--prompt-only=Ask",
+            ]
+        )
+        self.assertEqual(opts.terminal, ("kitty", "-e"))
+        self.assertEqual(opts.prompt, "Ask")
+        self.assertTrue(opts.prompt_only)
+        self.assertTrue(opts.show_actions)
+
+        cli = launcher_options.parse_args(
+            [
+                "--override=dmenu.mode=index",
+                "--override=main.lines=3",
+                '--override=main.prompt="over> "',
+            ]
+        )
+        config, effective = launcher_options.resolve_launcher_options(
+            self.base, cli
+        )
+        self.assertTrue(effective.index)
+        self.assertEqual(config["lines"], 3)
+        self.assertEqual(effective.prompt, "over> ")
+
+        for bad in (
+            ["--override=dmenu.mode=bogus"],
+            ["--override=lines=bad"],
+            ["--override=missing-equals"],
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(launcher_options.UsageError):
+                    launcher_options.resolve_launcher_options(
+                        self.base, launcher_options.parse_args(bad)
+                    )
+
+
+class LauncherDmenuTests(unittest.TestCase):
+    def test_parse_newline_icons_and_nul_input(self) -> None:
+        entries = dmenu.parse_input(
+            b"Firefox\0icon\x1ffirefox\nTerminal\n"
+        )
+        self.assertEqual([entry.raw for entry in entries], ["Firefox", "Terminal"])
+        self.assertEqual([entry.display for entry in entries], ["Firefox", "Terminal"])
+        self.assertEqual(entries[0].icon, "firefox")
+        self.assertEqual(entries[0].index, 0)
+        nul_entries = dmenu.parse_input(b"alpha\0beta with space\0", nul=True)
+        self.assertEqual(
+            [entry.raw for entry in nul_entries],
+            ["alpha", "beta with space"],
+        )
+
+    def test_parse_input_preserves_ordinals_for_invalid_and_empty_chunks(self) -> None:
+        entries = dmenu.parse_input(b"first\nbad \xff\n\nlast\n")
+        self.assertEqual(
+            [(entry.index, entry.raw) for entry in entries],
+            [(0, "first"), (2, ""), (3, "last")],
+        )
+        nul_entries = dmenu.parse_input(b"alpha\0\0\xff\0omega\0", nul=True)
+        self.assertEqual(
+            [(entry.index, entry.raw) for entry in nul_entries],
+            [(0, "alpha"), (1, ""), (3, "omega")],
+        )
+        cr_entries = dmenu.parse_input(b"one\r\ntwo\r\n")
+        self.assertEqual([entry.raw for entry in cr_entries], ["one\r", "two\r"])
+
+    def test_nth_columns_affect_display_match_and_accept_output(self) -> None:
+        entries = dmenu.parse_input(
+            b"1\tFirst\talpha\n2\tSecond\tbeta\n",
+            with_nth="2",
+            accept_nth="{1}:{2}",
+            match_nth="3",
+        )
+        self.assertEqual(
+            [entry.display for entry in entries], ["First", "Second"]
+        )
+        self.assertEqual(
+            [entry.accept_text for entry in entries],
+            ["1:First", "2:Second"],
+        )
+        self.assertEqual(dmenu.rank_entries(entries, "beta")[0].index, 1)
+        self.assertEqual(dmenu.rank_entries(entries, "First"), [])
+        self.assertEqual(
+            dmenu.format_nth("a\tb\tc", "{2..}", "\t"), "b c"
+        )
+
+    def test_rank_is_stable_and_reports_input_index(self) -> None:
+        entries = dmenu.parse_input(b"Terminal\nTerm\nTerminal 2\n")
+        ranked = dmenu.rank_entries(entries, "term")
+        self.assertEqual([entry.index for entry in ranked], [1, 0, 2])
+        self.assertEqual(entries[0].accept_text, "Terminal")
+        self.assertIs(dmenu.find_select(entries, "Term"), entries[0])
+
+    def test_nth_zero_formatting_and_missing_columns(self) -> None:
+        entries = dmenu.parse_input(
+            b"1\tFirst\talpha\n2\tSecond\tbeta\n",
+            with_nth="0",
+            accept_nth="0",
+        )
+        self.assertEqual(
+            [entry.display for entry in entries], ["1\tFirst\talpha", "2\tSecond\tbeta"]
+        )
+        self.assertEqual(entries[0].accept_text, "1\tFirst\talpha")
+        self.assertEqual(
+            dmenu.format_nth("a\tb\tc", "{1} ({3})", "\t"), "a (c)"
+        )
+        self.assertEqual(dmenu.format_nth("a\tb", "{4}", "\t"), "{4}")
+        self.assertEqual(
+            dmenu.format_nth("a|b|c", "2", "|"), "b"
+        )
+        self.assertEqual(
+            dmenu.format_nth("a\tb\tc", "2 trailing text", "\t"), "b"
+        )
+
+    def test_accepted_output_for_entries_custom_input_and_index(self) -> None:
+        entries = dmenu.parse_input(
+            b"1\tFirst\talpha\n2\tSecond\tbeta\n",
+            with_nth="1",
+            accept_nth="2",
+        )
+        opts = launcher_options.parse_args(
+            ["--dmenu", "--with-nth=1", "--accept-nth=2"]
+        )
+        self.assertEqual(dmenu.accepted_output(entries[1], "", opts), "Second")
+        self.assertEqual(
+            dmenu.accepted_output(None, "custom\tvalue", opts), "value"
+        )
+        index_opts = launcher_options.parse_args(["--dmenu", "--index"])
+        self.assertEqual(dmenu.accepted_output(entries[1], "", index_opts), "1")
+        self.assertEqual(
+            dmenu.accepted_output(None, "custom", index_opts), "-1"
+        )
+
+
+class LauncherCommandTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.first = self.root / "first"
+        self.second = self.root / "second"
+        self.first.mkdir()
+        self.second.mkdir()
+
+    def _script(self, directory: Path, name: str, executable: bool = True) -> Path:
+        path = directory / name
+        path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        if executable:
+            path.chmod(0o755)
+        return path
+
+    def test_path_executables_dedupe_and_filter(self) -> None:
+        first = self._script(self.first, "mytool")
+        second = self._script(self.second, "mytool")
+        self._script(self.first, "not-exec", executable=False)
+        self._script(self.second, "other")
+        entries = apps.load_path_executables(
+            path_dirs=[self.first, self.second]
+        )
+        by_name = {entry.name: entry for entry in entries}
+        self.assertEqual(set(by_name), {"mytool", "other"})
+        self.assertEqual(by_name["mytool"].command, (str(first),))
+        self.assertNotEqual(by_name["mytool"].path, str(second))
+        self.assertEqual(by_name["mytool"].desktop_id, "exec:mytool")
+
+    def test_run_command_entry_supports_arguments(self) -> None:
+        tool = self._script(self.first, "mytool")
+        env = {"PATH": str(self.first)}
+        entry = apps.run_command_entry("mytool --flag 'two words'", env)
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry.command, (str(tool), "--flag", "two words"))
+        self.assertEqual(entry.desktop_id, "run:mytool --flag 'two words'")
+        self.assertIsNone(apps.run_command_entry("missing-tool", env))
+        self.assertIsNone(apps.run_command_entry("mytool 'unterminated", env))
+
+    def test_launch_command_spawns_detached_with_prefix(self) -> None:
+        with mock.patch.object(apps.subprocess, "Popen") as popen:
+            self.assertTrue(
+                apps.launch_command(
+                    ("/usr/bin/echo", "hi"), prefix=("app2unit", "--")
+                )
+            )
+        popen.assert_called_once()
+        argv = popen.call_args.args[0]
+        self.assertEqual(argv, ["app2unit", "--", "/usr/bin/echo", "hi"])
+        kwargs = popen.call_args.kwargs
+        self.assertTrue(kwargs["start_new_session"])
+        self.assertEqual(kwargs["stdin"], apps.subprocess.DEVNULL)
+        self.assertIsInstance(kwargs["env"], dict)
+        with mock.patch.object(
+            apps.subprocess, "Popen", side_effect=OSError("no")
+        ):
+            self.assertFalse(apps.launch_command(("/missing",)))
+
+    def test_launch_environment_strips_only_layer_shell_preload(self) -> None:
+        env = apps.launch_environment(
+            {
+                "BASE": "1",
+                "LD_PRELOAD": (
+                    "/usr/lib/libgtk4-layer-shell.so:"
+                    "/opt/lib/libsomething.so"
+                ),
+            }
+        )
+        self.assertEqual(env["BASE"], "1")
+        self.assertEqual(env["LD_PRELOAD"], "/opt/lib/libsomething.so")
+        env = apps.launch_environment(
+            {"LD_PRELOAD": "/usr/lib/libgtk4-layer-shell.so"}
+        )
+        self.assertNotIn("LD_PRELOAD", env)
+        env = apps.launch_environment(
+            {
+                "LD_PRELOAD": (
+                    "/usr/lib/libgtk4-layer-shell.so "
+                    "/opt/lib/libone.so:/usr/lib/libgtk4-layer-shell.so.0"
+                )
+            }
+        )
+        self.assertEqual(env["LD_PRELOAD"], "/opt/lib/libone.so")
+
+    def test_launch_command_does_not_leak_layer_shell_preload(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"LD_PRELOAD": "/usr/lib/libgtk4-layer-shell.so:/opt/pre.so"},
+        ), mock.patch.object(apps.subprocess, "Popen") as popen:
+            self.assertTrue(apps.launch_command(("/usr/bin/echo", "hi")))
+        self.assertEqual(
+            popen.call_args.kwargs["env"]["LD_PRELOAD"], "/opt/pre.so"
+        )
+
+    def test_temporary_launch_environment_restores_preload(self) -> None:
+        original = "/usr/lib/libgtk4-layer-shell.so:/opt/pre.so"
+        with mock.patch.dict(os.environ, {"LD_PRELOAD": original}):
+            with apps.temporary_launch_environment():
+                self.assertEqual(os.environ.get("LD_PRELOAD"), "/opt/pre.so")
+            self.assertEqual(os.environ.get("LD_PRELOAD"), original)
+            with mock.patch.dict(
+                os.environ,
+                {"LD_PRELOAD": "/usr/lib/libgtk4-layer-shell.so"},
+            ):
+                with apps.temporary_launch_environment():
+                    self.assertNotIn("LD_PRELOAD", os.environ)
+                self.assertEqual(
+                    os.environ.get("LD_PRELOAD"),
+                    "/usr/lib/libgtk4-layer-shell.so",
+                )
+
+    def test_desktop_prefix_expansion_and_environment(self) -> None:
+        entry = apps.AppEntry(
+            desktop_id="app.desktop",
+            path=str(self.root / "app.desktop"),
+            name="My App",
+            icon="myicon",
+            exec="env FOO=1 myapp --title=%c %U %i %k %%",
+        )
+        self.assertEqual(
+            apps.expand_desktop_exec(entry.exec, entry),
+            (
+                "env",
+                "FOO=1",
+                "myapp",
+                "--title=My App",
+                "--icon",
+                "myicon",
+                str(entry.path),
+                "%",
+            ),
+        )
+        with mock.patch.object(
+            apps, "launch_command", return_value=True
+        ) as launch:
+            self.assertTrue(
+                apps.launch_entry(entry, prefix=("app2unit", "--"))
+            )
+        launch.assert_called_once_with(
+            (
+                "env",
+                "FOO=1",
+                "myapp",
+                "--title=My App",
+                "--icon",
+                "myicon",
+                str(entry.path),
+                "%",
+            ),
+            prefix=("app2unit", "--"),
+            extra_env={
+                "DESKTOP_ENTRY_ID": "app.desktop",
+                "FUZZEL_DESKTOP_FILE_ID": "app.desktop",
+            },
+        )
+
+    def test_terminal_template_and_extra_env(self) -> None:
+        entry = apps.AppEntry(
+            desktop_id="htop.desktop",
+            path=str(self.root / "htop.desktop"),
+            name="Htop",
+            exec="htop -u me",
+            terminal=True,
+        )
+        with mock.patch.object(
+            apps, "launch_command", return_value=True
+        ) as launch:
+            self.assertTrue(
+                apps.launch_entry(
+                    entry,
+                    terminal=("foot", "-a", "{cmd}", "-T", "{cmd}", "{cmd}"),
+                )
+            )
+        launch.assert_called_once_with(
+            (
+                "foot",
+                "-a",
+                "htop",
+                "-T",
+                "htop",
+                "htop",
+                "-u",
+                "me",
+            ),
+            prefix=(),
+            extra_env=None,
+        )
+        with mock.patch.dict(os.environ, {"BASE_ENV": "1"}), mock.patch.object(
+            apps.subprocess, "Popen"
+        ) as popen:
+            self.assertTrue(
+                apps.launch_command(
+                    ("/usr/bin/echo", "hi"),
+                    prefix=("prefix",),
+                    extra_env={"DESKTOP_ENTRY_ID": "app.desktop"},
+                )
+            )
+        env = popen.call_args.kwargs["env"]
+        self.assertEqual(env["BASE_ENV"], "1")
+        self.assertEqual(env["DESKTOP_ENTRY_ID"], "app.desktop")
+
+
+class LauncherLayoutTests(unittest.TestCase):
+    def test_global_placement_defaults_and_invalid_values(self) -> None:
+        self.assertEqual(
+            layout.resolve_placement({}),
+            {"anchor": "top", "x_margin": 16, "y_margin": 180},
+        )
+        self.assertEqual(
+            layout.resolve_placement(
+                {"anchor": "bogus", "x_margin": -5, "y_margin": "bad"}
+            ),
+            {"anchor": "top", "x_margin": 0, "y_margin": 180},
+        )
+
+    def test_per_monitor_override_and_fallback(self) -> None:
+        config = {
+            "anchor": "top",
+            "x_margin": 16,
+            "y_margin": 180,
+            "monitor_positions": {
+                "eDP-1": {
+                    "anchor": "top-left",
+                    "x_margin": 24,
+                    "y_margin": 80,
+                },
+                "HDMI-A-1": {"y_margin": 40},
+            },
+        }
+        self.assertEqual(
+            layout.resolve_placement(config, "eDP-1"),
+            {"anchor": "top-left", "x_margin": 24, "y_margin": 80},
+        )
+        self.assertEqual(
+            layout.resolve_placement(config, "HDMI-A-1"),
+            {"anchor": "top", "x_margin": 16, "y_margin": 40},
+        )
+        self.assertEqual(
+            layout.resolve_placement(config, "DP-1"),
+            {"anchor": "top", "x_margin": 16, "y_margin": 180},
+        )
+
+
+class LauncherPlacementMarginsTests(unittest.TestCase):
+    def test_anchored_edges_use_margins_and_other_axis_stays_centered(self) -> None:
+        self.assertEqual(
+            layout.placement_margins(
+                {"anchor": "top", "x_margin": 40, "y_margin": 96}
+            ),
+            (16, 16, 96, 0),
+        )
+        self.assertEqual(
+            layout.placement_margins(
+                {"anchor": "top-left", "x_margin": 0, "y_margin": 64}
+            ),
+            (0, 0, 64, 0),
+        )
+        self.assertEqual(
+            layout.placement_margins(
+                {"anchor": "bottom-right", "x_margin": 24, "y_margin": 32}
+            ),
+            (0, 24, 0, 32),
+        )
+        self.assertEqual(
+            layout.placement_margins(
+                {"anchor": "left", "x_margin": 12, "y_margin": 200}
+            ),
+            (12, 0, 16, 16),
+        )
+        self.assertEqual(
+            layout.placement_margins(
+                {"anchor": "center", "x_margin": 100, "y_margin": 200}
+            ),
+            (16, 16, 16, 16),
+        )
+
+    def test_config_show_actions_ini_and_cli_precedence(self) -> None:
+        base = {
+            "show_actions": True,
+            "match_fields": ["name"],
+        }
+        tmp = Path(self.id().replace(".", "_"))
+        tmp.mkdir(exist_ok=True)
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        ini_path = tmp / "launcher.ini"
+        ini_path.write_text(
+            "[main]\nshow-actions=no\nfields=keywords\n", encoding="utf-8"
+        )
+        _config, opts = launcher_options.resolve_launcher_options(
+            base, launcher_options.parse_args(["--config", str(ini_path)])
+        )
+        self.assertFalse(opts.show_actions)
+        self.assertEqual(opts.match_fields, ("keywords",))
+        _config, opts = launcher_options.resolve_launcher_options(
+            base,
+            launcher_options.parse_args(
+                [
+                    "--config",
+                    str(ini_path),
+                    "--override=show-actions=yes",
+                    "--override=fields=comment",
+                ]
+            ),
+        )
+        self.assertTrue(opts.show_actions)
+        self.assertEqual(opts.match_fields, ("comment",))
+        _config, opts = launcher_options.resolve_launcher_options(
+            base,
+            launcher_options.parse_args(
+                ["--fields=generic", "--show-actions"]
+            ),
+        )
+        self.assertEqual(opts.match_fields, ("generic",))
+        self.assertTrue(opts.show_actions)
+        _config, opts = launcher_options.resolve_launcher_options(
+            base,
+            launcher_options.parse_args(["--fields=generic"]),
+        )
+        self.assertEqual(opts.match_fields, ("generic",))
+        self.assertTrue(opts.show_actions)
 
 
 if __name__ == "__main__":

@@ -37,8 +37,14 @@ def launcher_config(settings: dict) -> str:
         "lines": launcher["lines"],
         "font": launcher["font"],
         "icon_theme": launcher["icon_theme"],
+        "icon_size": launcher["icon_size"],
+        "icon_position": launcher["icon_position"],
         "border_width": launcher["border_width"],
         "border_radius": launcher["border_radius"],
+        "anchor": launcher["anchor"],
+        "x_margin": launcher["x_margin"],
+        "y_margin": launcher["y_margin"],
+        "monitor_positions": launcher["monitor_positions"],
     }
     return json.dumps(data, indent=2) + "\n"
 
@@ -123,7 +129,7 @@ def launcher_style(settings: dict) -> str:
         "}",
         "",
         ".peel-launcher-icon {",
-        "  -gtk-icon-size: 30px;",
+        f"  -gtk-icon-size: {max(16, min(64, int(launcher['icon_size'])))}px;",
         "}",
         "",
         ".peel-launcher-name {",

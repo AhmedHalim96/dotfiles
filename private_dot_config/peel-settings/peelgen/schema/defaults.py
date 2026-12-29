@@ -164,8 +164,14 @@ DEFAULT_LAUNCHER = {
     "lines": 12,
     "font": "FiraCode Nerd Font:size=11",
     "icon_theme": "Papirus",
+    "icon_size": 30,
+    "icon_position": "left",
     "border_width": 2,
     "border_radius": 16,
+    "anchor": "top",
+    "x_margin": 16,
+    "y_margin": 180,
+    "monitor_positions": {},
 }
 DEFAULT_DROIDCAM = {
     "mode": "wifi",

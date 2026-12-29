@@ -92,7 +92,55 @@ _peel() {
                     _message 'optional desktop entry name'
                     ;;
                 launch)
-                    _arguments '*:argument forwarded to the active launcher backend:'
+                    _arguments \
+                        '-d[Read newline-separated entries from stdin (dmenu mode)]' \
+                        '--dmenu[Read newline-separated entries from stdin]' \
+                        '--dmenu0[Read NUL-separated entries from stdin]' \
+                        '--index[Print the selected entry index]' \
+                        '-R[Exit immediately when stdin is empty]' \
+                        '--no-run-if-empty[Exit immediately when stdin is empty]' \
+                        '--only-match[Only accept existing entries]' \
+                        '--prompt-only[Prompt only mode]:prompt:' \
+                        '-p[Prompt text]:prompt:' \
+                        '--prompt[Prompt text]:prompt:' \
+                        '--placeholder[Placeholder text]:text:' \
+                        '--hide-prompt[Hide the prompt label]' \
+                        '-l[Maximum visible lines]:lines:' \
+                        '--lines[Maximum visible lines]:lines:' \
+                        '-w[Window width in characters]:width:' \
+                        '--width[Window width in characters]:width:' \
+                        '-I[Hide icons]' \
+                        '--no-icons[Hide icons]' \
+                        '-F[Comma-separated fields to match]:fields:(filename name generic exec categories keywords comment)' \
+                        '--fields[Comma-separated fields to match]:fields:(filename name generic exec categories keywords comment)' \
+                        '--show-actions[Include desktop actions in the list]' \
+                        '--list-executables-in-path[Include PATH executables]' \
+                        '--with-nth[Dmenu display column or format]:format:' \
+                        '--accept-nth[Dmenu accepted column or format]:format:' \
+                        '--match-nth[Dmenu match column or format]:format:' \
+                        '--nth-delimiter[Column delimiter]:delimiter:' \
+                        '--select[Preselect matching entry]:text:' \
+                        '--select-index[Preselect by index]:index:' \
+                        '--search[Initial search query]:query:' \
+                        '--auto-select[Execute when one match remains]' \
+                        '-o[Output monitor]:monitor:' \
+                        '--output[Output monitor]:monitor:' \
+                        '-a[Window anchor]:anchor:(top-left top top-right left center right bottom-left bottom bottom-right)' \
+                        '--anchor[Window anchor]:anchor:(top-left top top-right left center right bottom-left bottom bottom-right)' \
+                        '--x-margin[Horizontal margin]:pixels:' \
+                        '--y-margin[Vertical margin]:pixels:' \
+                        '-f[Font override]:font:' \
+                        '--font[Font override]:font:' \
+                        '--icon-theme[Icon theme]:theme:' \
+                        '--launch-prefix[Command argv prefix]:command:' \
+                        '-T[Terminal command]:command:' \
+                        '--terminal[Terminal command]:command:' \
+                        '--config[Config file]:file:_files' \
+                        '--override[Override config key]:key=value:' \
+                        '--check-config[Validate configuration and exit]' \
+                        '--help[Show launcher help]' \
+                        '--version[Show launcher version]' \
+                        '*:argument forwarded to the active launcher backend:'
                     ;;
                 notify)
                     _arguments \

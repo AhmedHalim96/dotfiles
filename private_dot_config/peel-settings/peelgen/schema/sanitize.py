@@ -431,6 +431,57 @@ def sanitize(settings: dict) -> dict:
     raw_launcher = settings.get("launcher") or {}
     if not isinstance(raw_launcher, dict):
         raw_launcher = {}
+    anchor_values = (
+        "top-left",
+        "top",
+        "top-right",
+        "left",
+        "center",
+        "right",
+        "bottom-left",
+        "bottom",
+        "bottom-right",
+    )
+    anchor = (
+        raw_launcher.get("anchor")
+        if raw_launcher.get("anchor") in anchor_values
+        else DEFAULT_LAUNCHER["anchor"]
+    )
+    x_margin = clamp_int(
+        raw_launcher.get("x_margin"),
+        0,
+        2000,
+        DEFAULT_LAUNCHER["x_margin"],
+    )
+    y_margin = clamp_int(
+        raw_launcher.get("y_margin"),
+        0,
+        4000,
+        DEFAULT_LAUNCHER["y_margin"],
+    )
+    monitor_positions: dict[str, dict] = {}
+    raw_positions = raw_launcher.get("monitor_positions")
+    if isinstance(raw_positions, dict):
+        for name, value in raw_positions.items():
+            if len(monitor_positions) >= 32:
+                break
+            if not isinstance(name, str) or not name.strip():
+                continue
+            if not isinstance(value, dict):
+                continue
+            monitor_positions[name.strip()] = {
+                "anchor": (
+                    value.get("anchor")
+                    if value.get("anchor") in anchor_values
+                    else anchor
+                ),
+                "x_margin": clamp_int(
+                    value.get("x_margin"), 0, 2000, x_margin
+                ),
+                "y_margin": clamp_int(
+                    value.get("y_margin"), 0, 4000, y_margin
+                ),
+            }
     clean["launcher"] = {
         "backend": (
             raw_launcher.get("backend")
@@ -451,6 +502,18 @@ def sanitize(settings: dict) -> dict:
             DEFAULT_LAUNCHER["icon_theme"],
             80,
         ),
+        "icon_size": clamp_int(
+            raw_launcher.get("icon_size"),
+            16,
+            64,
+            DEFAULT_LAUNCHER["icon_size"],
+        ),
+        "icon_position": (
+            raw_launcher.get("icon_position")
+            if raw_launcher.get("icon_position")
+            in ("left", "right", "hidden")
+            else DEFAULT_LAUNCHER["icon_position"]
+        ),
         "border_width": clamp_int(
             raw_launcher.get("border_width"),
             0,
@@ -463,6 +526,10 @@ def sanitize(settings: dict) -> dict:
             40,
             DEFAULT_LAUNCHER["border_radius"],
         ),
+        "anchor": anchor,
+        "x_margin": x_margin,
+        "y_margin": y_margin,
+        "monitor_positions": monitor_positions,
     }
 
     raw = settings.get("appearance") or {}

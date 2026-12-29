@@ -83,6 +83,8 @@ peel record --quick
 peel bin myscript
 peel desktop "My App"
 peel launch            # active launcher backend (Peel native or fuzzel)
+printf 'Open\nCopy\nQuit\n' | peel launch --dmenu --prompt=""
+peel launch --list-executables-in-path --placeholder run -I
 ```
 
 Install or refresh the CLI from this checkout:
@@ -247,12 +249,24 @@ existing commands and imports working. The implementation is split by concern:
   history cap and image cleanup), status snapshots and grouping/time helpers
   shared by the daemon, bar and tests.
 - `peel_launcher.py` and `peellauncher/` — native GTK4 + gtk-layer-shell
-  launcher (`apps.py` for XDG desktop-entry indexing, fuzzy ranking and
-  launching; `frecency.py` for launch history; `ui.py` for the layer-shell
-  window). `peel/modules/launch_mod.py` implements the `peel launch` backend
-  switch: `launcher.backend` selects `peel` (native) or `fuzzel`, forwarding
-  every argument unchanged and preserving stdin/stdout. The switch is read at
+  launcher (`apps.py` for XDG desktop-entry indexing, PATH executable
+  discovery, fuzzy ranking and launching; `options.py` for fuzzel-compatible
+  CLI/config parsing; `dmenu.py` for dmenu input/column handling; `frecency.py`
+  for launch history; `layout.py` for placement/per-monitor overrides; `ui.py`
+  for the layer-shell window).
+  `peel/modules/launch_mod.py` implements the `peel launch` backend switch:
+  `launcher.backend` selects `peel` (native) or `fuzzel`, forwarding every
+  argument unchanged and preserving stdin/stdout. The switch is read at
   invocation time and defaults to fuzzel until the native backend is selected.
+  The native launcher implements the commonly used fuzzel interface:
+  `--dmenu`/`--dmenu0`, `--index`, `--only-match`, `-R/--no-run-if-empty`,
+  `--with-nth`/`--accept-nth`/`--match-nth`/`--nth-delimiter`, prompt,
+  placeholder, lines, width, icons, selection/search/auto-select, anchor and
+  margins, output monitor, font/icon theme, `-F/--fields`
+  (`filename,name,generic,exec,categories,keywords,comment`),
+  `--show-actions` desktop action entries, launch prefix/terminal, config,
+  override and check-config options, plus `--list-executables-in-path` with
+  typed command arguments.
 - `peel-dock/peel_dock.py` — executable entry point for the GTK3 +
   gtk-layer-shell dock daemon. The implementation lives in the
   `peel-dock/peeldock/` package (`config`, `loaders`, `mango`, `render`,
@@ -388,12 +402,18 @@ and edits SwayNC geometry and theme settings.
   theme” switch; the gtklock switch and logind bridge; the SDDM Astronaut theme
   switch; the Limine palette and wallpaper switch; and the Floorp chrome
   and page palette switches with their accent choice and ignored-sites list.
-- **Launcher** — the backend switch (**Peel native** or **fuzzel**) plus both
-  launchers' styling in one dedicated page: Peel native width, visible lines,
-  font, icon theme, border width and corner radius, and fuzzel font, icon
-  theme, width, lines, border width and corner radius. Both backends read the
-  switch when `peel launch` runs, so changes take effect on the next
-  invocation without restarting anything.
+- **Launcher** — the backend switch (**Peel native** or **fuzzel**), placement
+  and both launchers' styling in one dedicated page. Placement covers the
+  native launcher's anchor (top/center/bottom and left/center/right variants),
+  horizontal and vertical margins (for example the distance from the top
+  edge), and per-monitor overrides keyed by monitor connector so each display
+  can keep its own anchor and offsets. Styling covers Peel native width,
+  visible lines, font, icon theme, icon size and position (left, right or
+  hidden), border width and corner radius, plus fuzzel font, icon theme, width,
+  lines, border width and corner radius. Both backends read the switch and
+  generated `config.json` when `peel launch` runs, so changes take effect on
+  the next invocation without restarting anything. CLI `-a`, `--x-margin` and
+  `--y-margin` still override the configured placement for a single launch.
 - **Commands** — settings for the `peel` CLI command modules, written to
   `~/.config/peel/config.toml`: screenshot capture behaviour, save folder,
   format and external command templates; notification dedupe window,
@@ -550,8 +570,21 @@ only print or copy a command. Dotfiles checks report the chezmoi source tree,
   switching between native Peel and fuzzel takes effect on the next
   invocation; fuzzel remains available as a fallback. The native launcher
   searches XDG desktop entries with fuzzy matching and frecency history, then
-  launches through desktop-entry semantics. Styling changes use the same
-  generated files and no daemon needs restarting.
+  launches through desktop-entry semantics; with
+  `--list-executables-in-path` it also indexes `PATH` executables and runs typed
+  `command arg...` lines; the result list renders in lazy batches while scrolling
+  so huge `PATH` listings stay responsive. Its fuzzel-compatible dmenu mode reads newline- or
+  NUL-separated entries from stdin and prints the selected line, index, or
+  `--*-nth` column to stdout; Shift+Enter returns the typed text like fuzzel's
+  execute-input binding, and cancellation returns exit code 2. Runtime
+  flags (`-p`, `--placeholder`, `-l`, `-w`, `-o`, `-f`, `--icon-theme`,
+  `--hide-prompt`, `-I`, `-a`, margins, `-F/--fields`, `--show-actions`,
+  `--config`/`--override`, `--check-config`, `--help`, `--version`) work
+  alongside the generated config, and fuzzel-style INI configs (including
+  `include=`) can be loaded with `--config`. Placement is stored in
+  `config.json` as `anchor`, `x_margin`, `y_margin` and `monitor_positions`
+  (keyed by connector such as `eDP-1` or `HDMI-A-1`). Styling and placement
+  changes use the same generated files and no daemon needs restarting.
 - **kitty / fuzzel** — the generated fragment is included last, so it wins over
   the hand-written theme. kitty reloads itself; fuzzel picks it up on next
   launch. kitty's ANSI colours are contrast-checked against the background and

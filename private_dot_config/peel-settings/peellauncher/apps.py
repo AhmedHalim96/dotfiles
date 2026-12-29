@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
+import subprocess
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -20,6 +23,26 @@ class DesktopAction:
     name: str
     exec: str = ""
     icon: str = ""
+
+
+MATCH_FIELD_NAMES = (
+    "filename",
+    "name",
+    "generic",
+    "exec",
+    "categories",
+    "keywords",
+    "comment",
+)
+DEFAULT_MATCH_FIELDS = (
+    "filename",
+    "name",
+    "generic",
+    "exec",
+    "categories",
+    "keywords",
+    "comment",
+)
 
 
 @dataclass(frozen=True)
@@ -35,7 +58,10 @@ class AppEntry:
     keywords: tuple[str, ...] = ()
     categories: tuple[str, ...] = ()
     actions: tuple[DesktopAction, ...] = ()
+    action_id: str | None = None
     extra_terms: tuple[str, ...] = field(default_factory=tuple)
+    # Direct commands are used for PATH executables and typed shell commands.
+    command: tuple[str, ...] = ()
 
 
 def _locale_candidates(env: dict[str, str]) -> list[str]:
@@ -167,6 +193,11 @@ def parse_desktop_file(
     actions: list[DesktopAction] = []
     for action_id in _split_list(raw.get("Actions", "")):
         action_raw = groups.get(f"Desktop Action {action_id}") or {}
+        if (
+            action_raw.get("Hidden", "").lower() == "true"
+            or action_raw.get("NoDisplay", "").lower() == "true"
+        ):
+            continue
         action_name = _localized(
             action_raw, "Name", _locale_candidates(env)
         ).strip()
@@ -253,6 +284,31 @@ def load_entries(
     return list(entries.values())
 
 
+def expand_desktop_actions(entries: list[AppEntry]) -> list[AppEntry]:
+    """Append desktop-action entries the way fuzzel's ``--show-actions`` does."""
+    expanded: list[AppEntry] = []
+    for entry in entries:
+        expanded.append(entry)
+        for action in entry.actions:
+            expanded.append(
+                AppEntry(
+                    desktop_id=entry.desktop_id,
+                    path=entry.path,
+                    name=f"{entry.name} — {action.name}",
+                    generic=entry.generic,
+                    comment=entry.comment,
+                    icon=action.icon or entry.icon,
+                    exec=action.exec or entry.exec,
+                    terminal=entry.terminal,
+                    keywords=entry.keywords,
+                    categories=entry.categories,
+                    actions=entry.actions,
+                    action_id=action.action_id,
+                )
+            )
+    return expanded
+
+
 def _subsequence_score(needle: str, haystack: str) -> float | None:
     if not needle:
         return 0.0
@@ -296,32 +352,334 @@ def _text_match_score(token: str, text: str) -> float:
     return 28.0 + 24.0 * fuzzy
 
 
-def _token_score(token: str, entry: AppEntry) -> float:
-    fields = (
-        (entry.name, 1.0),
-        (" ".join(entry.keywords), 0.88),
-        (entry.generic, 0.76),
-        (entry.comment, 0.52),
-        (entry.desktop_id.removesuffix(".desktop"), 0.48),
-        (entry.exec, 0.34),
-    )
+def _query_tokens(query: str) -> list[str]:
+    return [token for token in query.lower().split() if token]
+
+
+def _token_score(
+    token: str,
+    entry: AppEntry,
+    fields: frozenset[str] = frozenset(DEFAULT_MATCH_FIELDS),
+) -> float:
+    # PATH executables are listed by filename only; avoid scanning the
+    # synthetic placeholder comment/id/exec fields for every one of the
+    # thousands of entries on each keystroke.
+    if entry.desktop_id.startswith("exec:"):
+        if "name" in fields or "filename" in fields:
+            return _text_match_score(token, entry.name)
+        return 0.0
+    candidates: list[tuple[str, float]] = []
+    if "name" in fields:
+        candidates.append((entry.name, 1.0))
+    if "keywords" in fields and entry.keywords:
+        candidates.append((" ".join(entry.keywords), 0.88))
+    if "generic" in fields:
+        candidates.append((entry.generic, 0.76))
+    if "comment" in fields:
+        candidates.append((entry.comment, 0.52))
+    if "filename" in fields:
+        candidates.append((entry.desktop_id.removesuffix(".desktop"), 0.48))
+    if "categories" in fields and entry.categories:
+        candidates.append((" ".join(entry.categories), 0.46))
+    if "exec" in fields:
+        candidates.append((entry.exec, 0.34))
     best = 0.0
-    for text, weight in fields:
-        best = max(best, _text_match_score(token, text) * weight)
+    for text, weight in candidates:
+        if text:
+            best = max(best, _text_match_score(token, text) * weight)
     return best
 
 
-def match_score(query: str, entry: AppEntry) -> float | None:
-    tokens = [token for token in query.lower().split() if token]
+def score_text_tokens(tokens: list[str], text: str) -> float | None:
     if not tokens:
         return 0.0
     total = 0.0
     for token in tokens:
-        score = _token_score(token, entry)
+        score = _text_match_score(token, text)
         if score <= 0:
             return None
         total += score
     return total / len(tokens)
+
+
+def score_text(query: str, text: str) -> float | None:
+    """Score all whitespace-separated query tokens against one text value."""
+    return score_text_tokens(_query_tokens(query), text)
+
+
+def match_score_tokens(
+    tokens: list[str],
+    entry: AppEntry,
+    fields: tuple[str, ...] | list[str] | frozenset[str] | None = None,
+) -> float | None:
+    if not tokens:
+        return 0.0
+    field_set = (
+        frozenset(DEFAULT_MATCH_FIELDS)
+        if fields is None
+        else frozenset(fields)
+    )
+    total = 0.0
+    for token in tokens:
+        score = _token_score(token, entry, field_set)
+        if score <= 0:
+            return None
+        total += score
+    return total / len(tokens)
+
+
+def match_score(
+    query: str,
+    entry: AppEntry,
+    fields: tuple[str, ...] | list[str] | frozenset[str] | None = None,
+) -> float | None:
+    return match_score_tokens(_query_tokens(query), entry, fields)
+
+
+def path_directories(env: dict[str, str] | None = None) -> list[Path]:
+    env = os.environ if env is None else env
+    raw = env.get("PATH") or os.defpath
+    directories: list[Path] = []
+    seen: set[str] = set()
+    for piece in raw.split(":"):
+        if not piece or piece in seen:
+            continue
+        seen.add(piece)
+        directories.append(Path(piece).expanduser())
+    return directories
+
+
+def load_path_executables(
+    env: dict[str, str] | None = None,
+    path_dirs: list[Path] | None = None,
+) -> list[AppEntry]:
+    """Index executable files from PATH, first match winning like execvp."""
+    env = os.environ if env is None else env
+    directories = path_dirs if path_dirs is not None else path_directories(env)
+    entries: list[AppEntry] = []
+    seen: set[str] = set()
+    for directory in directories:
+        try:
+            items = sorted(directory.iterdir(), key=lambda item: item.name)
+        except OSError:
+            continue
+        for item in items:
+            name = item.name
+            if name in (".", "..") or name in seen:
+                continue
+            try:
+                if not item.is_file() or not os.access(item, os.X_OK):
+                    continue
+            except OSError:
+                continue
+            seen.add(name)
+            entries.append(
+                AppEntry(
+                    desktop_id=f"exec:{name}",
+                    path=str(item),
+                    name=name,
+                    comment="Executable in PATH",
+                    icon="utilities-terminal",
+                    exec=name,
+                    command=(str(item),),
+                )
+            )
+    return entries
+
+
+def resolve_executable(
+    name: str, env: dict[str, str] | None = None
+) -> str | None:
+    env = os.environ if env is None else env
+    if not name:
+        return None
+    if "/" in name or name.startswith("~"):
+        candidate = Path(name).expanduser()
+        try:
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate.absolute())
+        except OSError:
+            return None
+        return None
+    return shutil.which(name, path=env.get("PATH"))
+
+
+def run_command_entry(
+    query: str, env: dict[str, str] | None = None
+) -> AppEntry | None:
+    """Create a synthetic runnable entry for ``command arg...`` input."""
+    text = str(query or "").strip()
+    if not text:
+        return None
+    try:
+        argv = shlex.split(text)
+    except ValueError:
+        return None
+    if not argv:
+        return None
+    executable = resolve_executable(argv[0], env)
+    if not executable:
+        return None
+    return AppEntry(
+        desktop_id=f"run:{text}",
+        path=executable,
+        name=f"Run: {text}",
+        comment=executable,
+        icon="system-run",
+        exec=text,
+        command=(executable, *argv[1:]),
+    )
+
+
+def expand_desktop_exec(
+    exec_line: str, entry: AppEntry | None = None
+) -> tuple[str, ...]:
+    """Expand an Exec line for prefix/terminal launches.
+
+    Field codes that refer to selected files/URLs are removed (the launcher
+    does not open entries with arguments), while %c, %k, %i and %% expand
+    according to the Desktop Entry specification.
+    """
+    try:
+        tokens = shlex.split(exec_line)
+    except ValueError:
+        return ()
+    result: list[str] = []
+    for token in tokens:
+        if token in ("%f", "%F", "%u", "%U", "%d", "%D", "%n", "%N", "%v", "%m"):
+            continue
+        if token == "%i":
+            if entry is not None and entry.icon:
+                result.extend(["--icon", entry.icon])
+            continue
+        if "%" not in token:
+            result.append(token)
+            continue
+        pieces: list[str] = []
+        index = 0
+        while index < len(token):
+            if token[index] == "%" and index + 1 < len(token):
+                code = token[index + 1]
+                if code == "%":
+                    pieces.append("%")
+                elif code == "c":
+                    pieces.append(entry.name if entry is not None else "")
+                elif code == "k":
+                    pieces.append(entry.path if entry is not None else "")
+                # Other field codes expand to nothing in launcher context.
+                index += 2
+                continue
+            pieces.append(token[index])
+            index += 1
+        expanded = "".join(pieces)
+        if expanded:
+            result.append(expanded)
+    return tuple(result)
+
+
+def _terminal_command(
+    command: tuple[str, ...], terminal: tuple[str, ...]
+) -> tuple[str, ...]:
+    """Wrap ``command`` in a fuzzel-style terminal template."""
+    if not command or not terminal:
+        return command
+    executable = command[0]
+    expanded: list[str] = []
+    standalone: list[int] = []
+    replaced = False
+    for token in terminal:
+        if "{cmd}" in token:
+            replaced = True
+            if token == "{cmd}":
+                standalone.append(len(expanded))
+                expanded.append(executable)
+            else:
+                expanded.append(token.replace("{cmd}", executable))
+        else:
+            expanded.append(token)
+    if not replaced:
+        return (*terminal, *command)
+    if standalone:
+        index = standalone[-1]
+        expanded[index : index + 1] = list(command)
+    return tuple(expanded)
+
+
+def _clean_ld_preload(value: str) -> str:
+    """Drop gtk4-layer-shell entries while preserving other preloads.
+
+    The standalone launcher re-execs with libgtk4-layer-shell preloaded so
+    GTK4 can create layer-shell windows. That preload must never leak into
+    applications launched from it: GTK3/Chromium/Electron apps can crash
+    while initializing if GTK4 and its layer-shell library are injected.
+    """
+    kept = [
+        entry
+        for entry in re.split(r"[\s:]+", value or "")
+        if entry and "libgtk4-layer-shell" not in os.path.basename(entry)
+    ]
+    return ":".join(kept)
+
+
+def launch_environment(
+    env: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Return a child-process environment without the launcher preload."""
+    child_env = dict(os.environ if env is None else env)
+    preload = child_env.get("LD_PRELOAD")
+    if preload:
+        cleaned = _clean_ld_preload(preload)
+        if cleaned:
+            child_env["LD_PRELOAD"] = cleaned
+        else:
+            child_env.pop("LD_PRELOAD", None)
+    return child_env
+
+
+@contextmanager
+def temporary_launch_environment():
+    """Temporarily sanitize LD_PRELOAD for Gio's in-process spawning."""
+    original = os.environ.get("LD_PRELOAD")
+    sanitized = launch_environment()
+    if "LD_PRELOAD" in sanitized:
+        os.environ["LD_PRELOAD"] = sanitized["LD_PRELOAD"]
+    else:
+        os.environ.pop("LD_PRELOAD", None)
+    try:
+        yield
+    finally:
+        if original is None:
+            os.environ.pop("LD_PRELOAD", None)
+        else:
+            os.environ["LD_PRELOAD"] = original
+
+
+def launch_command(
+    command: tuple[str, ...] | list[str],
+    prefix: tuple[str, ...] | list[str] = (),
+    env: dict[str, str] | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> bool:
+    """Spawn a direct command detached from the launcher process."""
+    argv = [*prefix, *command]
+    if not argv:
+        return False
+    child_env = launch_environment(env)
+    if extra_env:
+        child_env.update(extra_env)
+    try:
+        subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+            env=child_env,
+        )
+    except OSError:
+        return False
+    return True
 
 
 def frecency_weight(
@@ -347,20 +705,68 @@ def rank_entries(
     query: str = "",
     history: dict | None = None,
     now: float = 0.0,
+    fields: tuple[str, ...] | list[str] | frozenset[str] | None = None,
 ) -> list[AppEntry]:
+    tokens = _query_tokens(query)
+    field_set = (
+        frozenset(DEFAULT_MATCH_FIELDS)
+        if fields is None
+        else frozenset(fields)
+    )
     scored: list[tuple[float, str, AppEntry]] = []
-    for entry in entries:
-        score = match_score(query, entry)
-        if score is None:
-            continue
-        frecency = frecency_weight(history, entry.desktop_id, now)
-        scored.append((score + min(60.0, frecency * 8.0), entry.name.lower(), entry))
-    scored.sort(key=lambda item: (-item[0], item[1], item[2].desktop_id.lower()))
+    if not tokens:
+        for entry in entries:
+            scored.append((0.0, entry.name.lower(), entry))
+    else:
+        for entry in entries:
+            score = match_score_tokens(tokens, entry, field_set)
+            if score is None:
+                continue
+            frecency = frecency_weight(history, entry.desktop_id, now)
+            scored.append(
+                (score + min(60.0, frecency * 8.0), entry.name.lower(), entry)
+            )
+    scored.sort(
+        key=lambda item: (-item[0], item[1], item[2].desktop_id.lower())
+    )
     return [item[2] for item in scored]
 
 
-def launch_entry(entry: AppEntry, action_id: str | None = None) -> bool:
+def launch_entry(
+    entry: AppEntry,
+    action_id: str | None = None,
+    prefix: tuple[str, ...] = (),
+    terminal: tuple[str, ...] = (),
+) -> bool:
     """Launch a desktop entry through Gio so desktop-entry semantics apply."""
+    if action_id is None:
+        action_id = entry.action_id
+    if entry.command:
+        return launch_command(entry.command, prefix=prefix)
+    if prefix or (terminal and entry.terminal):
+        exec_line = entry.exec
+        if action_id:
+            action = next(
+                (item for item in entry.actions if item.action_id == action_id),
+                None,
+            )
+            if action is None:
+                return False
+            exec_line = action.exec or entry.exec
+        argv = expand_desktop_exec(exec_line, entry)
+        if not argv:
+            return False
+        if entry.terminal and terminal:
+            argv = _terminal_command(argv, terminal)
+        extra_env = (
+            {
+                "DESKTOP_ENTRY_ID": entry.desktop_id,
+                "FUZZEL_DESKTOP_FILE_ID": entry.desktop_id,
+            }
+            if prefix
+            else None
+        )
+        return launch_command(argv, prefix=prefix, extra_env=extra_env)
     try:
         import gi
 
@@ -384,7 +790,8 @@ def launch_entry(entry: AppEntry, action_id: str | None = None) -> bool:
     if info is None:
         return False
     context = Gio.AppLaunchContext()
-    if action_id:
-        info.launch_action(action_id, context)
-        return True
-    return bool(info.launch(None, context))
+    with temporary_launch_environment():
+        if action_id:
+            info.launch_action(action_id, context)
+            return True
+        return bool(info.launch(None, context))
