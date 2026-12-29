@@ -17,7 +17,7 @@
     "bt_blue": "#6a9ce7"
   },
   "bar": {
-    "runtime": "gtk"
+    "runtime": "eww"
   },
   "notifications": {
     "backend": "gtk"
