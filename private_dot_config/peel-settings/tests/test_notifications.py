@@ -441,6 +441,24 @@ class HudTrackerTests(unittest.TestCase):
         self.assertEqual(spec["subtitle"], "Connected · 80%")
         self.assertIsNone(tracker.bluetooth(dict(connected)))
         self.assertIsNone(tracker.bluetooth(dict(connected)))
+        # Battery-only drift is coalesced into 5% steps.
+        self.assertIsNone(
+            tracker.bluetooth(dict(connected, connected_battery="79%"))
+        )
+        self.assertIsNone(
+            tracker.bluetooth(dict(connected, connected_battery="76%"))
+        )
+        step = tracker.bluetooth(dict(connected, connected_battery="75%"))
+        self.assertEqual(step["subtitle"], "Connected · 75%")
+        self.assertIsNone(
+            tracker.bluetooth(dict(connected, connected_battery="72%"))
+        )
+        self.assertEqual(
+            tracker.bluetooth(
+                dict(connected, connected_battery="70%")
+            )["subtitle"],
+            "Connected · 70%",
+        )
         disconnected = {"enabled": True, "connected": False, "icon": "󰂯"}
         spec = tracker.bluetooth(disconnected)
         self.assertEqual(spec["subtitle"], "On")

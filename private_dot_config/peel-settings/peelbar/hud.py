@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import select
 import shutil
 import subprocess
@@ -23,11 +24,17 @@ from . import data
 
 AUDIO_DEBOUNCE = 0.14
 BLUETOOTH_DEBOUNCE = 0.35
+BLUETOOTH_BATTERY_STEP = 5
 POWER_DEBOUNCE = 0.25
 BRIGHTNESS_POLL = 0.12
 BRIGHTNESS_DEBOUNCE = 0.08
 
 _BLUETOOTH_IGNORED_TITLES = {"", "connected", "disconnected", "disabled", "unknown"}
+
+
+def _battery_percent(value: str) -> int | None:
+    match = re.search(r"\d+", str(value or ""))
+    return int(match.group(0)) if match else None
 
 
 def keyboard_hud(full_layout: str) -> dict:
@@ -166,6 +173,8 @@ class HudTracker:
         self._keyboard: str | None = None
         self._audio: tuple | None = None
         self._bluetooth: tuple | None = None
+        self._bluetooth_battery: int | None = None
+        self._bluetooth_seen = False
         self._brightness: tuple | None = None
         self._power: tuple | None = None
 
@@ -196,12 +205,28 @@ class HudTracker:
         connected = bool(bt.get("connected"))
         name = str(bt.get("connected_name") or "") if connected else ""
         battery = str(bt.get("connected_battery") or "") if connected else ""
-        signature = (enabled, connected, name, battery)
-        if signature == self._bluetooth:
+        battery_pct = _battery_percent(battery)
+        signature = (enabled, connected, name)
+        if signature != self._bluetooth:
+            first = not self._bluetooth_seen
+            self._bluetooth = signature
+            self._bluetooth_battery = battery_pct
+            self._bluetooth_seen = True
+            return None if first else bluetooth_hud(bt)
+        # Battery-only updates are coalesced: report the first reading and
+        # then only when the percentage moves by at least the configured step.
+        if battery_pct is None:
             return None
-        first = self._bluetooth is None
-        self._bluetooth = signature
-        return None if first else bluetooth_hud(bt)
+        if battery_pct == self._bluetooth_battery:
+            return None
+        if (
+            self._bluetooth_battery is not None
+            and abs(battery_pct - self._bluetooth_battery)
+            < BLUETOOTH_BATTERY_STEP
+        ):
+            return None
+        self._bluetooth_battery = battery_pct
+        return bluetooth_hud(bt)
 
     def brightness(self, state: dict) -> dict | None:
         brightness = state if isinstance(state, dict) else {}

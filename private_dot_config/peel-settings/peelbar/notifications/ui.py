@@ -37,6 +37,7 @@ from .geometry import (  # noqa: E402
 
 MAX_TOASTS = 4
 HUD_DURATION_MS = 1800
+DRAWER_CHROME_HEIGHT = 96
 
 
 def display_text(value) -> str:
@@ -68,6 +69,7 @@ class PeelNotificationsUI:
         self.drawer_closer: Gtk.Window | None = None
         self.drawer_box: Gtk.Box | None = None
         self.drawer_monitor: str | None = None
+        self.drawer_max_content_height: int = 480
 
         self.hud_window: Gtk.Window | None = None
         self.hud_monitor: str | None = None
@@ -599,11 +601,14 @@ class PeelNotificationsUI:
         closer = self._create_closer(monitor)
         _width, monitor_h = self._monitor_geometry(monitor)
         top = int(round(DRAWER_TOP_GAP))
-        height = drawer_height(
+        max_height = drawer_height(
             monitor_h,
             self._bar_reserved_height(),
             top_gap=DRAWER_TOP_GAP,
             bottom_gap=DRAWER_BOTTOM_GAP,
+        )
+        self.drawer_max_content_height = max(
+            80, int(max_height) - DRAWER_CHROME_HEIGHT
         )
         win = self._layer_window(
             monitor,
@@ -611,13 +616,11 @@ class PeelNotificationsUI:
             css_class="peel-drawer-window",
             keyboard=Gtk4LayerShell.KeyboardMode.EXCLUSIVE,
             width=392,
-            height=height,
         )
         Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.TOP, True)
         Gtk4LayerShell.set_anchor(win, Gtk4LayerShell.Edge.RIGHT, True)
         Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.TOP, top)
         Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.RIGHT, 10)
-        Gtk4LayerShell.set_margin(win, Gtk4LayerShell.Edge.BOTTOM, DRAWER_BOTTOM_GAP)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         box.add_css_class("peel-drawer")
         box.set_size_request(392, -1)
@@ -648,6 +651,7 @@ class PeelNotificationsUI:
         self.drawer_closer = None
         self.drawer_box = None
         self.drawer_monitor = None
+        self.drawer_max_content_height = 480
         for window in (win, closer):
             if window is None:
                 continue
@@ -744,7 +748,9 @@ class PeelNotificationsUI:
 
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.set_vexpand(True)
+        scroller.set_propagate_natural_height(True)
+        scroller.set_max_content_height(self.drawer_max_content_height)
+        scroller.set_overlay_scrolling(False)
         scroller.set_hexpand(True)
         scroller.add_css_class("peel-drawer-scroll")
         items = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)

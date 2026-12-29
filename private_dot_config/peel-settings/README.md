@@ -868,12 +868,16 @@ and flags an unselected daemon/overlay that is still active or enabled
   control-center home page. The bell badge shows the unread count, left-click
   opens the drawer and right-click toggles DND. Drawer cards are grouped by
   application and show the icon, title, body, relative time, action buttons,
-  dismiss and clear controls. In eww mode these overlays are provided by
-  `peel-notify-ui.service`.
+  dismiss and clear controls. The drawer sizes to its contents and switches to
+  a capped, scrollable list with a visible scrollbar when notifications would
+  overflow the usable screen height. In eww mode these overlays are provided
+  by `peel-notify-ui.service`.
 - Top-center transient HUDs appear on the active monitor for keyboard layout
   (`mmsg watch keyboardlayout`), volume/mute and output-device changes
-  (`pactl subscribe`), Bluetooth adapter/device changes (BlueZ D-Bus signals),
-  brightness changes (sysfs backlight polling) and power events such as AC
+  (`pactl subscribe`), Bluetooth adapter/device changes (BlueZ D-Bus signals;
+  connect/disconnect/enable changes always appear, while battery-only updates
+  are coalesced into 5% steps), brightness changes (sysfs backlight polling)
+  and power events such as AC
   plug/unplug, charging/full transitions and low/critical battery (UPower D-Bus
   signals with status-poll fallback). Events are debounced and coalesced with
   status-poll fallbacks, the initial state is suppressed, and each HUD hides
