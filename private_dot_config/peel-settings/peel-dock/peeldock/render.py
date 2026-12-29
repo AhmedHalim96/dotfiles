@@ -50,7 +50,7 @@ class RenderMixin:
         self.icon_size = icon
         max_scale = self.dock["magnify_scale"] if self.dock["magnify"] else 1.0
         max_scale = max(1.0, max_scale)
-        gap = max(4, round(icon * 0.24))
+        gap = max(5, round(icon * 0.30))
         hpad = max(10, round(icon * 0.26))
         sep_margin = max(6, round(icon * 0.18))
         sep_width = 1 + 2 * sep_margin

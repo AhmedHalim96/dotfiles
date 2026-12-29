@@ -820,6 +820,54 @@ class NotificationBackendTests(unittest.TestCase):
 
 
 class NotificationStyleTests(unittest.TestCase):
+    def test_notification_images_are_scaled_to_compact_thumbnails(self) -> None:
+        from peelbar.notifications import images
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wide = root / "wide.png"
+            wide.write_bytes(
+                notifications.png_bytes_from_image_data(_rgba_image_data(400, 200))
+            )
+            fitted = images.fit_notification_image(
+                str(wide), *images.NOTIFICATION_IMAGE_TOAST_MAX
+            )
+            self.assertIsNotNone(fitted)
+            self.assertEqual((fitted.get_width(), fitted.get_height()), (192, 96))
+
+            tall = root / "tall.png"
+            tall.write_bytes(
+                notifications.png_bytes_from_image_data(_rgba_image_data(100, 400))
+            )
+            fitted = images.fit_notification_image(
+                str(tall), *images.NOTIFICATION_IMAGE_DRAWER_MAX
+            )
+            self.assertIsNotNone(fitted)
+            self.assertEqual((fitted.get_width(), fitted.get_height()), (30, 120))
+
+            tiny = root / "tiny.png"
+            tiny.write_bytes(
+                notifications.png_bytes_from_image_data(_rgba_image_data(20, 10))
+            )
+            fitted = images.fit_notification_image(
+                str(tiny), *images.NOTIFICATION_IMAGE_DRAWER_MAX
+            )
+            self.assertIsNotNone(fitted)
+            self.assertEqual((fitted.get_width(), fitted.get_height()), (20, 10))
+
+            self.assertIsNone(
+                images.fit_notification_image(
+                    str(root / "missing.png"), *images.NOTIFICATION_IMAGE_TOAST_MAX
+                )
+            )
+            bad = root / "bad.png"
+            bad.write_bytes(b"not an image")
+            self.assertIsNone(
+                images.fit_notification_image(
+                    str(bad), *images.NOTIFICATION_IMAGE_TOAST_MAX
+                )
+            )
+
     def test_bar_style_includes_notification_overlays(self) -> None:
         style = bar_style(minimal_settings())
         for selector in (

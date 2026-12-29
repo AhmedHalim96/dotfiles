@@ -22,6 +22,11 @@ from gi.repository import (  # noqa: E402
 )
 
 from peelgen.notifications import group_by_app, relative_time  # noqa: E402
+from .images import (  # noqa: E402
+    NOTIFICATION_IMAGE_DRAWER_MAX,
+    NOTIFICATION_IMAGE_TOAST_MAX,
+    fit_notification_image,
+)
 from .geometry import (  # noqa: E402
     DRAWER_BOTTOM_GAP,
     DRAWER_TOP_GAP,
@@ -307,14 +312,20 @@ class PeelNotificationsUI:
         path = str(record.get("image_path") or "")
         if not path or not Path(path).is_file():
             return None
+        max_size = (
+            NOTIFICATION_IMAGE_DRAWER_MAX if drawer else NOTIFICATION_IMAGE_TOAST_MAX
+        )
+        pixbuf = fit_notification_image(path, *max_size)
+        if pixbuf is None:
+            return None
         try:
-            picture = Gtk.Picture.new_for_filename(path)
+            picture = Gtk.Picture.new_for_pixbuf(pixbuf)
         except Exception:  # noqa: BLE001
             return None
         picture.set_content_fit(Gtk.ContentFit.COVER)
         picture.set_can_shrink(True)
-        picture.set_hexpand(True)
-        picture.set_size_request(-1, 150 if drawer else 112)
+        picture.set_hexpand(False)
+        picture.set_halign(Gtk.Align.CENTER)
         picture.add_css_class("peel-notify-image")
         return picture
 

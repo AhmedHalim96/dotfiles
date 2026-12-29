@@ -908,10 +908,11 @@ Running indicators come from `mmsg watch all-clients`, with focused-client and
 monitor watchers keeping focus order and `Auto` / `All monitors` placement
 current. Pinned items remain fixed in their configured order; unpinned running
 windows are grouped into one icon per application, macOS style. Hovering an
-app icon opens a preview strip with one continuously refreshed, screen-aspect
-thumbnail card per window (captured with `grim -T <foreign-toplevel-id>`),
-hovering a card immediately focuses or restores that window, and clicking a
-card focuses it as well. Each preview card has a pin button on the top left and
+app or client icon focuses or restores its most recent window and opens a
+preview strip with one continuously refreshed, screen-aspect thumbnail card
+per window (captured with `grim -T <foreign-toplevel-id>`), hovering a card
+immediately focuses or restores that window, and clicking a card focuses it as
+well. Each preview card has a pin button on the top left and
 maximize, minimize and close buttons on the top right; pinning toggles the app
 as a dock item in `settings.json` and rewrites the generated dock config.
 Right-clicking a dock icon or preview card opens a

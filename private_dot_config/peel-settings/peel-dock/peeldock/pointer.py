@@ -25,6 +25,7 @@ class PointerMixin:
         self.app.cancel_preview_close()
         self.schedule_reveal()
         self.update_hover()
+        self.schedule_hover_focus()
         self.schedule_hover_preview()
         self.ensure_animation()
         self.queue_draw()
@@ -39,6 +40,7 @@ class PointerMixin:
         self.app.cancel_preview_close()
         self.schedule_reveal()
         self.update_hover()
+        self.schedule_hover_focus()
         self.schedule_hover_preview()
         self.ensure_animation()
         self.queue_draw()
@@ -60,6 +62,7 @@ class PointerMixin:
         self.pointer_y = None
         self.hover_index = None
         self.cancel_preview_timer()
+        self.cancel_hover_focus()
         if preview_for_this:
             self.app.schedule_close_preview(220)
         self.ensure_animation()
@@ -75,6 +78,7 @@ class PointerMixin:
             return False
         if self.state not in ("visible", "showing") or self.pointer_inside is False:
             return False
+        self.cancel_hover_focus()
         if event.button == 3:
             layout = self.compute_layout(self.offset)
             index = self.hit_test(float(event.x), float(event.y), layout)

@@ -62,6 +62,8 @@ class DockPanel(
         self.hide_timer_id = None
         self.reveal_timer_id = None
         self.preview_timer_id = None
+        self.hover_focus_timer_id = None
+        self.hover_focus_client_id: int | None = None
         self.anim_id = None
         self.last_tick = 0.0
         self.last_input_rect = None
@@ -250,6 +252,7 @@ class DockPanel(
             self.cancel_hide_timer()
             self.cancel_reveal_timer()
             self.cancel_preview_timer()
+            self.cancel_hover_focus()
             self.app.close_preview_for_panel(self)
             self.stop_animation()
             self.item_shifts.clear()
@@ -319,6 +322,86 @@ class DockPanel(
             except Exception:
                 pass
             self.preview_timer_id = None
+
+    def cancel_hover_focus(self) -> None:
+        if self.hover_focus_timer_id is not None:
+            try:
+                GLib.source_remove(self.hover_focus_timer_id)
+            except Exception:
+                pass
+            self.hover_focus_timer_id = None
+        self.hover_focus_client_id = None
+
+    def _client_is_focused(self, client_id: int) -> bool:
+        client = (getattr(self.app, "clients", {}) or {}).get(client_id)
+        if isinstance(client, dict) and (
+            client.get("is_focused") or client.get("focused")
+        ):
+            return True
+        return getattr(self.app, "focused_client_id", None) == client_id
+
+    def _hover_focus_target(self) -> int | None:
+        index = self.hover_index
+        if index is None:
+            return None
+        items = self.items()
+        if index < 0 or index >= len(items):
+            return None
+        if items[index].get("type") == "separator":
+            return None
+        windows = self.item_windows(index)
+        if not windows:
+            return None
+        representative = next(
+            (window for window in windows if window.get("focused")),
+            windows[0],
+        )
+        client_id = representative.get("client_id")
+        if not isinstance(client_id, int) or isinstance(client_id, bool):
+            return None
+        return client_id
+
+    def schedule_hover_focus(self) -> None:
+        if (
+            not self.running
+            or self.destroying
+            or not self.pointer_inside
+            or self.app.context_menu_open
+        ):
+            self.cancel_hover_focus()
+            return
+        client_id = self._hover_focus_target()
+        if client_id is None or self._client_is_focused(client_id):
+            self.cancel_hover_focus()
+            return
+        if self.hover_focus_client_id == client_id:
+            return
+        self.cancel_hover_focus()
+        self.hover_focus_client_id = client_id
+        self.hover_focus_timer_id = GLib.timeout_add(
+            120, self.hover_focus_timeout, client_id
+        )
+
+    def hover_focus_timeout(self, client_id: int) -> bool:
+        self.hover_focus_timer_id = None
+        if (
+            not self.running
+            or self.destroying
+            or not self.pointer_inside
+            or self.app.context_menu_open
+        ):
+            self.hover_focus_client_id = None
+            return False
+        if self.hover_focus_client_id != client_id:
+            return False
+        if self._hover_focus_target() != client_id:
+            self.hover_focus_client_id = None
+            return False
+        if self._client_is_focused(client_id):
+            self.hover_focus_client_id = None
+            return False
+        self.app.focus_client_by_id(client_id)
+        return False
 
     def schedule_hover_preview(self) -> None:
         self.cancel_preview_timer()
@@ -425,6 +508,7 @@ class DockPanel(
         self.cancel_hide_timer()
         self.cancel_reveal_timer()
         self.cancel_preview_timer()
+        self.cancel_hover_focus()
         self.app.close_preview_for_panel(self)
         self.stop_animation()
         self.destroy_windows()

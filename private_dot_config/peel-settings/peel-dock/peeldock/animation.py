@@ -139,6 +139,7 @@ class AnimationMixin:
         self.cancel_hide_timer()
         self.cancel_reveal_timer()
         self.cancel_preview_timer()
+        self.cancel_hover_focus()
         self.app.close_preview_for_panel(self)
         self.pointer_inside = False
         self.pointer_x = None

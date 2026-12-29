@@ -14,6 +14,7 @@ if str(DOCK_DIR) not in sys.path:
 
 try:
     from peeldock import context_menu as context_menu_module
+    from peeldock import panel as panel_module
     from peeldock.actions import ActionsMixin
     from peeldock.context_menu import ContextMenuMixin
     from peeldock.panel import DockPanel
@@ -22,6 +23,7 @@ try:
     HAVE_DOCK_GTK = True
 except Exception:  # noqa: BLE001 - GTK bindings are optional in the pipx venv
     context_menu_module = None
+    panel_module = None
     ActionsMixin = None
     ContextMenuMixin = None
     DockPanel = None
@@ -326,6 +328,119 @@ class DockContextPreviewTests(unittest.TestCase):
         fake = FakeDock()
         fake.open_client_context_menu(7, None, 0.0, 0.0, preserve_preview=True)
         self.assertEqual(calls, [(7, True)])
+
+    def test_dock_gap_is_slightly_wider_than_before(self) -> None:
+        class FakeApp:
+            running = True
+            context_menu_open = False
+            clients = {}
+            focused_client_id = None
+            dock = {
+                "icon_size": 48,
+                "magnify": False,
+                "magnify_scale": 1.35,
+            }
+
+            def windows_for_item(self, _item):
+                return []
+
+        panel = DockPanel(FakeApp(), SimpleNamespace(), ("eDP-1",))
+        panel.items_cache = [
+            {"type": "client", "client_id": 1},
+            {"type": "client", "client_id": 2},
+        ]
+        panel.compute_metrics(1920)
+        self.assertEqual(panel.metrics["gap"], 14)
+
+        panel.dock["icon_size"] = 36
+        panel.compute_metrics(1920)
+        self.assertEqual(panel.metrics["gap"], 11)
+
+    def test_hovering_dock_icon_focuses_its_most_recent_client(self) -> None:
+        created = {}
+
+        class FakeApp:
+            running = True
+            context_menu_open = False
+            clients = {7: {"id": 7, "is_focused": False}}
+            focused_client_id = None
+            dock = {}
+
+            def __init__(self):
+                self.focus_calls = []
+
+            def focus_client_by_id(self, client_id: int) -> None:
+                self.focus_calls.append(client_id)
+
+            def windows_for_item(self, item):
+                return item.get("windows", [])
+
+        app = FakeApp()
+        panel = DockPanel(app, SimpleNamespace(), ("eDP-1",))
+        panel.pointer_inside = True
+        panel.hover_index = 0
+        panel.items_cache = [
+            {
+                "type": "client",
+                "client_id": 7,
+                "windows": [
+                    {"client_id": 8, "focused": False},
+                    {"client_id": 7, "focused": False},
+                ],
+            }
+        ]
+
+        def fake_timeout_add(delay_ms, callback, *args):
+            created["delay"] = delay_ms
+            created["callback"] = callback
+            created["args"] = args
+            return 55
+
+        with mock.patch.object(
+            panel_module.GLib, "timeout_add", side_effect=fake_timeout_add
+        ):
+            panel.schedule_hover_focus()
+        self.assertEqual(created["delay"], 120)
+        self.assertEqual(created["args"], (8,))
+        self.assertEqual(panel.hover_focus_client_id, 8)
+
+        with mock.patch.object(panel_module.GLib, "source_remove") as remove:
+            panel.cancel_hover_focus()
+        remove.assert_called_once_with(55)
+        self.assertIsNone(panel.hover_focus_client_id)
+
+        panel.hover_focus_client_id = 8
+        panel.hover_focus_timeout(8)
+        self.assertEqual(app.focus_calls, [8])
+
+    def test_hover_focus_skips_focused_and_non_client_icons(self) -> None:
+        class FakeApp:
+            running = True
+            context_menu_open = False
+            clients = {7: {"id": 7, "is_focused": True}}
+            focused_client_id = 7
+            dock = {}
+
+            def focus_client_by_id(self, client_id: int) -> None:
+                raise AssertionError(f"unexpected focus: {client_id}")
+
+            def windows_for_item(self, item):
+                return item.get("windows", [])
+
+        panel = DockPanel(FakeApp(), SimpleNamespace(), ("eDP-1",))
+        panel.pointer_inside = True
+        panel.items_cache = [
+            {"type": "client", "client_id": 7, "windows": [{"client_id": 7}]},
+            {"type": "separator"},
+        ]
+        with mock.patch.object(
+            panel_module.GLib, "timeout_add", side_effect=AssertionError("scheduled")
+        ):
+            panel.hover_index = 0
+            panel.schedule_hover_focus()
+            panel.hover_index = 1
+            panel.schedule_hover_focus()
+        self.assertIsNone(panel.hover_focus_client_id)
 
     def test_context_menu_action_closes_preview_before_running_action(self) -> None:
         calls = []
