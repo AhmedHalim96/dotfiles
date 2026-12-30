@@ -1,4 +1,4 @@
-"""DroidCam tab: headless client, listener and camera preview/recording."""
+"""DroidCam page: headless client, listener and camera preview/recording."""
 
 from __future__ import annotations
 

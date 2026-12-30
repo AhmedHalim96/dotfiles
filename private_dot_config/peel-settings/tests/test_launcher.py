@@ -39,6 +39,7 @@ class LauncherSettingsTests(unittest.TestCase):
         self.assertEqual(defaults["launcher"]["anchor"], "top")
         self.assertEqual(defaults["launcher"]["x_margin"], 16)
         self.assertEqual(defaults["launcher"]["y_margin"], 180)
+        self.assertEqual(defaults["launcher"]["opacity"], 0.96)
         self.assertEqual(defaults["launcher"]["monitor_positions"], {})
         raw = json.loads(json.dumps(DEFAULTS))
         raw["launcher"] = {
@@ -51,6 +52,7 @@ class LauncherSettingsTests(unittest.TestCase):
             "icon_position": "right",
             "border_width": 4,
             "border_radius": 22,
+            "opacity": 0.72,
             "anchor": "bottom-right",
             "x_margin": 40,
             "y_margin": 96,
@@ -71,6 +73,7 @@ class LauncherSettingsTests(unittest.TestCase):
         self.assertEqual(clean["launcher"]["lines"], 20)
         self.assertEqual(clean["launcher"]["icon_size"], 44)
         self.assertEqual(clean["launcher"]["icon_position"], "right")
+        self.assertEqual(clean["launcher"]["opacity"], 0.72)
         self.assertEqual(clean["launcher"]["anchor"], "bottom-right")
         self.assertEqual(clean["launcher"]["x_margin"], 40)
         self.assertEqual(clean["launcher"]["y_margin"], 96)
@@ -92,6 +95,7 @@ class LauncherSettingsTests(unittest.TestCase):
             "lines": 999,
             "icon_size": 999,
             "icon_position": "sideways",
+            "opacity": 0.01,
             "anchor": "bogus",
             "x_margin": -4,
             "y_margin": 99999,
@@ -102,6 +106,7 @@ class LauncherSettingsTests(unittest.TestCase):
         self.assertEqual(clean["launcher"]["lines"], 50)
         self.assertEqual(clean["launcher"]["icon_size"], 64)
         self.assertEqual(clean["launcher"]["icon_position"], "left")
+        self.assertEqual(clean["launcher"]["opacity"], 0.1)
         self.assertEqual(clean["launcher"]["anchor"], "top")
         self.assertEqual(clean["launcher"]["x_margin"], 0)
         self.assertEqual(clean["launcher"]["y_margin"], 4000)
@@ -118,6 +123,7 @@ class LauncherSettingsTests(unittest.TestCase):
                 "icon_position": "hidden",
                 "border_width": 3,
                 "border_radius": 20,
+                "opacity": 0.65,
                 "anchor": "top-right",
                 "x_margin": 32,
                 "y_margin": 120,
@@ -132,6 +138,7 @@ class LauncherSettingsTests(unittest.TestCase):
         self.assertEqual(config["lines"], 8)
         self.assertEqual(config["icon_size"], 42)
         self.assertEqual(config["icon_position"], "hidden")
+        self.assertEqual(config["opacity"], 0.65)
         self.assertEqual(config["anchor"], "top-right")
         self.assertEqual(config["x_margin"], 32)
         self.assertEqual(config["y_margin"], 120)
@@ -146,6 +153,20 @@ class LauncherSettingsTests(unittest.TestCase):
         self.assertIn('font-family: "JetBrainsMono Nerd Font", monospace;', style)
         self.assertIn("font-size: 12pt;", style)
         self.assertIn("-gtk-icon-size: 42px;", style)
+        from peelgen.common import rgb_components
+
+        rgb = rgb_components(settings["colors"]["background"])
+        self.assertIn(
+            f"background-color: rgba({rgb}, 0.65);",
+            style,
+        )
+        default_style = launcher_style(
+            sanitize(json.loads(json.dumps(DEFAULTS)))
+        )
+        self.assertIn(
+            f"background-color: rgba({rgb}, 0.96);",
+            default_style,
+        )
         self.assertIn("row.peel-launcher-row:selected", style)
 
     def test_generated_paths_include_launcher_files(self) -> None:
@@ -929,6 +950,7 @@ class LauncherOptionsTests(unittest.TestCase):
                     "width": 700,
                     "lines": 6,
                     "font": "JSON Font:size=13",
+                    "opacity": 0.8,
                 }
             ),
             encoding="utf-8",
@@ -942,6 +964,7 @@ class LauncherOptionsTests(unittest.TestCase):
         self.assertEqual(config["width"], 700)
         self.assertEqual(config["lines"], 5)
         self.assertEqual(config["font"], "JSON Font:size=13")
+        self.assertEqual(config["opacity"], 0.8)
         self.assertIsNone(
             launcher_options.check_config_file(native)
         )

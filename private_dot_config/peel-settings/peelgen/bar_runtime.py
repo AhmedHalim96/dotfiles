@@ -15,6 +15,19 @@ import subprocess
 import time
 from pathlib import Path
 
+from .generators.bar_gtk import (
+    CONFIG_FILE as BAR_GTK_CONFIG_FILE,
+    STYLE_FILE as BAR_GTK_STYLE_FILE,
+    bar_config as bar_gtk_config,
+    bar_style as bar_gtk_style,
+)
+from .generators.eww import (
+    SETTINGS_FILE as EWW_SETTINGS_FILE,
+    TOKENS_FILE as EWW_TOKENS_FILE,
+    WINDOWS_FILE as EWW_WINDOWS_FILE,
+    tokens_scss,
+    windows_yuck,
+)
 from .schema import TargetDirs
 
 EWW_UNIT = "eww-bar.service"
@@ -32,6 +45,59 @@ READY_FILE = Path(
 def runtime_of(settings: dict) -> str:
     value = ((settings or {}).get("bar") or {}).get("runtime")
     return value if value in ("eww", "gtk") else "eww"
+
+
+def bar_render_outputs(
+    settings: dict, runtime: str | None = None
+) -> dict[str, str]:
+    """Return the setting-dependent generated files for a bar runtime."""
+    selected = runtime or runtime_of(settings)
+    if selected == "gtk":
+        return {
+            "bar_gtk_config": bar_gtk_config(settings),
+            "bar_gtk_style": bar_gtk_style(settings),
+        }
+    return {
+        "eww_tokens": tokens_scss(settings),
+        "eww_windows": windows_yuck(settings),
+    }
+
+
+def bar_render_changed(previous: dict, target: dict) -> bool:
+    """Whether an Apply changes what the active bar runtime renders."""
+    if runtime_of(previous) != runtime_of(target):
+        return True
+    return bar_render_outputs(previous) != bar_render_outputs(target)
+
+
+def bar_render_files_current(
+    dirs: TargetDirs, settings: dict, runtime: str | None = None
+) -> bool:
+    """Whether the bar's generated files already match the saved settings."""
+    selected = runtime or runtime_of(settings)
+    expected = bar_render_outputs(settings, selected)
+    if selected == "gtk":
+        paths = {
+            "bar_gtk_config": dirs.bar / BAR_GTK_CONFIG_FILE,
+            "bar_gtk_style": dirs.bar / BAR_GTK_STYLE_FILE,
+        }
+    else:
+        paths = {
+            "eww_tokens": dirs.eww / EWW_TOKENS_FILE,
+            "eww_windows": dirs.eww / EWW_WINDOWS_FILE,
+        }
+    for key, path in paths.items():
+        try:
+            if path.read_text(encoding="utf-8") != expected[key]:
+                return False
+        except (OSError, UnicodeDecodeError):
+            return False
+    if selected == "eww":
+        try:
+            (dirs.eww / EWW_SETTINGS_FILE).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return False
+    return True
 
 
 def _systemctl() -> str | None:

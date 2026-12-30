@@ -173,6 +173,7 @@ DEFAULT_LAUNCHER = {
     "x_margin": 16,
     "y_margin": 180,
     "monitor_positions": {},
+    "settings_search": True,
 }
 DEFAULT_DROIDCAM = {
     "mode": "wifi",

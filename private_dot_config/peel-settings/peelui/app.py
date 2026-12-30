@@ -18,6 +18,7 @@ from gi.repository import Adw, Gio  # noqa: E402
 
 import gen_config as gen
 import wallpaper as wp
+from peelgen.settings_pages import parse_page_args, validate_page_target
 
 from .common import APP_ID, DEFAULT_SETTINGS, register_app_icon
 from .eww import (
@@ -42,15 +43,41 @@ from .window import PeelSettingsWindow
 
 class PeelSettingsApp(Adw.Application):
     def __init__(self, settings_path: Path):
-        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        super().__init__(
+            application_id=APP_ID,
+            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+        )
         self.settings_path = settings_path
         self.window = None
 
-    def do_activate(self):
+    def _present_window(self):
         register_app_icon()
         if self.window is None:
             self.window = PeelSettingsWindow(self, self.settings_path)
         self.window.present()
+
+    def do_activate(self):
+        self._present_window()
+
+    def do_command_line(self, command_line):
+        args = list(command_line.get_arguments())[1:]
+        page, subtab = parse_page_args(args)
+        error = validate_page_target(page, subtab)
+        if error:
+            print(f"peel-settings: {error}", file=sys.stderr)
+            command_line.set_exit_status(2)
+            return 2
+        self._present_window()
+        if self.window is not None and page:
+            if not self.window.open_page(page, subtab):
+                print(
+                    f"peel-settings: cannot open page {page!r}"
+                    + (f" subtab {subtab!r}" if subtab else ""),
+                    file=sys.stderr,
+                )
+                command_line.set_exit_status(2)
+                return 2
+        return 0
 
 
 def wallpaper_signature(image: Path, scheme: str, mode: str, prefer: str) -> str:
@@ -239,14 +266,33 @@ def main(argv: list[str]) -> int:
         action="store_true",
         help="derive the palette from the current Variety wallpaper and exit",
     )
+    parser.add_argument(
+        "--page",
+        default=None,
+        help="open a settings page directly (for example packages)",
+    )
+    parser.add_argument(
+        "--subtab",
+        default=None,
+        help="open a subtab within --page (for example manage)",
+    )
     args = parser.parse_args(argv)
+
+    target_error = validate_page_target(args.page, args.subtab)
+    if target_error:
+        parser.error(target_error)
 
     settings_path = args.settings.expanduser()
     if args.sync_wallpaper:
         return sync_wallpaper(settings_path)
 
+    app_args = [sys.argv[0]]
+    if args.page:
+        app_args.extend(["--page", args.page])
+    if args.subtab:
+        app_args.extend(["--subtab", args.subtab])
     app = PeelSettingsApp(settings_path)
-    return app.run([sys.argv[0]])
+    return app.run(app_args)
 
 
 if __name__ == "__main__":

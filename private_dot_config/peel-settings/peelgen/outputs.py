@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from .assets import render_target_wallpapers
-from .common import BACKUP_DIR, CACHE_DIR, atomic_write
+from .common import BACKUP_DIR, CACHE_DIR, atomic_write, atomic_write_if_changed
 from .generators.bar_gtk import (
     CONFIG_FILE as BAR_GTK_CONFIG_FILE,
     SERVICE_NAME as BAR_SERVICE_NAME,
@@ -71,6 +71,12 @@ from .generators.notify import UI_SERVICE_NAME as NOTIFY_UI_SERVICE_NAME
 from .generators.notify import notify_service, notify_ui_service
 from .generators.neovim import NEOVIM_LOADER, neovim_colorscheme
 from .generators.sddm import sddm_metadata, sddm_theme_conf
+from .generators.settings_search import (
+    PAGE_KEY_PREFIX as SETTINGS_PAGE_KEY_PREFIX,
+    settings_page_outputs,
+    settings_page_paths,
+    write_settings_page_entries,
+)
 from .generators.starship import (
     is_peel_starship_config,
     starship_config,
@@ -142,6 +148,7 @@ def generated_paths(dirs: TargetDirs) -> dict[str, Path]:
         "copyq": dirs.copyq / "themes/peel.ini",
         "gtk_overrides": gtk_overrides_path(dirs),
         "peel_commands": dirs.peel / COMMANDS_CONFIG_FILE,
+        **settings_page_paths(dirs),
         **dock_paths(dirs),
     }
     if dirs.floorp is not None:
@@ -230,6 +237,7 @@ def build_outputs(settings: dict, dirs: TargetDirs, revision: int) -> dict[str, 
         "sddm_conf": sddm_theme_conf(settings, dirs),
         "sddm_metadata": sddm_metadata(),
         "limine_keys": limine_keys(settings),
+        **settings_page_outputs(settings),
     }
     if dirs.floorp is not None:
         outputs["floorp_css"] = floorp_css(settings)
@@ -315,6 +323,11 @@ def restore_backup(dirs: TargetDirs) -> int:
     }.items():
         saved = BACKUP_DIR / key
         if saved.exists():
+            try:
+                if path.exists() and path.read_bytes() == saved.read_bytes():
+                    continue
+            except OSError:
+                pass
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(saved, path)
             restored += 1
@@ -896,11 +909,21 @@ def install_hooks(dirs: TargetDirs, settings: dict) -> list[str]:
     return hooks
 
 
+def _eww_revision_in_file(path: Path) -> int | None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    match = re.search(r"\(defvar eww_config_revision (\d+)\)", text)
+    return int(match.group(1)) if match else None
+
+
 def generate(
     settings: dict,
     dirs: TargetDirs,
     revision: int,
     install_hooks_too: bool = True,
+    preserve_bar_revision: bool = False,
 ) -> tuple[list[Path], list[str]]:
     settings = sanitize(settings)
     resolve_floorp(dirs, settings)
@@ -908,10 +931,41 @@ def generate(
     hooks = install_hooks(dirs, settings) if install_hooks_too else []
     render_target_wallpapers(settings, dirs)
     outputs = build_outputs(settings, dirs, revision)
+    if preserve_bar_revision:
+        # Keep the loaded revision when the eww bar itself did not change so
+        # the settings fragment is not rewritten and eww does not hot-reload.
+        paths = generated_paths(dirs)
+        tokens_path = paths.get("eww_tokens")
+        windows_path = paths.get("eww_windows")
+        settings_path = paths.get("eww_settings")
+        if tokens_path and windows_path and settings_path:
+            existing_revision = _eww_revision_in_file(settings_path)
+            if existing_revision is not None:
+                try:
+                    unchanged = (
+                        tokens_path.read_text(encoding="utf-8")
+                        == outputs["eww_tokens"]
+                        and windows_path.read_text(encoding="utf-8")
+                        == outputs["eww_windows"]
+                    )
+                except (OSError, KeyError, UnicodeDecodeError):
+                    unchanged = False
+                if unchanged:
+                    outputs["eww_settings"] = settings_yuck(
+                        settings, existing_revision
+                    )
     written = []
     for key, path in generated_paths(dirs).items():
-        atomic_write(path, outputs[key])
+        if key.startswith(SETTINGS_PAGE_KEY_PREFIX):
+            # Page desktop entries need managed-file collision checks and
+            # stale-entry cleanup handled by the dedicated helper below.
+            continue
+        if key not in outputs:
+            continue
+        if not atomic_write_if_changed(path, outputs[key]):
+            continue
         written.append(path)
+    written.extend(write_settings_page_entries(settings, dirs))
     written.extend(write_swaync(settings, dirs))
     written.extend(write_neovim(settings, dirs))
     written.extend(write_zed(settings, dirs))

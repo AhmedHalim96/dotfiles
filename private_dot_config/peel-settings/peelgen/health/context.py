@@ -63,6 +63,7 @@ def _dirs_for_home(home: Path) -> TargetDirs:
         kvantum=config / "Kvantum",
         gtklock=config / "gtklock",
         themes=home / ".local/share/themes",
+        applications=home / ".local/share/applications",
         gtk3=config / "gtk-3.0",
         gtk4=config / "gtk-4.0",
         systemd_user=config / "systemd/user",

@@ -40,6 +40,12 @@ def main(argv: list[str]) -> int:
         "--systemd-user-dir", type=Path, default=TargetDirs().systemd_user
     )
     parser.add_argument("--runtime-dir", type=Path, default=TargetDirs().runtime)
+    parser.add_argument(
+        "--applications-dir",
+        type=Path,
+        default=TargetDirs().applications,
+        help="XDG applications directory for generated Settings search entries",
+    )
     parser.add_argument("--floorp-base", type=Path, default=TargetDirs().floorp_base)
     parser.add_argument(
         "--floorp-dir",
@@ -73,6 +79,11 @@ def main(argv: list[str]) -> int:
         action="store_true",
         help="stage SDDM/Limine files without signalling the root sync helper",
     )
+    parser.add_argument(
+        "--preserve-bar-revision",
+        action="store_true",
+        help="keep the eww revision when bar outputs did not change",
+    )
     args = parser.parse_args(argv)
 
     dirs = TargetDirs(
@@ -94,6 +105,7 @@ def main(argv: list[str]) -> int:
         gtklock=args.gtklock_dir.expanduser(),
         systemd_user=args.systemd_user_dir.expanduser(),
         runtime=args.runtime_dir.expanduser(),
+        applications=args.applications_dir.expanduser(),
         floorp_base=args.floorp_base.expanduser(),
         floorp=args.floorp_dir.expanduser() if args.floorp_dir else None,
     )
@@ -114,6 +126,7 @@ def main(argv: list[str]) -> int:
         dirs,
         revision,
         install_hooks_too=not args.skip_hooks,
+        preserve_bar_revision=args.preserve_bar_revision,
     )
     for path in written:
         print(path)

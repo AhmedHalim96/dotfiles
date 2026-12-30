@@ -19,6 +19,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 import gen_config as gen
 import wallpaper as wp
 from peelgen import bar_runtime, notify_runtime
+from peelgen.settings_pages import SETTINGS_PAGES
 
 from .common import (
     APP_ICON_NAME,
@@ -32,6 +33,7 @@ from .eww import (
     acquire_apply_lock,
     eww_binary,
     file_revision,
+    ping_eww,
     release_apply_lock,
     restart_bar,
     stop_bar,
@@ -51,6 +53,7 @@ from .integrations import (
     validate_generated,
 )
 from .pages import (
+    AppearancePageMixin,
     AppsPageMixin,
     BarPageMixin,
     CommandsPageMixin,
@@ -60,6 +63,7 @@ from .pages import (
     LauncherPageMixin,
     MangoPageMixin,
     NotificationsPageMixin,
+    PackagesPageMixin,
     SystemPageMixin,
     WallpaperPageMixin,
 )
@@ -146,6 +150,7 @@ class _AnimatedCollapsible(Gtk.Widget):
 
 
 class PeelSettingsWindow(
+    AppearancePageMixin,
     BarPageMixin,
     MangoPageMixin,
     NotificationsPageMixin,
@@ -157,6 +162,7 @@ class PeelSettingsWindow(
     DockPageMixin,
     WallpaperPageMixin,
     SystemPageMixin,
+    PackagesPageMixin,
     Adw.ApplicationWindow,
 ):
     def __init__(self, app: Gtk.Application, settings_path: Path):
@@ -240,6 +246,12 @@ button.peel-nav-subitem {
   padding: 5px 10px;
   font-weight: 400;
 }
+.peel-nav-section {
+  padding: 12px 10px 4px 10px;
+  font-size: 0.85em;
+  font-weight: 700;
+  color: alpha(@window_fg_color, 0.55);
+}
 .peel-display-arrangement-frame {
   background-color: alpha(@window_fg_color, 0.04);
   border: 1px solid alpha(@borders, 0.55);
@@ -261,66 +273,38 @@ button.peel-nav-subitem {
         self._subtab_content: dict[str, dict[str, Gtk.Widget]] = {}
         self._last_subtab: dict[str, str] = {}
         self._page_widgets: dict[str, Gtk.Widget] = {}
-        pages = (
-            ("bar", "Bar", "view-grid-symbolic", self.build_bar_page),
+        builders = {
+            "wallpaper": self.build_wallpaper_page,
+            "theme": self.build_theme_page,
+            "interface": self.build_interface_page,
+            "bar": self.build_bar_page,
+            "dock": self.build_dock_page,
+            "launcher": self.build_launcher_page,
+            "notifications": self.build_notifications_page,
+            "mango": self.build_mango_page,
+            "displays": self.build_displays_page,
+            "apps": self.build_apps_page,
+            "droidcam": self.build_droidcam_page,
+            "commands": self.build_commands_page,
+            "system": self.build_system_page,
+            "packages": self.build_packages_page,
+        }
+        pages = tuple(
             (
-                "mango",
-                "Mango",
-                "preferences-desktop-appearance-symbolic",
-                self.build_mango_page,
-            ),
-            (
-                "displays",
-                "Displays",
-                "video-display-symbolic",
-                self.build_displays_page,
-            ),
-            (
-                "droidcam",
-                "DroidCam",
-                "camera-web-symbolic",
-                self.build_droidcam_page,
-            ),
-            (
-                "notifications",
-                "Notifications",
-                "preferences-system-notifications-symbolic",
-                self.build_notifications_page,
-            ),
-            (
-                "apps",
-                "Apps",
-                "preferences-desktop-apps-symbolic",
-                self.build_apps_page,
-            ),
-            (
-                "launcher",
-                "Launcher",
-                "system-search-symbolic",
-                self.build_launcher_page,
-            ),
-            (
-                "commands",
-                "Commands",
-                "utilities-terminal-symbolic",
-                self.build_commands_page,
-            ),
-            ("dock", "Dock", "view-bottom-pane-symbolic", self.build_dock_page),
-            (
-                "wallpaper",
-                "Wallpaper",
-                "preferences-desktop-wallpaper-symbolic",
-                self.build_wallpaper_page,
-            ),
-            (
-                "system",
-                "System",
-                "view-list-symbolic",
-                self.build_system_page,
-            ),
+                spec.key,
+                spec.title,
+                spec.icon,
+                builders[spec.key],
+                spec.category,
+            )
+            for spec in SETTINGS_PAGES
         )
-        self._page_titles = {name: title for name, title, _, _ in pages}
-        for name, title, icon_name, builder in pages:
+        default_title = pages[0][1]
+        self._page_titles = {name: title for name, title, _, _, _ in pages}
+        self._page_categories = {
+            name: category for name, _title, _icon, _builder, category in pages
+        }
+        for name, title, icon_name, builder, _category in pages:
             page = builder()
             self._page_widgets[name] = page
             self.stack.add_titled_with_icon(page, name, title, icon_name)
@@ -342,7 +326,7 @@ button.peel-nav-subitem {
         )
 
         content_header = Adw.HeaderBar()
-        self.page_title = Adw.WindowTitle(title="Bar")
+        self.page_title = Adw.WindowTitle(title=default_title)
         content_header.set_title_widget(self.page_title)
 
         self.apply_button = Gtk.Button(label="Apply")
@@ -358,7 +342,7 @@ button.peel-nav-subitem {
         content_toolbar.add_top_bar(content_header)
         content_toolbar.set_content(self.stack)
         self.content_page = Adw.NavigationPage(
-            title="Bar",
+            title=default_title,
             tag="content",
             child=content_toolbar,
         )
@@ -431,7 +415,7 @@ button.peel-nav-subitem {
 
     def _build_search_index(self, pages) -> dict[str, dict]:
         index: dict[str, dict] = {}
-        for name, title, _icon, _builder in pages:
+        for name, title, _icon, _builder, category in pages:
             specs = self._subtab_specs.get(name, [])
             if specs:
                 subtabs = {}
@@ -443,7 +427,11 @@ button.peel-nav-subitem {
                         else ""
                     )
                     subtabs[sub_name] = f"{sub_title} {row_text}".strip()
-                index[name] = {"title": title, "subtabs": subtabs}
+                index[name] = {
+                    "title": title,
+                    "category": category,
+                    "subtabs": subtabs,
+                }
             else:
                 content = self._page_widgets.get(name)
                 row_text = (
@@ -453,6 +441,7 @@ button.peel-nav-subitem {
                 )
                 index[name] = {
                     "title": title,
+                    "category": category,
                     "text": row_text,
                     "subtabs": {},
                 }
@@ -496,6 +485,7 @@ button.peel-nav-subitem {
 
     def _build_sidebar(self, pages) -> Gtk.Widget:
         self._sidebar_pages: list[dict] = []
+        self._sidebar_sections: list[dict] = []
         self._nav_buttons: dict[tuple[str, str | None], Gtk.Button] = {}
 
         sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -516,7 +506,18 @@ button.peel-nav-subitem {
 
         nav = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         nav.add_css_class("peel-nav-box")
-        for name, title, icon_name, _builder in pages:
+        current_category = None
+        section = None
+        for name, title, icon_name, _builder, category in pages:
+            if category != current_category:
+                current_category = category
+                heading = Gtk.Label(label=category, xalign=0.0)
+                heading.add_css_class("peel-nav-section")
+                if section is not None:
+                    heading.set_margin_top(8)
+                nav.append(heading)
+                section = {"title": category, "heading": heading, "entries": []}
+                self._sidebar_sections.append(section)
             specs = self._subtab_specs.get(name, [])
             button, label, arrow = self._make_sidebar_button(
                 title, icon_name, with_arrow=bool(specs)
@@ -576,6 +577,7 @@ button.peel-nav-subitem {
                     )
                     stack._peel_sidebar_connected = True
             self._sidebar_pages.append(entry)
+            section["entries"].append(entry)
 
         self._sidebar_empty_label = Gtk.Label(label="No settings found")
         self._sidebar_empty_label.add_css_class("dim-label")
@@ -601,6 +603,17 @@ button.peel-nav-subitem {
                     last = specs[0][0]
                 sub_name = last
         self._navigate_to(name, sub_name)
+
+    def open_page(self, name: str, sub_name: str | None = None) -> bool:
+        """Navigate to a settings page/subtab, used by --page deep links."""
+        if name not in self._page_titles:
+            return False
+        specs = self._subtab_specs.get(name, [])
+        valid_subtabs = {sub for sub, _title in specs}
+        if sub_name is not None and sub_name not in valid_subtabs:
+            return False
+        self._navigate_to(name, sub_name)
+        return True
 
     def _navigate_to(self, name: str, sub_name: str | None = None):
         if sub_name is None:
@@ -677,6 +690,7 @@ button.peel-nav-subitem {
             name = entry["name"]
             index = self._search_index.get(name, {})
             title = index.get("title", entry["title"])
+            category = index.get("category", "")
             button = entry["button"]
 
             if not searching:
@@ -689,14 +703,16 @@ button.peel-nav-subitem {
                     for sub in entry["subtabs"]
                     if self._tokens_match(
                         tokens,
-                        f"{title} {subtabs_index.get(sub['name'], sub['title'])}",
+                        f"{category} {title} "
+                        f"{subtabs_index.get(sub['name'], sub['title'])}",
                     )
                 }
                 page_visible = bool(matched_subs)
             else:
                 matched_subs = None
                 page_visible = self._tokens_match(
-                    tokens, f"{title} {index.get('text', '')}"
+                    tokens,
+                    f"{category} {title} {index.get('text', '')}",
                 )
 
             button.set_visible(page_visible)
@@ -721,6 +737,13 @@ button.peel-nav-subitem {
                     "pan-down-symbolic" if reveal else "pan-end-symbolic"
                 )
 
+        for sidebar_section in getattr(self, "_sidebar_sections", []):
+            section_visible = any(
+                entry["button"].get_visible()
+                for entry in sidebar_section["entries"]
+            )
+            sidebar_section["heading"].set_visible(section_visible)
+
         self._sidebar_empty_label.set_visible(searching and not any_visible)
 
     def _on_visible_page_changed(self, *_args):
@@ -732,7 +755,7 @@ button.peel-nav-subitem {
         title = self._page_titles.get(name, "Peel Settings")
         self.page_title.set_title(title)
         self.content_page.set_title(title)
-        settings_page = name != "system"
+        settings_page = name != "packages"
         self.apply_button.set_visible(settings_page)
         self.reset_button.set_visible(settings_page)
 
@@ -783,12 +806,15 @@ button.peel-nav-subitem {
 
     def populate(self, settings: dict):
         self.settings = settings
+        self.populate_theme(settings)
+        self.populate_interface(settings)
         self.populate_bar(settings)
         self.populate_notifications(settings)
         self.populate_mango(settings)
         self.populate_displays(settings)
         self.populate_droidcam(settings)
         self.populate_apps(settings)
+        self.populate_system(settings)
         self.populate_launcher(settings)
         self.populate_commands(settings)
         self.populate_dock(settings)
@@ -828,12 +854,15 @@ button.peel-nav-subitem {
 
     def collect(self) -> dict:
         data = copy.deepcopy(self.settings)
+        self.collect_theme(data)
+        self.collect_interface(data)
         self.collect_bar(data)
         self.collect_notifications(data)
         self.collect_mango(data)
         self.collect_displays(data)
         self.collect_droidcam(data)
         self.collect_apps(data)
+        self.collect_system(data)
         self.collect_launcher(data)
         self.collect_commands(data)
         self.collect_dock(data)
@@ -891,6 +920,22 @@ button.peel-nav-subitem {
         finally:
             release_apply_lock(lock)
 
+    def _bar_needs_restart(
+        self, dirs: gen.TargetDirs, data: dict, target_runtime: str, eww: str
+    ) -> bool:
+        if bar_runtime.runtime_of(self.settings) != target_runtime:
+            return True
+        if bar_runtime.bar_render_changed(self.settings, data):
+            return True
+        if not bar_runtime.bar_render_files_current(
+            dirs, self.settings, target_runtime
+        ):
+            return True
+        if target_runtime == "gtk":
+            return not bar_runtime.ready_marker_ok()
+        # If eww is not running, let the apply bring the configured bar back.
+        return not ping_eww(eww)
+
     def _apply_locked(
         self, data: dict, previous_text: str, dirty: dict
     ) -> tuple[bool, str]:
@@ -905,24 +950,28 @@ button.peel-nav-subitem {
         eww_available = shutil.which(eww) is not None
         if target_runtime == "eww" and not eww_available:
             return False, "eww was not found on PATH"
+        bar_restart = self._bar_needs_restart(dirs, data, target_runtime, eww)
 
-        # Both backends must be stopped before any generated file changes:
-        # eww hot-reloads on write, and the GTK bar is restarted explicitly
-        # after validation so a partially written config is never rendered.
-        if previous_runtime == "gtk":
-            stopped, detail = bar_runtime.stop_gtk_bar(dirs)
-        elif eww_available:
-            stopped = stop_bar(eww)
-            detail = "" if stopped else "eww did not stop"
-        else:
-            stopped, detail = True, ""
-        if not stopped:
-            return False, (
-                f"Could not stop the {previous_runtime} bar; nothing was changed"
-                + (f": {detail}" if detail else "")
-            )
+        # When the bar is being restarted, stop it before any generated file
+        # changes: eww hot-reloads on write, and the GTK bar is restarted
+        # explicitly after validation so a partial config is never rendered.
+        if bar_restart:
+            if previous_runtime == "gtk":
+                stopped, detail = bar_runtime.stop_gtk_bar(dirs)
+            elif eww_available:
+                stopped = stop_bar(eww)
+                detail = "" if stopped else "eww did not stop"
+            else:
+                stopped, detail = True, ""
+            if not stopped:
+                return False, (
+                    f"Could not stop the {previous_runtime} bar; nothing was changed"
+                    + (f": {detail}" if detail else "")
+                )
 
         def recover_old_bar() -> None:
+            if not bar_restart:
+                return
             if previous_runtime == "gtk":
                 bar_runtime.start_gtk_bar(dirs)
             elif eww_available:
@@ -933,7 +982,11 @@ button.peel-nav-subitem {
                     )
 
         def fail_apply(message: str) -> tuple[bool, str]:
-            if target_runtime == "gtk" and previous_runtime != "gtk":
+            if (
+                bar_restart
+                and target_runtime == "gtk"
+                and previous_runtime != "gtk"
+            ):
                 # A failed first GTK start may have left the unit enabled.
                 bar_runtime.leave_gtk(dirs)
             try:
@@ -957,18 +1010,18 @@ button.peel-nav-subitem {
         try:
             gen.atomic_write(self.settings_path, settings_text)
             revision = int(time.time() * 1000)
-            generated = run(
-                [
-                    sys.executable,
-                    str(GEN_SCRIPT),
-                    "--settings",
-                    str(self.settings_path),
-                    "--revision",
-                    str(revision),
-                    "--no-system-commit",
-                ],
-                timeout=120,
-            )
+            generator_args = [
+                sys.executable,
+                str(GEN_SCRIPT),
+                "--settings",
+                str(self.settings_path),
+                "--revision",
+                str(revision),
+                "--no-system-commit",
+            ]
+            if not bar_restart:
+                generator_args.append("--preserve-bar-revision")
+            generated = run(generator_args, timeout=120)
         except Exception as exc:  # noqa: BLE001 - restore the old bar below
             return fail_apply(f"Generator failed: {exc}")
         if generated.returncode != 0:
@@ -985,34 +1038,41 @@ button.peel-nav-subitem {
 
         summary: list[str] = []
 
-        if target_runtime == "gtk":
-            applied, detail = bar_runtime.start_gtk_bar(dirs)
-            if not applied:
-                return fail_apply("GTK bar did not start: " + detail)
-            if previous_runtime == "eww":
-                disabled, detail = bar_runtime.disable_unit(
-                    dirs, bar_runtime.EWW_UNIT
-                )
-                if not disabled:
-                    return fail_apply(
-                        "Could not disable eww-bar.service: " + detail
+        if bar_restart:
+            if target_runtime == "gtk":
+                applied, detail = bar_runtime.start_gtk_bar(dirs)
+                if not applied:
+                    return fail_apply("GTK bar did not start: " + detail)
+                if previous_runtime == "eww":
+                    disabled, detail = bar_runtime.disable_unit(
+                        dirs, bar_runtime.EWW_UNIT
                     )
-            summary.append("Bar (GTK)")
-        else:
-            if previous_runtime == "gtk":
-                # Stop/disable the GTK backend before eww takes back the bar.
-                left, detail = bar_runtime.leave_gtk(dirs)
-                if not left:
-                    return fail_apply("Could not disable peel-bar.service: " + detail)
-                enabled, detail = bar_runtime.enable_unit(
-                    dirs, bar_runtime.EWW_UNIT
-                )
-                if not enabled:
-                    return fail_apply("Could not enable eww-bar.service: " + detail)
-            applied, detail = restart_bar(eww, dirs, data, revision)
-            if not applied:
-                return fail_apply("eww did not start with the new config: " + detail)
-            summary.append("Bar")
+                    if not disabled:
+                        return fail_apply(
+                            "Could not disable eww-bar.service: " + detail
+                        )
+                summary.append("Bar (GTK)")
+            else:
+                if previous_runtime == "gtk":
+                    # Stop/disable the GTK backend before eww takes back the bar.
+                    left, detail = bar_runtime.leave_gtk(dirs)
+                    if not left:
+                        return fail_apply(
+                            "Could not disable peel-bar.service: " + detail
+                        )
+                    enabled, detail = bar_runtime.enable_unit(
+                        dirs, bar_runtime.EWW_UNIT
+                    )
+                    if not enabled:
+                        return fail_apply(
+                            "Could not enable eww-bar.service: " + detail
+                        )
+                applied, detail = restart_bar(eww, dirs, data, revision)
+                if not applied:
+                    return fail_apply(
+                        "eww did not start with the new config: " + detail
+                    )
+                summary.append("Bar")
 
         if target_backend != previous_backend:
             notifications_switched = True

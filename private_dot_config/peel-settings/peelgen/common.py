@@ -260,3 +260,19 @@ def atomic_write(path: Path, content: str) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(content, encoding="utf-8")
     os.replace(tmp, path)
+
+
+def atomic_write_if_changed(path: Path, content: str) -> bool:
+    """Write atomically only when the file content differs.
+
+    Avoiding no-op rewrites keeps file watchers (eww, the launcher and the
+    system-sync path unit) from reacting to an Apply that did not actually
+    change their inputs.
+    """
+    try:
+        if path.read_text(encoding="utf-8") == content:
+            return False
+    except (OSError, UnicodeDecodeError):
+        pass
+    atomic_write(path, content)
+    return True

@@ -25,17 +25,25 @@
   "launcher": {
     "backend": "peel",
     "width": 500,
-    "lines": 12,
+    "lines": 10,
     "font": "FiraCode Nerd Font:size=11",
     "icon_theme": "Papirus",
-    "icon_size": 24,
+    "icon_size": 32,
     "icon_position": "left",
     "border_width": 2,
-    "border_radius": 14,
-    "anchor": "center",
-    "x_margin": 10,
-    "y_margin": 0,
-    "monitor_positions": {}
+    "border_radius": 16,
+    "opacity": 0.9,
+    "anchor": "top",
+    "x_margin": 30,
+    "y_margin": 140,
+    "monitor_positions": {
+      "HDMI-A-1": {
+        "anchor": "top",
+        "x_margin": 0,
+        "y_margin": 250
+      }
+    },
+    "settings_search": true
   },
   "appearance": {
     "height": 30,
@@ -143,9 +151,9 @@
   "dock": {
     "enabled": true,
     "monitor": "all",
-    "icon_size": 36,
+    "icon_size": 42,
     "autohide": true,
-    "reveal_delay": 0.3,
+    "reveal_delay": 0.2,
     "hide_delay": 1.0,
     "reveal_zone": 4,
     "opacity": 0.88,

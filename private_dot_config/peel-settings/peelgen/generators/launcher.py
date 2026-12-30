@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 
-from ..common import rgba_css
+from ..common import rgb_components, rgba_css
 
 CONFIG_FILE = "config.json"
 STYLE_FILE = "style.css"
@@ -28,6 +28,12 @@ def _parse_font(value: str) -> tuple[str, str]:
 
 def _css_string(value: str) -> str:
     return str(value).replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _opacity_css(value: str, alpha: float) -> str:
+    """Format a two-decimal launcher opacity without rounding away detail."""
+    formatted = f"{alpha:.2f}".rstrip("0").rstrip(".")
+    return f"rgba({rgb_components(value)}, {formatted})"
 
 
 def launcher_config(settings: dict) -> str:
@@ -73,7 +79,7 @@ def launcher_style(settings: dict) -> str:
         "}",
         "",
         ".peel-launcher-panel {",
-        f"  background-color: {rgba_css(colors['background'], opacity)};",
+        f"  background-color: {_opacity_css(colors['background'], opacity)};",
         f"  color: {colors['fg']};",
         border,
         f"  border-radius: {radius}px;",

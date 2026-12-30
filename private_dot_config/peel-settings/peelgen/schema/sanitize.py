@@ -539,6 +539,11 @@ def sanitize(settings: dict) -> dict:
         "x_margin": x_margin,
         "y_margin": y_margin,
         "monitor_positions": monitor_positions,
+        "settings_search": bool(
+            raw_launcher.get(
+                "settings_search", DEFAULT_LAUNCHER["settings_search"]
+            )
+        ),
     }
 
     raw = settings.get("appearance") or {}

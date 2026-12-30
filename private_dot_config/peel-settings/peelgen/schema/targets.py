@@ -30,6 +30,9 @@ class TargetDirs:
     kvantum: Path = field(default_factory=lambda: Path.home() / ".config/Kvantum")
     gtklock: Path = field(default_factory=lambda: Path.home() / ".config/gtklock")
     themes: Path = field(default_factory=lambda: Path.home() / ".local/share/themes")
+    applications: Path = field(
+        default_factory=lambda: Path.home() / ".local/share/applications"
+    )
     gtk3: Path = field(default_factory=lambda: Path.home() / ".config/gtk-3.0")
     gtk4: Path = field(default_factory=lambda: Path.home() / ".config/gtk-4.0")
     systemd_user: Path = field(

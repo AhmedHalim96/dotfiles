@@ -31,7 +31,12 @@ def run_bootstrap(options, *args, **kwargs):
     return impl(options, *args, **kwargs)
 
 
-def _settings_argv(settings: str | None, sync_wallpaper: bool = False) -> list[str]:
+def _settings_argv(
+    settings: str | None,
+    sync_wallpaper: bool = False,
+    page: str | None = None,
+    subtab: str | None = None,
+) -> list[str]:
     argv = [
         str(Path(os.environ.get("PEEL_SETTINGS_SCRIPT", SETTINGS_SCRIPT)))
     ]
@@ -39,6 +44,10 @@ def _settings_argv(settings: str | None, sync_wallpaper: bool = False) -> list[s
         argv.extend(["--settings", settings])
     if sync_wallpaper:
         argv.append("--sync-wallpaper")
+    if page:
+        argv.extend(["--page", page])
+    if subtab:
+        argv.extend(["--subtab", subtab])
     return argv
 
 
@@ -53,8 +62,13 @@ def _system_python() -> str:
     return shutil.which("python3") or sys.executable
 
 
-def _run_settings(settings: str | None, sync_wallpaper: bool = False) -> int:
-    argv = _settings_argv(settings, sync_wallpaper)
+def _run_settings(
+    settings: str | None,
+    sync_wallpaper: bool = False,
+    page: str | None = None,
+    subtab: str | None = None,
+) -> int:
+    argv = _settings_argv(settings, sync_wallpaper, page, subtab)
     script = Path(argv[0])
     if not script.is_file():
         print(
@@ -125,6 +139,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--sync-wallpaper",
         action="store_true",
         help="derive the palette from the current Variety wallpaper and exit",
+    )
+    settings_parser.add_argument(
+        "--page",
+        default=None,
+        help="open a Settings page directly (for example packages)",
+    )
+    settings_parser.add_argument(
+        "--subtab",
+        default=None,
+        help="open a subtab within --page (for example manage)",
     )
 
     # `peel wallpaper`
@@ -430,7 +454,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(raw_argv)
 
     if args.command in ("settings", "ui"):
-        return _run_settings(args.settings, args.sync_wallpaper)
+        return _run_settings(
+            args.settings,
+            args.sync_wallpaper,
+            page=args.page,
+            subtab=args.subtab,
+        )
     if args.command == "wallpaper":
         return _run_settings(args.settings, True)
     if args.command == "generate":

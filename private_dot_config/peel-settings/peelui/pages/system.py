@@ -1,4 +1,4 @@
-"""System tab: read-only health checks with allowlisted fixes."""
+"""System page: health checks, lock screen, login screen and boot menu."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 from peelgen import health  # noqa: E402
+
+from ..integrations import system_sync_installed, system_sync_status
 
 
 _STATUS_ICONS = {
@@ -38,11 +40,135 @@ class SystemPageMixin:
         self.system_groups_box = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=18
         )
-        page = self.make_page(
-            [self.build_system_banner_group(), self.system_groups_box]
+        page = self.make_tabbed_page(
+            "system",
+            [
+                (
+                    "status",
+                    "Status",
+                    [self.build_system_banner_group(), self.system_groups_box],
+                ),
+                ("lock", "Lock screen", [self.build_gtklock_group()]),
+                ("login", "Login screen", [self.build_sddm_group()]),
+                ("boot", "Boot menu", [self.build_limine_group()]),
+            ],
         )
         GLib.idle_add(self._start_initial_system_check)
         return page
+
+    def build_gtklock_group(self):
+        group = Adw.PreferencesGroup(
+            title="gtklock",
+            description=(
+                "Lock screen colours and the current wallpaper. "
+                "SUPER+ALT+L locks directly; the logind bridge makes the "
+                "Eww lock button and loginctl lock-session work too."
+            ),
+        )
+        self.gtklock_switch = Adw.SwitchRow(
+            title="Use Peel lock screen",
+            subtitle="Writes config.ini, style.css and the peel-lock user service",
+        )
+        self.gtklock_switch.connect(
+            "notify::active", lambda *_: self.mark_dirty("apps")
+        )
+        group.add(self.gtklock_switch)
+
+        keybind = Adw.ActionRow(
+            title="Keyboard shortcut",
+            subtitle="SUPER+ALT+L is generated into the Mango fragment",
+        )
+        group.add(keybind)
+
+        bridge = Adw.ActionRow(
+            title="Logind bridge",
+            subtitle="~/.config/systemd/user/peel-lock.service",
+        )
+        group.add(bridge)
+        return group
+
+    def build_sddm_group(self):
+        group = Adw.PreferencesGroup(
+            title="SDDM",
+            description=(
+                "A Peel copy of the Astronaut greeter. It is staged for the "
+                "root sync helper and applied at the next logout or reboot; "
+                "the active session and SDDM are never restarted."
+            ),
+        )
+        self.sddm_switch = Adw.SwitchRow(
+            title="Use Peel Astronaut theme",
+            subtitle="Palette and wallpaper in /usr/share/sddm/themes/peel-astronaut",
+        )
+        self.sddm_switch.connect("notify::active", lambda *_: self.mark_dirty("apps"))
+        group.add(self.sddm_switch)
+
+        row = Adw.ActionRow(title="Theme sync")
+        self.sddm_status_label = Gtk.Label(label="", xalign=1)
+        self.sddm_status_label.add_css_class("dim-label")
+        row.add_suffix(self.sddm_status_label)
+        group.add(row)
+        return group
+
+    def build_limine_group(self):
+        group = Adw.PreferencesGroup(
+            title="Limine",
+            description=(
+                "Boot menu colours and wallpaper. The root sync helper "
+                "updates /boot/EFI/limine without touching boot entries; "
+                "changes appear at the next reboot."
+            ),
+        )
+        self.limine_switch = Adw.SwitchRow(
+            title="Match Limine to the palette",
+            subtitle="Copies a 1920x1080 wallpaper and updates only palette keys",
+        )
+        self.limine_switch.connect(
+            "notify::active", lambda *_: self.mark_dirty("apps")
+        )
+        group.add(self.limine_switch)
+
+        row = Adw.ActionRow(title="Boot menu sync")
+        self.limine_status_label = Gtk.Label(label="", xalign=1)
+        self.limine_status_label.add_css_class("dim-label")
+        row.add_suffix(self.limine_status_label)
+        group.add(row)
+        return group
+
+    # ---- Populate / Collect -----------------------------------------
+
+    def populate_system(self, settings: dict):
+        gtklock = settings["apps"]["gtklock"]
+        self.gtklock_switch.set_active(bool(gtklock.get("enabled", True)))
+        sddm = settings["apps"]["sddm"]
+        self.sddm_switch.set_active(bool(sddm.get("enabled", True)))
+        limine = settings["apps"]["limine"]
+        self.limine_switch.set_active(bool(limine.get("enabled", True)))
+
+        installed = system_sync_installed()
+        status = system_sync_status()
+        revision = status.get("revision")
+        failed = bool(status.get("errors"))
+        if installed:
+            detail = f"root helper ready · rev {revision}" if revision else "root helper ready"
+            if failed:
+                detail += " · last run failed"
+        else:
+            detail = "one-time sudo setup required"
+        for label in (self.sddm_status_label, self.limine_status_label):
+            label.set_text(detail)
+            label.set_tooltip_text(
+                "See the system sync instructions in README.md"
+                if not installed
+                else "Last applied revision: " + str(revision or "unknown")
+            )
+
+    def collect_system(self, data: dict):
+        apps = dict(data.get("apps") or {})
+        apps["gtklock"] = {"enabled": self.gtklock_switch.get_active()}
+        apps["sddm"] = {"enabled": self.sddm_switch.get_active()}
+        apps["limine"] = {"enabled": self.limine_switch.get_active()}
+        data["apps"] = apps
 
     def build_system_banner_group(self):
         group = Adw.PreferencesGroup()

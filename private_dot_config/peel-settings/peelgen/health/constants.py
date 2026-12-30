@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from ..settings_pages import SETTINGS_PAGES
+
 CATEGORY_ORDER = (
     "runtime",
     "config",
@@ -110,5 +112,11 @@ _OUTPUT_LABELS = {
     "zed_theme": "Zed theme",
     "starship": "Starship prompt",
 }
+_OUTPUT_LABELS.update(
+    {
+        f"settings_page_{page.key}": f"{page.title} search entry"
+        for page in SETTINGS_PAGES
+    }
+)
 
 _REVISION_RE = re.compile(r"(\(defvar eww_config_revision )\d+(\))")

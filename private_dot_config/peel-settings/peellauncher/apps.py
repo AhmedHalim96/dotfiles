@@ -60,6 +60,9 @@ class AppEntry:
     actions: tuple[DesktopAction, ...] = ()
     action_id: str | None = None
     extra_terms: tuple[str, ...] = field(default_factory=tuple)
+    # Search-only entries (e.g. generated Settings pages) stay out of the
+    # empty-query application list but are matched as soon as the user types.
+    search_only: bool = False
     # Direct commands are used for PATH executables and typed shell commands.
     command: tuple[str, ...] = ()
 
@@ -233,6 +236,7 @@ def parse_desktop_file(
         keywords=keywords,
         categories=_split_list(raw.get("Categories", "")),
         actions=tuple(actions),
+        search_only=raw.get("X-Peel-Search-Only", "").lower() == "true",
     )
 
 
@@ -304,6 +308,7 @@ def expand_desktop_actions(entries: list[AppEntry]) -> list[AppEntry]:
                     categories=entry.categories,
                     actions=entry.actions,
                     action_id=action.action_id,
+                    search_only=entry.search_only,
                 )
             )
     return expanded

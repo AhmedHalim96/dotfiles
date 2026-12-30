@@ -40,6 +40,7 @@ generated fragments for every part of the desktop:
 ~/.floorp/<profile>/chrome/peel-pages.css
 ~/.floorp/<profile>/extensions/peel-page-theme@peel.local.xpi
 ~/.local/share/themes/Peel-Dark/
+~/.local/share/applications/peel-settings-page-*.desktop
 ~/.config/gtk-4.0/peel-gtk.css
 ```
 
@@ -59,6 +60,7 @@ after startup and applies `colors/peel.lua`.
 
 ```sh
 peel settings          # open the GTK app (alias: peel ui)
+peel settings --page packages --subtab manage  # deep-link to a Settings page
 peel-settings          # same app via the launcher/desktop entry point
 peel generate          # regenerate all fragments from settings.json
 peel wallpaper         # recolour from the current Variety wallpaper
@@ -72,6 +74,17 @@ peel bootstrap         # install packages, dotfiles, Peel, services and shell se
 
 It also appears in the application menu as **Peel Settings**.
 `eww-settings` remains available as a transitional alias.
+
+Each Settings page also gets a generated searchable desktop entry
+(`~/.local/share/applications/peel-settings-page-<page>.desktop`) with
+keywords for its subtabs and related terms. Searching for `packages` (or
+`lock screen`, `screenshot`, `wallpaper`, …) in the launcher surfaces the
+matching page and opens Settings directly on it via
+`peel-settings --page <page> [--subtab <subtab>]`. The native launcher treats
+these entries as search-only, so they do not clutter the empty-query app list;
+fuzzel indexes the same desktop entries. The **Launcher** page has a
+**Search Peel Settings pages** switch (`launcher.settings_search`, enabled by
+default) that disables the entries and removes the generated files on Apply.
 
 `peel` is the CLI interface for this project. It also exposes the desktop
 command modules using the configuration generated from the **Commands** page:
@@ -234,11 +247,14 @@ existing commands and imports working. The implementation is split by concern:
   layouts and layout validation helpers.
 - `peelgen/schema/` — defaults (`defaults.py`), target directories and Floorp
   resolution (`targets.py`) and the settings sanitizer (`sanitize.py`).
+- `peelgen/settings_pages.py` — shared Settings page catalog (titles, icons,
+  categories, subtab names and search keywords) used by the window sidebar,
+  `peel-settings --page` validation and generated launcher entries.
 - `peelgen/generators/` — one module per generated target (`eww`, `mango`,
   `kitty`, `fuzzel`, `strata`, `yazi`, `neovim`, `zed`, `starship`, `floorp`,
   `copyq`,
   `swaync`, `gtklock`, `gtk`, `sddm`, `limine`, `dock`, `launcher`, `commands`,
-  `bar_gtk`, `notify`), plus `floorp_ext` for packaging and registering the local
+  `settings_search`, `bar_gtk`, `notify`), plus `floorp_ext` for packaging and registering the local
   page-theme extension. `bar_gtk/` is a package split into `config.py`,
   `style.py`, `popup/` sections and `service.py`; `notify.py` generates the
   `peel-notify.service` and `peel-notify-ui.service` units.
@@ -329,8 +345,17 @@ existing commands and imports working. The implementation is split by concern:
 - `peelui/droidcam.py` — GTK-free DroidCam helpers for reading the DroidCam
   GUI config, detecting v4l2loopback devices and stream buffers, building
   `droidcam-cli`/ffmpeg/mpv commands and computing camera recording paths.
-- `peelui/pages/` — one mixin per page (`bar`, `mango`, `displays`, `apps`,
-  `commands`, `droidcam`, `dock`, `wallpaper`, `system`) with its `build_*`,
+- `peelui/packages.py` — GTK-free package helpers for pacman/AUR cache sizes,
+  orphan discovery, package search, available updates, IgnorePkg pinning,
+  paccache/pacman/systemd command construction, the existing
+  `paccache-download` service mode/status, update-reminder preferences/units,
+  reusable sudo/pkexec privileged execution and safe cache directory cleanup.
+- `peel/update_reminder.py` — user-timer entry point that checks `pacman -Qu`
+  and sends an update-reminder desktop notification while reminders are
+  enabled.
+- `peelui/pages/` — one mixin per page (`appearance`, `bar`, `mango`,
+  `displays`, `apps`, `commands`, `droidcam`, `dock`, `wallpaper`,
+  `notifications`, `system`, `packages`, `launcher`) with its `build_*`,
   `populate_*` and `collect_*` methods.
 - `peelui/assets/hicolor/` — the Peel Settings application icon in standard
   freedesktop sizes; `peelui/common.py` exposes it to GTK and `install.sh` /
@@ -343,18 +368,31 @@ existing commands and imports working. The implementation is split by concern:
 
 ## Pages
 
-The app uses a GNOME Settings-style vertical sidebar. On narrow windows it
-collapses into a page list with back navigation, while the Apply and Reset
-buttons stay in the page header. Pages with several modules expand their
-subtab list vertically under the active main tab in the sidebar (Bar:
-General/Style/Layout; Mango: Layout/Colors/Effects; Apps:
-Terminal/Editors/Desktop/Theming/System; Commands:
+The app uses a GNOME Settings-style vertical sidebar grouped into sections.
+On narrow windows it collapses into a page list with back navigation, while
+the Apply and Reset buttons stay in the page header. Pages with several
+modules expand their subtab list vertically under the active main tab in the
+sidebar (Bar: General/Appearance/Layout; Mango: Layout/Colors/Effects; Apps:
+Terminal/Editors/Desktop/Browser; Commands:
 Screenshot/Notifications/Recording/Tools; Dock: Behaviour/Appearance/Items;
-Wallpaper: Wallpaper/Colors), and remember the last subtab when you return to
-a main tab. The top-level Notifications page selects the notification backend
-and edits SwayNC geometry and theme settings.
+Wallpaper: Wallpaper/Extraction; System:
+Status/Lock screen/Login screen/Boot menu), and remember the last subtab when
+you return to a main tab. The Notifications page selects the notification
+backend and edits SwayNC geometry and theme settings.
 
-- **Bar** — presets, base colors, accent colors, bar geometry (height, margins,
+Sidebar sections:
+- **Appearance** — Wallpaper, Palette & theme, GTK & Qt.
+- **Desktop** — Bar, Dock, Launcher, Notifications, Mango, Displays.
+- **Apps & Tools** — App themes, DroidCam, Commands.
+- **System** — System health, lock screen, login screen and boot menu, plus
+  Packages for maintenance, package search/install/pin/uninstall,
+  auto-update management and update reminders.
+
+- **Palette & theme** — presets applied to every app, base surface/border
+  colors and accent colors for icons and status badges.
+- **GTK & Qt** — GTK theme generation/picker, icon theme, font and dark-mode
+  preference, and the Kvantum Peel Qt theme switch.
+- **Bar** — bar geometry (height, margins,
   padding, opacity, radius scale, font scale, border), and a per-monitor
   ordered layout editor with Left, Centre and Right columns. Modules can be
   dragged between or within columns, added from the catalogue, removed, copied
@@ -408,18 +446,68 @@ and edits SwayNC geometry and theme settings.
   through `peelbar/notifications/bridge.py`. SwayNC position, panel and
   notification size, timeout, opacity, corner radius and the Peel theme switch
   are grouped on the same page.
-- **Apps** — kitty background opacity, font family and size; the Starship
-  prompt switch; the Yazi theme switch; the Neovim/LazyVim colorscheme switch
-  with transparent-background control; the Zed theme switch; the CopyQ theme
-  switch with its accent choice; the Strata Peel theme switch; the GTK
-  “Use generated Peel theme”
-  switch, theme picker (locked to Peel-Dark while generation is on), icon
-  theme, font and dark-mode preference; the Kvantum “Use generated Peel Qt
-  theme” switch; the gtklock switch and logind bridge; the SDDM Astronaut theme
-  switch; the Limine palette and wallpaper switch; and the Floorp chrome
-  and page palette switches with their accent choice and ignored-sites list.
-- **Launcher** — the backend switch (**Peel native** or **fuzzel**), placement
-  and both launchers' styling in one dedicated page. Placement covers the
+- **App themes** — kitty background opacity, font family and size; the
+  Starship prompt switch; the Yazi theme switch; the Neovim/LazyVim
+  colorscheme switch with transparent-background control; the Zed theme
+  switch; the CopyQ theme switch with its accent choice; the Strata Peel theme
+  switch; and the Floorp chrome and page palette switches with their accent
+  choice and ignored-sites list.
+- **System** — health checks with allowlisted fixes, plus the gtklock lock
+  screen switch and logind bridge, the SDDM Astronaut login theme, and the
+  Limine boot menu palette/wallpaper switches.
+- **Packages** — split into three nested tabs:
+  - **Maintenance** — read-only status for the pacman cache, orphaned
+    packages, available updates, pinned packages and yay/paru caches with
+    **Recheck**. **Clean old cached versions** runs `paccache -r -k N` while
+    retaining 1, 2 or 3 newest versions per package; **Remove uninstalled
+    packages** runs `paccache -r -u -k 0`; **Remove…** on the orphan expander
+    runs `pacman -Rns --noconfirm` for the listed dependencies; and **Clear…**
+    empties existing `~/.cache/yay` or `~/.cache/paru` directories.
+  - **Manage packages** — a Synaptic-like table of the full package catalog
+    (official repositories from `pacman -Ss` plus installed foreign/local
+    packages from `pacman -Qm`) with columns for package, installed and
+    available versions, repository, status and description. The search field
+    filters by name, repository or description, and the status dropdown
+    filters by **All packages**, **Installed**, **Not installed**, **Pinned**,
+    **Updates available** or **Foreign / local**. Click column headers to sort,
+    and multi-select rows in the table. Right-click the selection (or use the
+    **Actions** menu) to **Install selected** with `pacman -S --needed
+    --noconfirm`, **Uninstall selected** with `pacman -Rns --noconfirm`,
+    **Pin selected** or **Unpin selected**. Batch actions send all eligible
+    selected packages in one `pacman` or `IgnorePkg` update; pinning
+    adds/removes packages in `IgnorePkg` in `/etc/pacman.conf` so upgrades
+    skip their installed version. The footer shows the selected package
+    details or a summary of the selection.
+  - **Updates** — manages the system's existing `paccache-download.service`
+    and `paccache-download.timer` instead of creating a duplicate timer. It
+    reports the current mode, timer state, last and next run; can enable or
+    disable the timer; can run the service immediately; switches between
+    download-only (`pacman -Syuw --noconfirm`, the existing service command)
+    and download-and-install (`pacman -Syu --noconfirm`, via a Peel drop-in at
+    `/etc/systemd/system/paccache-download.service.d/peel-auto-update.conf`);
+    and lists pending updates from `pacman -Qu` with **Install…** running
+    `pacman -Su --noconfirm`. **Update reminders** can be enabled with an
+    interval (6h/12h/24h/3 days) using `~/.config/peel/packages.json` and a
+    Peel user timer (`peel-update-reminder.timer`) that sends a desktop
+    notification when updates are pending; **Notify now** sends a reminder
+    immediately.
+  Root package operations show a confirmation dialog first, then refresh the
+  status and report the result in a toast. When `sudo` and a graphical askpass
+  tool (`zenity` or `yad`) are available, the first privileged action — or the
+  **Authenticate** button on the **Administrator session** row — prompts once
+  through a GTK password dialog and establishes sudo's temporary credential
+  cache. Later privileged actions reuse that cached sudo timestamp instead of
+  prompting again until sudo's timeout expires. If sudo or askpass is
+  unavailable, Peel Settings falls back to `pkexec` for polkit authentication.
+  Long-running actions (installing/uninstalling packages, updating, running
+  the scheduled update service, cache/orphan cleanup, pinning and reminder
+  tests) also open a progress dialog with a spinner, elapsed time and live
+  command output; when the action finishes the dialog shows the final result
+  and a **Close** button. Packages actions run immediately and do not modify
+  `settings.json`, so Apply/Reset stay hidden on this page.
+- **Launcher** — the backend switch (**Peel native** or **fuzzel**), the
+  **Search Peel Settings pages** toggle, placement and both launchers'
+  styling in one dedicated page. Placement covers the
   native launcher's anchor (top/center/bottom and left/center/right variants),
   horizontal and vertical margins (for example the distance from the top
   edge), and per-monitor overrides keyed by monitor connector so each display
@@ -548,7 +636,9 @@ only print or copy a command. Dotfiles checks report the chezmoi source tree,
   are reopened, and the loaded revision is verified before the apply succeeds.
   With `bar.runtime` set to `gtk`, `~/.config/peel-bar/config.json` and
   `style.css` are rewritten, `peel-bar.service` is restarted and its ready
-  marker is verified. The running bar is stopped before writing generated
+  marker is verified. When the bar content and runtime did not change and the
+  active bar is running, Apply leaves the bar files and service alone. When a
+  bar restart is needed, the running bar is stopped before writing generated
   fragments so eww never hot-reloads them in place.
 - **Commands** — `~/.config/peel/config.toml` is regenerated from the shared
   `settings.json` and validated as TOML before anything is applied. The
@@ -604,6 +694,13 @@ only print or copy a command. Dotfiles checks report the chezmoi source tree,
   `config.json` as `anchor`, `x_margin`, `y_margin` and `monitor_positions`
   (keyed by connector such as `eDP-1` or `HDMI-A-1`). Styling and placement
   changes use the same generated files and no daemon needs restarting.
+  Settings-page search entries (`peel-settings-page-*.desktop`) are generated
+  alongside the launcher config; typing a page or setting keyword such as
+  `packages`, `lock screen` or `screenshot` runs `peel-settings --page …`,
+  which forwards to an already-running Settings window and switches to that
+  page/subtab. Disabling `launcher.settings_search` removes only Peel-generated
+  entries and leaves hand-written desktop files and the base Peel Settings
+  launcher entry untouched.
 - **kitty / fuzzel** — the generated fragment is included last, so it wins over
   the hand-written theme. kitty reloads itself; fuzzel picks it up on next
   launch. kitty's ANSI colours are contrast-checked against the background and
@@ -825,9 +922,15 @@ journalctl --user -u eww-bar.service
 The GUI Apply and the wallpaper sync share a lock, so two applies can never
 restart the bar at the same time. eww hot-reloads config files as soon as they
 are written, and that in-place reload is what used to crash while rebuilding the
-systray, so Peel stops `eww-bar.service` first, writes the generated files, and
-then starts it again. If generation or the isolated compile check fails, the
-backup is restored and the old bar is started instead.
+systray, so when the bar itself changes Peel stops `eww-bar.service` first,
+writes the generated files, and then starts it again. Applies that only touch
+non-bar settings (launcher, dock, commands, notification daemon, apps, and so
+on) leave the running bar untouched: the eww revision and the generated bar
+files are preserved because their rendered content did not change, and
+unchanged generated files are not rewritten. A runtime switch, a missing or
+drifted bar config, or a stopped bar still goes through the full stop/start
+cycle. If generation or the isolated compile check fails, the backup is
+restored and the old bar is started instead.
 
 ## Bar runtime switch (experimental)
 
@@ -835,7 +938,8 @@ The **Bar runtime** dropdown at the top of the Bar page switches between the
 stable eww bar (`"bar": {"runtime": "eww"}`, default) and the experimental
 native GTK4 bar (`"bar": {"runtime": "gtk"}`). This is additive: eww's
 configuration, generator and `eww-bar.service` remain in place, and all eww
-outputs are still generated on every Apply. The GTK bar owns only new paths:
+outputs are still rendered alongside the GTK outputs so switching runtimes does
+not depend on regenerating the other backend. The GTK bar owns only new paths:
 
 - `~/.config/peel-bar/config.json` and `style.css`
 - `~/.config/systemd/user/peel-bar.service` (`Conflicts=eww-bar.service`)

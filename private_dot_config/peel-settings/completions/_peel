@@ -34,7 +34,9 @@ _peel() {
                 settings|ui)
                     _arguments \
                         '--settings[Path to settings.json]:file:_files' \
-                        '--sync-wallpaper[Derive the palette from the wallpaper and exit]'
+                        '--sync-wallpaper[Derive the palette from the wallpaper and exit]' \
+                        '--page[Open a Settings page directly]:page:(wallpaper theme interface bar dock launcher notifications mango displays apps droidcam commands system packages)' \
+                        '--subtab[Open a subtab within --page]:subtab:'
                     ;;
                 wallpaper)
                     _arguments \

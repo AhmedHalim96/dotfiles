@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import tempfile
 import unittest
@@ -130,6 +131,78 @@ class BarRuntimeTests(unittest.TestCase):
         again = health.apply_fix("fix_services", env.settings_path, home=env.home)
         self.assertTrue(again.ok, again.message)
         self.assertEqual(again.changed, [])
+
+    def test_bar_render_change_detection_ignores_non_bar_settings(self) -> None:
+        base = minimal_settings()
+        self.assertFalse(bar_runtime.bar_render_changed(base, base))
+
+        launcher = copy.deepcopy(base)
+        launcher["launcher"]["width"] += 20
+        self.assertFalse(bar_runtime.bar_render_changed(base, launcher))
+
+        colors = copy.deepcopy(base)
+        colors["colors"]["primary"] = "#112233"
+        self.assertTrue(bar_runtime.bar_render_changed(base, colors))
+
+        eww_notifications = copy.deepcopy(base)
+        eww_notifications["notifications"]["backend"] = "swaync"
+        self.assertFalse(
+            bar_runtime.bar_render_changed(base, eww_notifications)
+        )
+
+        gtk_base = copy.deepcopy(base)
+        gtk_base["bar"] = {"runtime": "gtk"}
+        gtk_notifications = copy.deepcopy(gtk_base)
+        gtk_notifications["notifications"]["backend"] = "swaync"
+        self.assertTrue(
+            bar_runtime.bar_render_changed(gtk_base, gtk_notifications)
+        )
+        self.assertTrue(bar_runtime.bar_render_changed(base, gtk_base))
+
+    def test_generate_skips_unchanged_bar_outputs_and_preserves_revision(self) -> None:
+        env = self._env()
+        env.make_healthy()
+        dirs = env.target_dirs()
+        settings = env.load_settings()
+        paths = outputs_mod.generated_paths(dirs)
+        bar_keys = ("eww_tokens", "eww_settings", "eww_windows")
+        before = {
+            key: (paths[key].stat().st_mtime_ns, paths[key].read_text(encoding="utf-8"))
+            for key in bar_keys
+        }
+        launcher = copy.deepcopy(settings)
+        launcher["launcher"]["width"] += 20
+        written, _ = outputs_mod.generate(
+            launcher,
+            dirs,
+            revision=123456789,
+            install_hooks_too=False,
+            preserve_bar_revision=True,
+        )
+        self.assertIn(paths["launcher_config"], written)
+        for key in bar_keys:
+            self.assertNotIn(paths[key], written)
+            after = (
+                paths[key].stat().st_mtime_ns,
+                paths[key].read_text(encoding="utf-8"),
+            )
+            self.assertEqual(before[key], after, key)
+
+        colors = copy.deepcopy(settings)
+        colors["colors"]["primary"] = "#112233"
+        written, _ = outputs_mod.generate(
+            colors,
+            dirs,
+            revision=987654321,
+            install_hooks_too=False,
+            preserve_bar_revision=True,
+        )
+        self.assertIn(paths["eww_tokens"], written)
+        self.assertIn(paths["eww_settings"], written)
+        self.assertIn(
+            "(defvar eww_config_revision 987654321)",
+            paths["eww_settings"].read_text(encoding="utf-8"),
+        )
 
     def test_eww_tool_is_only_required_in_eww_runtime(self) -> None:
         env = self._env()

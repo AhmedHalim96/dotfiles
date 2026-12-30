@@ -1177,6 +1177,12 @@ class LauncherApplication(Gio.Application):
             self.results = dmenu.rank_entries(self.dmenu_entries, query)[:200]
         else:
             entries = getattr(self, "_entries", [])
+            if not query:
+                # Settings pages are search-only: keep them out of the initial
+                # all-applications list, like a desktop search provider.
+                entries = [
+                    entry for entry in entries if not entry.search_only
+                ]
             initial_count = len(entries)
             ranked = apps.rank_entries(
                 entries,

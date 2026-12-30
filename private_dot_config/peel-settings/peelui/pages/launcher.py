@@ -91,6 +91,18 @@ class LauncherPageMixin:
         self.launcher_backend_row.add_suffix(self.launcher_backend_dropdown)
         group.add(self.launcher_backend_row)
 
+        self.launcher_settings_search_row = Adw.SwitchRow(
+            title="Search Peel Settings pages",
+            subtitle=(
+                "Show Peel Settings pages in launcher search results and "
+                "open them directly, like Windows Settings search"
+            ),
+        )
+        self.launcher_settings_search_row.connect(
+            "notify::active", lambda *_: self.mark_dirty("launcher")
+        )
+        group.add(self.launcher_settings_search_row)
+
         for key, title, subtitle in (
             ("font", "Font", "GTK CSS font, e.g. FiraCode Nerd Font:size=11"),
             ("icon_theme", "Icon theme", "Icon theme name for application icons"),
@@ -145,7 +157,7 @@ class LauncherPageMixin:
             launcher.get("opacity", 0.96) * 100,
             10,
             100,
-            5,
+            1,
             0,
             lambda: self.mark_dirty("launcher"),
             "%",
@@ -446,6 +458,9 @@ class LauncherPageMixin:
             self.launcher_backend_dropdown.set_selected(
                 0 if backend == "peel" else 1
             )
+            self.launcher_settings_search_row.set_active(
+                bool(launcher.get("settings_search", True))
+            )
             if self.launcher_backend_row is not None:
                 self.launcher_backend_row.set_subtitle(
                     "Peel native launcher — GTK4 layer shell"
@@ -531,6 +546,9 @@ class LauncherPageMixin:
                 "peel"
                 if self.launcher_backend_dropdown.get_selected() == 0
                 else "fuzzel"
+            ),
+            "settings_search": bool(
+                self.launcher_settings_search_row.get_active()
             ),
             "font": self.launcher_text_rows["font"].get_text_value(),
             "icon_theme": self.launcher_text_rows[

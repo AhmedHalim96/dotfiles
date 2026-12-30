@@ -1,4 +1,4 @@
-"""Bar tab: presets, base colours, appearance and per-monitor layouts."""
+"""Bar page: runtime, appearance and per-monitor layouts."""
 
 from __future__ import annotations
 
@@ -19,8 +19,7 @@ from peelgen.modules import (  # noqa: E402
     default_layout,
 )
 
-from ..common import COLOR_ROWS, EXTRA_COLOR_ROWS
-from ..widgets import ColorRow, NumberRow
+from ..widgets import NumberRow
 
 
 class BarPageMixin:
@@ -31,19 +30,12 @@ class BarPageMixin:
                 (
                     "general",
                     "General",
-                    [
-                        self.build_bar_runtime_group(),
-                        self.build_presets_group(),
-                    ],
+                    [self.build_bar_runtime_group()],
                 ),
                 (
-                    "style",
-                    "Style",
-                    [
-                        self.build_colors_group(),
-                        self.build_extra_colors_group(),
-                        self.build_appearance_group(),
-                    ],
+                    "appearance",
+                    "Appearance",
+                    [self.build_appearance_group()],
                 ),
                 ("layout", "Layout", [self.build_bar_layout_group()]),
             ]
@@ -86,55 +78,6 @@ class BarPageMixin:
                 if runtime == "gtk"
                 else "eww (stable) — the existing bar remains the default"
             )
-
-    def build_presets_group(self):
-        group = Adw.PreferencesGroup(
-            title="Presets",
-            description="Selecting a preset applies it to every app.",
-        )
-        row = Adw.ActionRow(title="Palette", subtitle="Midnight is your current look")
-        names = ["Choose a preset…"] + [
-            preset.get("name", "Preset") for preset in self.presets
-        ]
-        self.preset_dropdown = Gtk.DropDown.new_from_strings(names)
-        self.preset_dropdown.set_valign(Gtk.Align.CENTER)
-        self.preset_dropdown.connect("notify::selected", self.on_preset)
-        row.add_suffix(self.preset_dropdown)
-        group.add(row)
-        return group
-
-    def build_colors_group(self):
-        group = Adw.PreferencesGroup(
-            title="Base colors",
-            description="Surfaces, borders and hover states are derived from these.",
-        )
-        for key, title, subtitle in COLOR_ROWS:
-            row = ColorRow(
-                key,
-                title,
-                subtitle,
-                self.settings["colors"][key],
-                lambda: self.mark_dirty("colors"),
-            )
-            self.color_rows[key] = row
-            group.add(row)
-        return group
-
-    def build_extra_colors_group(self):
-        group = Adw.PreferencesGroup(
-            title="Accent colors", description="Icons and status badges."
-        )
-        for key, title in EXTRA_COLOR_ROWS:
-            row = ColorRow(
-                key,
-                title,
-                "",
-                self.settings["colors"][key],
-                lambda: self.mark_dirty("colors"),
-            )
-            self.color_rows[key] = row
-            group.add(row)
-        return group
 
     def build_appearance_group(self):
         group = Adw.PreferencesGroup(title="Bar appearance")
@@ -666,8 +609,6 @@ class BarPageMixin:
                 dropdown.set_selected(1 if runtime == "gtk" else 0)
             finally:
                 self._bar_runtime_guard = False
-        for key, row in self.color_rows.items():
-            row.set_hex(settings["colors"].get(key, "#000000"))
         for key, row in self.number_rows.items():
             row.set_value(settings["appearance"].get(key, 0))
         self._load_layout_state(settings)
@@ -678,7 +619,6 @@ class BarPageMixin:
             data["bar"] = {
                 "runtime": "gtk" if dropdown.get_selected() == 1 else "eww"
             }
-        data["colors"] = {key: row.get_hex() for key, row in self.color_rows.items()}
         data["appearance"] = {
             key: row.get_value() for key, row in self.number_rows.items()
         }
