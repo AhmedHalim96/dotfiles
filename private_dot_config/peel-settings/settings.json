@@ -23,7 +23,7 @@
     "backend": "gtk"
   },
   "launcher": {
-    "backend": "fuzzel",
+    "backend": "peel",
     "width": 500,
     "lines": 12,
     "font": "FiraCode Nerd Font:size=11",

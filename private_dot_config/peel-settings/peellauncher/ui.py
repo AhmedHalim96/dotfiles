@@ -61,12 +61,13 @@ row.peel-launcher-row:selected { background-color: rgba(197,14,210,0.24); }
 .peel-launcher-empty { color: #6d707b; padding: 16px 8px; }
 .peel-launcher-footer { color: #6d707b; font-size: 0.8em; padding: 8px 4px 0 4px; }
 """
-ROW_HEIGHT = 54
+ROW_HEIGHT = 50
+DMENU_ROW_HEIGHT = 33
 RESULT_BATCH_SIZE = 20
 # Space kept for the search entry, separator, footer, panel padding and
 # border. The result list is capped against the monitor's logical height so
 # fractional scaling or high `lines` values cannot push the panel off-screen.
-PANEL_CHROME_ALLOWANCE = 150
+PANEL_CHROME_ALLOWANCE = 96
 PANEL_BOTTOM_MARGIN = 16
 
 
@@ -457,16 +458,6 @@ class LauncherApplication(Gio.Application):
             - PANEL_BOTTOM_MARGIN,
         )
         row_estimate = self._row_height_estimate()
-        if configured_lines <= 0:
-            list_height = 0
-        else:
-            max_list_height = max(
-                row_estimate,
-                self._vertical_available - PANEL_CHROME_ALLOWANCE,
-            )
-            list_height = min(
-                configured_lines * row_estimate, max_list_height
-            )
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         panel.add_css_class("peel-launcher-panel")
         panel.set_size_request(width, -1)
@@ -515,7 +506,6 @@ class LauncherApplication(Gio.Application):
         self.scroller = Gtk.ScrolledWindow()
         self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.scroller.set_propagate_natural_height(True)
-        self.scroller.set_max_content_height(max(1, int(list_height)))
         self.scroller.set_overlay_scrolling(False)
         self.scroller.set_hexpand(True)
         self.scroller.add_css_class("peel-launcher-scroll")
@@ -549,6 +539,36 @@ class LauncherApplication(Gio.Application):
         self.footer_label = footer
         panel.append(footer)
 
+        chrome_height = 0
+        measured_chrome = False
+        for child in (search_row, separator, footer):
+            if not child.get_visible():
+                continue
+            _minimum, natural, _minimum_base, _natural_base = child.measure(
+                Gtk.Orientation.VERTICAL, width
+            )
+            if natural > 0:
+                measured_chrome = True
+                chrome_height += int(natural)
+        if not measured_chrome:
+            chrome_height = PANEL_CHROME_ALLOWANCE
+        if configured_lines <= 0:
+            list_height = 0
+        else:
+            available = max(
+                row_estimate, self._vertical_available - chrome_height
+            )
+            visible_lines = max(
+                1, min(configured_lines, int(available // row_estimate))
+            )
+            self._visible_lines = visible_lines
+            list_height = visible_lines * row_estimate
+        self.scroller.set_max_content_height(max(1, int(list_height)))
+        if configured_lines > 0 and list_height > 0:
+            # Reserve the fitted list area during the first frame so the
+            # window opens at its final size before rows are populated.
+            self.scroller.set_min_content_height(max(1, int(list_height)))
+
         overlay.add_overlay(panel)
 
         key = Gtk.EventControllerKey()
@@ -561,6 +581,9 @@ class LauncherApplication(Gio.Application):
         self.window = window
 
     def _on_window_mapped(self, *_args) -> None:
+        # Fit synchronously on map so the first painted frame uses the real
+        # panel chrome height, then keep an idle pass for late style updates.
+        self._fit_list_height()
         GLib.idle_add(self._fit_list_height)
 
     def _icon_size(self) -> int:
@@ -575,9 +598,21 @@ class LauncherApplication(Gio.Application):
         return value if value in ("left", "right", "hidden") else "left"
 
     def _row_height_estimate(self) -> int:
+        if self.options.mode == "dmenu":
+            has_icons = any(
+                bool(getattr(entry, "icon", ""))
+                for entry in self.dmenu_entries
+            )
+            if (
+                not has_icons
+                or self._icon_position() == "hidden"
+                or self.options.no_icons
+            ):
+                return DMENU_ROW_HEIGHT
+            return max(DMENU_ROW_HEIGHT, self._icon_size() + 14)
         if self._icon_position() == "hidden" or self.options.no_icons:
             return ROW_HEIGHT
-        return max(ROW_HEIGHT, self._icon_size() + 24)
+        return max(ROW_HEIGHT, self._icon_size() + 14)
 
     def _fit_list_height(self) -> bool:
         """Size the result list from the real row/chrome heights on this output.
@@ -598,20 +633,20 @@ class LauncherApplication(Gio.Application):
 
         row_step = 0.0
         if self.rows:
-            if len(self.rows) >= 2:
-                ok_first, first = self.rows[0].compute_bounds(listbox)
-                ok_second, second = self.rows[1].compute_bounds(listbox)
-                if ok_first and ok_second and second.origin.y > first.origin.y:
-                    row_step = float(second.origin.y - first.origin.y)
+            # Rows can differ by whether they have a subtitle, so size the
+            # list for the tallest currently loaded row. Using the first two
+            # rows could underestimate the height and cause spurious jumps
+            # when a later row has a comment/description.
+            for row in self.rows:
+                _min_height, natural, _min_base, _nat_base = (
+                    row.measure(Gtk.Orientation.VERTICAL, -1)
+                )
+                if natural > row_step:
+                    row_step = float(natural)
             if row_step <= 0:
                 _ok, bounds = self.rows[0].compute_bounds(listbox)
                 if bounds.size.height > 0:
                     row_step = float(bounds.size.height)
-            if row_step <= 0:
-                _min_height, natural, _min_base, _nat_base = (
-                    self.rows[0].measure(Gtk.Orientation.VERTICAL, -1)
-                )
-                row_step = float(max(1, natural))
         if row_step <= 0:
             row_step = float(self._row_height_estimate())
 
@@ -627,6 +662,10 @@ class LauncherApplication(Gio.Application):
         limit = max(1, int(round(visible_lines * row_step)))
         if scroller.get_max_content_height() != limit:
             scroller.set_max_content_height(limit)
+        if not self._entries_loaded:
+            # Keep the reserved height in sync with the fitted height so the
+            # panel does not jump when rows arrive.
+            scroller.set_min_content_height(limit)
         return False
 
     def _begin_load_entries(self) -> bool:
@@ -787,6 +826,7 @@ class LauncherApplication(Gio.Application):
         has_results = bool(self.results)
         list_enabled = self._configured_lines > 0
         if self.scroller is not None:
+            self.scroller.set_min_content_height(-1)
             self.scroller.set_visible(has_results and list_enabled)
         if self.empty_label is not None:
             self.empty_label.set_visible((not has_results) and list_enabled)
