@@ -39,7 +39,12 @@ from .generators.eww import (
     windows_yuck,
 )
 from .generators.floorp import floorp_css, floorp_pages_css
-from .generators.launcher import launcher_config, launcher_style
+from .generators.launcher import (
+    SERVICE_NAME as LAUNCHER_SERVICE_NAME,
+    launcher_config,
+    launcher_service,
+    launcher_style,
+)
 from .generators.floorp_ext import extension_status as floorp_extension_status
 from .generators.floorp_ext import write_extension as write_floorp_extension
 from .generators.fuzzel import fuzzel_conf
@@ -131,6 +136,7 @@ def generated_paths(dirs: TargetDirs) -> dict[str, Path]:
         "fuzzel": dirs.fuzzel / "peel-theme.ini",
         "launcher_config": dirs.launcher / "config.json",
         "launcher_style": dirs.launcher / "style.css",
+        "launcher_service": dirs.systemd_user / LAUNCHER_SERVICE_NAME,
         "strata": dirs.strata / "themes/peel.toml",
         "yazi": dirs.yazi / "theme.toml",
         "copyq": dirs.copyq / "themes/peel.ini",
@@ -209,6 +215,7 @@ def build_outputs(settings: dict, dirs: TargetDirs, revision: int) -> dict[str, 
         "fuzzel": fuzzel_conf(settings),
         "launcher_config": launcher_config(settings),
         "launcher_style": launcher_style(settings),
+        "launcher_service": launcher_service(),
         "strata": strata_theme(settings),
         "yazi": yazi_theme(settings, dirs),
         "copyq": copyq_theme(settings, dirs),

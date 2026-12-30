@@ -83,6 +83,15 @@ def _expected_units(settings: dict, dirs: TargetDirs) -> list[_ExpectedUnit]:
                 description="Bridges logind Lock to gtklock",
             )
         )
+    if ((settings.get("launcher") or {}).get("backend") or "fuzzel") == "peel":
+        units.append(
+            _ExpectedUnit(
+                name="peel-launcher.service",
+                unit_path=dirs.systemd_user / "peel-launcher.service",
+                title="Warm launcher service",
+                description="Keeps the native Peel launcher warm between invocations",
+            )
+        )
     if settings["wallpaper"]["auto_sync"]:
         units.append(
             _ExpectedUnit(
@@ -315,6 +324,7 @@ def _service_unit_check(
             "peel-bar.service",
             "peel-notify.service",
             "peel-notify-ui.service",
+            "peel-launcher.service",
         )
         fix_id = "fix_regenerate" if generated else None
         if unit.name == "peel-wallpaper.path":

@@ -248,12 +248,15 @@ existing commands and imports working. The implementation is split by concern:
   icons/images, actions, timeouts, replacement, DND, paused expiry deadlines,
   history cap and image cleanup), status snapshots and grouping/time helpers
   shared by the daemon, bar and tests.
-- `peel_launcher.py` and `peellauncher/` — native GTK4 + gtk-layer-shell
-  launcher (`apps.py` for XDG desktop-entry indexing, PATH executable
-  discovery, fuzzy ranking and launching; `options.py` for fuzzel-compatible
-  CLI/config parsing; `dmenu.py` for dmenu input/column handling; `frecency.py`
-  for launch history; `layout.py` for placement/per-monitor overrides; `ui.py`
-  for the layer-shell window).
+- `peel_launcher.py`, `peel_launcher_service.py` and `peellauncher/` — native
+  GTK4 + gtk-layer-shell launcher and its warm persistent service
+  (`apps.py` for XDG desktop-entry indexing, PATH executable discovery, fuzzy
+  ranking and launching; `options.py` for fuzzel-compatible CLI/config
+  parsing; `dmenu.py` for dmenu input/column handling; `frecency.py` for
+  launch history; `layout.py` for placement/per-monitor overrides; `icons.py`
+  for the custom icon resolver/cache; `protocol.py`, `client.py` and
+  `service.py` for the stdlib-only Unix-socket transport; `ui.py` for the
+  reusable layer-shell window).
   `peel/modules/launch_mod.py` implements the `peel launch` backend switch:
   `launcher.backend` selects `peel` (native) or `fuzzel`, forwarding every
   argument unchanged and preserving stdin/stdout. The switch is read at
@@ -262,7 +265,14 @@ existing commands and imports working. The implementation is split by concern:
   `client-actions.sh`, `screenshot`, `fuzzel-pass`, and the file watcher)
   invoke `peel launch` instead of `fuzzel` directly, so changing
   `launcher.backend` in Settings applies to every launcher entry point on the
-  next invocation without editing keybindings or scripts.
+  next invocation without editing keybindings or scripts. For the native
+  backend, the generated `peel-launcher.service` keeps the Python/GTK process,
+  hidden layer-shell window, desktop/PATH index, stylesheet and icon cache
+  warm; `peel launch` hands requests to it over
+  `$XDG_RUNTIME_DIR/peel/launcher.sock` and transparently falls back to the
+  one-shot launcher if the service is stopped, stale or fails. App-mode
+  stdin is never read and dmenu input is only requested after the handshake,
+  with captured stdin replayed on fallback.
   The native launcher implements the commonly used fuzzel interface:
   `--dmenu`/`--dmenu0`, `--index`, `--only-match`, `-R/--no-run-if-empty`,
   `--with-nth`/`--accept-nth`/`--match-nth`/`--nth-delimiter`, prompt,

@@ -5,10 +5,14 @@ from __future__ import annotations
 import io
 import json
 import os
+import socket
+import struct
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from peel import cli
@@ -162,6 +166,63 @@ class LauncherSettingsTests(unittest.TestCase):
         self.assertIn("launcher_style", expected)
 
 
+class LauncherServiceUnitTests(unittest.TestCase):
+    def test_launcher_service_unit_and_paths(self) -> None:
+        from peelgen import health, outputs
+        from peelgen.generators.launcher import (
+            SERVICE_NAME,
+            launcher_service,
+        )
+
+        self.assertEqual(SERVICE_NAME, "peel-launcher.service")
+        unit = launcher_service()
+        self.assertIn(
+            "ExecStart=/usr/bin/python3 -u "
+            "%h/.config/peel-settings/peel_launcher_service.py",
+            unit,
+        )
+        self.assertIn("WantedBy=graphical-session.target", unit)
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(
+            lambda: __import__("shutil").rmtree(root, ignore_errors=True)
+        )
+        dirs = TargetDirs(systemd_user=root / "systemd")
+        paths = outputs.generated_paths(dirs)
+        self.assertEqual(
+            paths["launcher_service"], dirs.systemd_user / SERVICE_NAME
+        )
+        expected = outputs.build_outputs(
+            minimal_settings(), dirs, revision=1
+        )
+        self.assertEqual(expected["launcher_service"], unit)
+        settings = minimal_settings()
+        settings["launcher"]["backend"] = "peel"
+        names = [
+            item.name for item in health._expected_units(settings, dirs)
+        ]
+        self.assertIn("peel-launcher.service", names)
+        settings["launcher"]["backend"] = "fuzzel"
+        names = [
+            item.name for item in health._expected_units(settings, dirs)
+        ]
+        self.assertNotIn("peel-launcher.service", names)
+
+        from peel.bootstrap.stages import system as system_stage
+
+        units_dir = root / "home/.config/systemd/user"
+        units_dir.mkdir(parents=True)
+        (units_dir / SERVICE_NAME).write_text("[Unit]\n", encoding="utf-8")
+        settings["launcher"]["backend"] = "peel"
+        ctx = SimpleNamespace(
+            home=root / "home",
+            options=SimpleNamespace(dry_run=False),
+            load_settings=lambda: settings,
+        )
+        self.assertIn(SERVICE_NAME, system_stage.desired_units(ctx))
+        settings["launcher"]["backend"] = "fuzzel"
+        self.assertNotIn(SERVICE_NAME, system_stage.desired_units(ctx))
+
+
 class LauncherBackendTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -242,6 +303,7 @@ class LauncherBackendTests(unittest.TestCase):
             {
                 "PEEL_UI_PYTHON": "/usr/bin/python3",
                 "PEEL_LAUNCHER_SCRIPT": str(script),
+                "PEEL_LAUNCHER_DISABLE_SERVICE": "1",
                 "LD_PRELOAD": "/opt/lib/libsomething.so",
             },
         ), mock.patch.object(
@@ -259,6 +321,142 @@ class LauncherBackendTests(unittest.TestCase):
             calls[0][2]["LD_PRELOAD"],
             f"/opt/lib/libsomething.so:{library}",
         )
+
+    def test_run_launch_uses_service_result_without_exec(self) -> None:
+        from peellauncher.client import ServiceResult
+
+        settings = self.root / "settings.json"
+        settings.write_text(
+            json.dumps({"launcher": {"backend": "peel"}}), encoding="utf-8"
+        )
+        outcome = ServiceResult(
+            handled=True, code=7, stdout="picked\n", stderr="warn\n"
+        )
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(
+            launch_mod, "service_enabled", return_value=True
+        ), mock.patch.object(
+            launch_mod, "_try_service", return_value=outcome
+        ) as try_service, mock.patch.object(
+            launch_mod.os, "execvpe", side_effect=AssertionError("exec")
+        ), mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            code = launch_mod.run_launch(
+                ["--dmenu", "--index"], settings_file=settings
+            )
+        self.assertEqual(code, 7)
+        self.assertEqual(out.getvalue(), "picked\n")
+        self.assertEqual(err.getvalue(), "warn\n")
+        try_service.assert_called_once_with(["--dmenu", "--index"])
+
+    def test_run_launch_replays_stdin_after_service_fallback(self) -> None:
+        from peellauncher.client import ServiceResult
+
+        settings = self.root / "settings.json"
+        settings.write_text(
+            json.dumps({"launcher": {"backend": "peel"}}), encoding="utf-8"
+        )
+        outcome = ServiceResult(
+            handled=False,
+            stdin_consumed=True,
+            stdin_data=b"alpha\nbravo\n",
+        )
+        completed = SimpleNamespace(returncode=7)
+        with mock.patch.dict(
+            os.environ, {"PEEL_LAUNCHER_NO_PRELOAD": "1"}
+        ), mock.patch.object(
+            launch_mod, "service_enabled", return_value=True
+        ), mock.patch.object(
+            launch_mod, "_try_service", return_value=outcome
+        ), mock.patch.object(
+            launch_mod.os, "execvpe", side_effect=AssertionError("exec")
+        ), mock.patch(
+            "subprocess.run", return_value=completed
+        ) as run:
+            code = launch_mod.run_launch(["--dmenu"], settings_file=settings)
+        self.assertEqual(code, 7)
+        self.assertEqual(run.call_args.kwargs["input"], b"alpha\nbravo\n")
+        self.assertIn("--dmenu", run.call_args.args[0])
+
+    def test_run_launch_falls_back_when_service_unavailable(self) -> None:
+        from peellauncher.client import ServiceResult
+
+        settings = self.root / "settings.json"
+        settings.write_text(
+            json.dumps({"launcher": {"backend": "peel"}}), encoding="utf-8"
+        )
+        script = self.root / "peel_launcher.py"
+        calls = []
+
+        def fail_exec(*args):
+            calls.append(args)
+            raise FileNotFoundError
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "PEEL_LAUNCHER_NO_PRELOAD": "1",
+                "PEEL_UI_PYTHON": "/usr/bin/python3",
+                "PEEL_LAUNCHER_SCRIPT": str(script),
+            },
+        ), mock.patch.object(
+            launch_mod, "service_enabled", return_value=True
+        ), mock.patch.object(
+            launch_mod, "_try_service", return_value=ServiceResult()
+        ), mock.patch.object(
+            launch_mod.os, "execvpe", side_effect=fail_exec
+        ):
+            code = launch_mod.run_launch(["--prompt", "x"], settings_file=settings)
+        self.assertEqual(code, 127)
+        self.assertEqual(calls[0][0], "/usr/bin/python3")
+
+    def test_run_launch_skips_service_for_backend_and_env_overrides(self) -> None:
+        settings = self.root / "settings.json"
+        script = self.root / "peel_launcher.py"
+        settings.write_text(
+            json.dumps({"launcher": {"backend": "fuzzel"}}), encoding="utf-8"
+        )
+        with mock.patch.object(
+            launch_mod, "_try_service", side_effect=AssertionError("service")
+        ), mock.patch.object(
+            launch_mod.os, "execvpe", side_effect=FileNotFoundError
+        ):
+            self.assertEqual(
+                launch_mod.run_launch([], settings_file=settings), 127
+            )
+        settings.write_text(
+            json.dumps({"launcher": {"backend": "peel"}}), encoding="utf-8"
+        )
+        for key in (
+            "PEEL_LAUNCHER_CONFIG",
+            "PEEL_LAUNCHER_STYLE",
+            "PEEL_LAUNCHER_HISTORY",
+            "PEEL_LAUNCHER_DISABLE_SERVICE",
+        ):
+            with self.subTest(key=key), mock.patch.dict(
+                os.environ, {key: "value", "PEEL_LAUNCHER_NO_PRELOAD": "1"}
+            ), mock.patch.object(
+                launch_mod, "_try_service",
+                side_effect=AssertionError("service"),
+            ), mock.patch.object(
+                launch_mod.os, "execvpe", side_effect=FileNotFoundError
+            ):
+                self.assertEqual(
+                    launch_mod.run_launch([], settings_file=settings), 127
+                )
+
+    def test_service_enabled_defaults_true_without_overrides(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertTrue(launch_mod.service_enabled())
+            for key in (
+                "PEEL_LAUNCHER_CONFIG",
+                "PEEL_LAUNCHER_STYLE",
+                "PEEL_LAUNCHER_HISTORY",
+                "PEEL_LAUNCHER_DISABLE_SERVICE",
+            ):
+                with self.subTest(key=key), mock.patch.dict(
+                    os.environ, {key: "1"}
+                ):
+                    self.assertFalse(launch_mod.service_enabled())
 
     def test_cli_forwards_all_launcher_flags(self) -> None:
         with mock.patch.object(
@@ -1409,3 +1607,378 @@ class LauncherIconsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LauncherProtocolTests(unittest.TestCase):
+    def test_socket_path_env_override_and_runtime_dir(self) -> None:
+        from peellauncher import protocol
+
+        with mock.patch.dict(os.environ, {"PEEL_LAUNCHER_SOCKET": "/tmp/x.sock"}):
+            self.assertEqual(protocol.socket_path(), Path("/tmp/x.sock"))
+        with mock.patch.dict(os.environ, {"PEEL_LAUNCHER_SOCKET": ""}), \
+                mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/42"}):
+            self.assertEqual(
+                protocol.socket_path(), Path("/run/user/42/peel/launcher.sock")
+            )
+
+    def test_frame_roundtrip_and_invalid_frames(self) -> None:
+        from peellauncher import protocol
+
+        left, right = socket.socketpair()
+        self.addCleanup(left.close)
+        self.addCleanup(right.close)
+        payload = {"type": "launch", "argv": ["--dmenu", "a b"]}
+        protocol.send_message(left, payload)
+        self.assertEqual(protocol.recv_message(right), payload)
+        left.sendall(struct.pack("!I", 0))
+        with self.assertRaises(protocol.ProtocolError):
+            protocol.recv_message(right)
+        left.sendall(struct.pack("!I", protocol.MAX_FRAME_BYTES + 1))
+        with self.assertRaises(protocol.ProtocolError):
+            protocol.recv_message(right)
+        left.close()
+        self.assertIsNone(protocol.recv_message(right))
+
+
+class LauncherServiceTransportTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.path = self.root / "launcher.sock"
+
+    def _service(self, app, name: str = "launcher.sock"):
+        from peellauncher.service import LauncherServer
+
+        server = LauncherServer(app, self.path if name == "launcher.sock" else self.root / name)
+        server.start()
+        self.addCleanup(server.stop)
+        return server
+
+    def test_roundtrip_response_and_cleanup(self) -> None:
+        from peellauncher import client
+
+        requests = []
+
+        class App:
+            def dispatch_service_request(self, argv, stdin_data, respond):
+                requests.append((list(argv), bytes(stdin_data)))
+                respond(
+                    {
+                        "type": "final",
+                        "code": 0,
+                        "stdout": "ok\n",
+                        "stderr": "",
+                    }
+                )
+                return True
+
+        server = self._service(App())
+        result = client.call_service(
+            ["--version"], path=self.path, connect_timeout=1.0, handshake_timeout=2.0
+        )
+        self.assertTrue(result.handled)
+        self.assertEqual(result.code, 0)
+        self.assertEqual(result.stdout, "ok\n")
+        self.assertEqual(requests, [(["--version"], b"")])
+        self.assertTrue(self.path.exists())
+        server.stop()
+        self.assertFalse(self.path.exists())
+
+    def test_dmenu_stdin_roundtrip_with_accepted_frame(self) -> None:
+        from peellauncher import client
+
+        dispatched = threading.Event()
+        captured = {}
+
+        class App:
+            def dispatch_service_request(self, argv, stdin_data, respond):
+                captured["argv"] = list(argv)
+                captured["stdin"] = bytes(stdin_data)
+                captured["respond"] = respond
+                dispatched.set()
+                return True
+
+        self._service(App())
+        outcome = {}
+
+        def run_client():
+            outcome["result"] = client.call_service(
+                ["--dmenu"],
+                stdin=io.BytesIO(b"alpha\nbravo\n"),
+                path=self.path,
+                connect_timeout=1.0,
+                handshake_timeout=2.0,
+            )
+
+        with mock.patch(
+            "peellauncher.service.request_needs_stdin", return_value=True
+        ):
+            thread = threading.Thread(target=run_client)
+            thread.start()
+            self.assertTrue(dispatched.wait(3.0))
+            self.assertEqual(captured["argv"], ["--dmenu"])
+            self.assertEqual(captured["stdin"], b"alpha\nbravo\n")
+            captured["respond"](
+                {
+                    "type": "final",
+                    "code": 0,
+                    "stdout": "alpha\n",
+                    "stderr": "",
+                }
+            )
+            thread.join(3.0)
+            self.assertFalse(thread.is_alive())
+        result = outcome["result"]
+        self.assertTrue(result.handled)
+        self.assertEqual(result.code, 0)
+        self.assertEqual(result.stdout, "alpha\n")
+        self.assertTrue(result.stdin_consumed)
+        self.assertEqual(result.stdin_data, b"alpha\nbravo\n")
+
+    def test_service_error_fallback_preserves_consumed_stdin(self) -> None:
+        from peellauncher import client
+
+        class App:
+            def dispatch_service_request(self, argv, stdin_data, respond):
+                respond(
+                    {
+                        "type": "final",
+                        "code": 1,
+                        "stdout": "",
+                        "stderr": "peel-launcher: boom\n",
+                        "service_error": True,
+                        "fallback": True,
+                    }
+                )
+                return True
+
+        self._service(App())
+        with mock.patch(
+            "peellauncher.service.request_needs_stdin", return_value=True
+        ):
+            result = client.call_service(
+                ["--dmenu"],
+                stdin=io.BytesIO(b"one\ntwo\n"),
+                path=self.path,
+                connect_timeout=1.0,
+                handshake_timeout=2.0,
+            )
+        self.assertFalse(result.handled)
+        self.assertTrue(result.stdin_consumed)
+        self.assertEqual(result.stdin_data, b"one\ntwo\n")
+
+    def test_invalid_request_gets_fallback_error(self) -> None:
+        from peellauncher import client, protocol
+
+        self._service(SimpleNamespace())
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(connection.close)
+        connection.settimeout(2.0)
+        connection.connect(str(self.path))
+        protocol.send_message(connection, {"type": "bogus"})
+        message = protocol.recv_message(connection)
+        self.assertEqual(message["type"], "final")
+        self.assertTrue(message["service_error"])
+        self.assertTrue(message["fallback"])
+        result = client.call_service(
+            ["--version"], path=self.root / "missing.sock"
+        )
+        self.assertFalse(result.handled)
+
+    def test_stale_socket_is_replaced_and_duplicate_ownership_is_safe(self) -> None:
+        from peellauncher.service import AlreadyRunning
+
+        stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        stale.bind(str(self.path))
+        stale.close()
+        self.assertTrue(self.path.exists())
+
+        class App:
+            def dispatch_service_request(self, argv, stdin_data, respond):
+                respond(
+                    {"type": "final", "code": 0, "stdout": "", "stderr": ""}
+                )
+                return True
+
+        first = self._service(App())
+        self.assertTrue(self.path.exists())
+        duplicate = None
+        from peellauncher.service import LauncherServer
+
+        duplicate = LauncherServer(App(), self.path)
+        with self.assertRaises(AlreadyRunning):
+            duplicate.start()
+        duplicate.stop()
+        self.assertTrue(self.path.exists())
+
+        # Replacing the socket behind a server's back must not let its stop()
+        # unlink the new owner's socket.
+        self.path.unlink()
+        second = self._service(App())
+        first.stop()
+        self.assertTrue(self.path.exists())
+        second.stop()
+        self.assertFalse(self.path.exists())
+
+
+class LauncherServiceRequestTests(unittest.TestCase):
+    def _ui(self):
+        from peellauncher import ui
+
+        return ui
+
+    def _request(self, fake, args, stdin_data=b""):
+        ui = self._ui()
+        responses = []
+        ui.LauncherApplication._handle_service_request(
+            fake, list(args), stdin_data, responses.append
+        )
+        return responses
+
+    def test_expected_launcher_errors_are_handled_by_service(self) -> None:
+        ui = self._ui()
+        fake = SimpleNamespace()
+        responses = self._request(fake, ["--definitely-invalid"])
+        self.assertEqual(len(responses), 1)
+        self.assertEqual(responses[0]["code"], 1)
+        self.assertTrue(responses[0]["stderr"])
+        self.assertFalse(responses[0].get("service_error"))
+        responses = self._request(fake, ["--version"])
+        self.assertEqual(responses[0]["code"], 0)
+        self.assertTrue(responses[0]["stdout"].startswith("peel-launcher "))
+        responses = self._request(
+            fake, ["--dmenu", "--no-run-if-empty"], b""
+        )
+        self.assertEqual(responses[0]["code"], 1)
+        self.assertEqual(responses[0]["stdout"], "")
+        with mock.patch.object(
+            ui, "load_launcher_config", return_value=({}, Path("/style.css"), True)
+        ), mock.patch.object(
+            ui.launcher_options,
+            "resolve_launcher_options",
+            side_effect=ui.UsageError("error: bad option"),
+        ):
+            responses = self._request(fake, [])
+        self.assertEqual(responses[0]["code"], 1)
+        self.assertEqual(responses[0]["stderr"], "bad option\n")
+        self.assertFalse(responses[0].get("service_error"))
+
+    def test_config_and_style_reload_only_when_changed(self) -> None:
+        ui = self._ui()
+        old_config = {"width": 500, "lines": 12}
+        new_config = {"width": 640, "lines": 8}
+        calls = {"style": [], "show": 0}
+
+        class Fake:
+            def __init__(self):
+                self.config = dict(old_config)
+                self.style_path = Path("/old/style.css")
+                self.options = ui.LauncherOptions()
+                self._active_response = None
+                self._config_signature = ("old", 1)
+                self._icon_cache = {"old": "/icon"}
+                self._icon_resolver = object()
+
+            def _refresh_warm_index(self):
+                return None
+
+            def _config_signature_value(self):
+                return ("new", 2)
+
+            def _ensure_style(self, *, force=False):
+                calls["style"].append(force)
+
+            def show_launcher(self):
+                calls["show"] += 1
+
+        fake = Fake()
+        opts = ui.LauncherOptions()
+        with mock.patch.object(
+            ui,
+            "load_launcher_config",
+            return_value=(new_config, Path("/new/style.css"), True),
+        ), mock.patch.object(
+            ui.launcher_options,
+            "resolve_launcher_options",
+            return_value=(new_config, opts),
+        ):
+            responses = self._request(fake, [])
+            self.assertEqual(responses, [])
+            self.assertEqual(fake.config, new_config)
+            self.assertEqual(fake.style_path, Path("/new/style.css"))
+            self.assertEqual(calls["style"], [True])
+            self.assertEqual(calls["show"], 1)
+            self.assertEqual(fake._icon_cache, {})
+            self.assertIsNone(fake._icon_resolver)
+            self.assertIsNotNone(fake._active_response)
+            fake._active_response = None
+            fake.result_text = None
+            self.assertEqual(self._request(fake, []), [])
+        self.assertEqual(calls["style"], [True])
+        self.assertEqual(calls["show"], 2)
+
+    def test_second_app_request_cancels_instead_of_reopening(self) -> None:
+        ui = self._ui()
+        calls = {"cancel": 0, "show": 0}
+        old_config = {"width": 500}
+
+        class Fake:
+            def __init__(self):
+                self.config = dict(old_config)
+                self.style_path = Path("/style.css")
+                self.options = ui.LauncherOptions()
+                self._active_response = lambda _payload: None
+                self._config_signature = ("same", 1)
+                self._icon_cache = {}
+                self._icon_resolver = None
+
+            def _refresh_warm_index(self):
+                return None
+
+            def _config_signature_value(self):
+                return ("same", 1)
+
+            def _cancel(self):
+                calls["cancel"] += 1
+                self._active_response = None
+
+            def show_launcher(self):
+                calls["show"] += 1
+
+        fake = Fake()
+        opts = ui.LauncherOptions()
+        with mock.patch.object(
+            ui,
+            "load_launcher_config",
+            return_value=(old_config, Path("/style.css"), True),
+        ), mock.patch.object(
+            ui.launcher_options,
+            "resolve_launcher_options",
+            return_value=(old_config, opts),
+        ):
+            responses = self._request(fake, [])
+        self.assertEqual(responses, [{"type": "final", "code": 0, "stdout": "", "stderr": ""}])
+        self.assertEqual(calls["cancel"], 1)
+        self.assertEqual(calls["show"], 0)
+
+    def test_password_entry_configuration_hides_input(self) -> None:
+        ui = self._ui()
+
+        class Entry:
+            visibility = None
+            purpose = None
+
+            def set_visibility(self, value):
+                self.visibility = value
+
+            def set_input_purpose(self, value):
+                self.purpose = value
+
+        entry = Entry()
+        ui.configure_password_entry(entry, True)
+        self.assertFalse(entry.visibility)
+        self.assertEqual(entry.purpose, ui.Gtk.InputPurpose.PASSWORD)
+        ui.configure_password_entry(entry, False)
+        self.assertTrue(entry.visibility)
+        self.assertEqual(entry.purpose, ui.Gtk.InputPurpose.FREE_FORM)

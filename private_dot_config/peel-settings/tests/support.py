@@ -224,6 +224,7 @@ class PeelTestEnv:
             "peel-bar.service",
             "peel-notify.service",
             "peel-notify-ui.service",
+            "peel-launcher.service",
         ):
             unit = unit_dir / name
             if not unit.exists():
@@ -290,6 +291,7 @@ class PeelTestEnv:
                 "peel-lock.service": dict(unit),
                 "peel-notify.service": dict(unit),
                 "peel-notify-ui.service": dict(unit),
+                "peel-launcher.service": dict(unit),
                 "swaync.service": {
                     "LoadState": "masked",
                     "ActiveState": "inactive",

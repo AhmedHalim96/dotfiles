@@ -91,6 +91,7 @@ _OUTPUT_LABELS = {
     "fuzzel": "fuzzel theme",
     "launcher_config": "Launcher config",
     "launcher_style": "Launcher style",
+    "launcher_service": "Launcher service",
     "strata": "Strata theme",
     "yazi": "Yazi theme",
     "copyq": "CopyQ theme",

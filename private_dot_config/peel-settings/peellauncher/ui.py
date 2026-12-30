@@ -75,6 +75,14 @@ def _css_escape(value: str) -> str:
     return str(value).replace("\\", "\\\\").replace('"', '\\"')
 
 
+def configure_password_entry(entry, password: bool) -> None:
+    """Toggle hidden password entry state without leaking typed text."""
+    entry.set_visibility(not password)
+    entry.set_input_purpose(
+        Gtk.InputPurpose.PASSWORD if password else Gtk.InputPurpose.FREE_FORM
+    )
+
+
 def font_override_css(font: str) -> str:
     """Build high-priority CSS for fuzzel-style fontconfig font strings."""
     raw = str(font or "").strip()
@@ -216,6 +224,7 @@ class LauncherApplication(Gio.Application):
         style_path: Path,
         options: LauncherOptions | None = None,
         dmenu_entries: list[dmenu.DmenuEntry] | None = None,
+        service_mode: bool = False,
     ):
         effective_options = options or LauncherOptions()
         dmenu_mode = effective_options.mode == "dmenu"
@@ -224,12 +233,13 @@ class LauncherApplication(Gio.Application):
         # theme before the first window can map, adding hundreds of
         # milliseconds on large SVG themes. Gio.Application still provides
         # single-instance activation for app mode, while dmenu pipelines stay
-        # independent so stdin/stdout and exit codes are preserved.
+        # independent so stdin/stdout and exit codes are preserved. The warm
+        # service owns its socket instead of D-Bus activation.
         super().__init__(
-            application_id=None if dmenu_mode else APP_ID,
+            application_id=None if (dmenu_mode or service_mode) else APP_ID,
             flags=(
                 Gio.ApplicationFlags.NON_UNIQUE
-                if dmenu_mode
+                if (dmenu_mode or service_mode)
                 else Gio.ApplicationFlags.FLAGS_NONE
             ),
         )
@@ -237,8 +247,23 @@ class LauncherApplication(Gio.Application):
         self.style_path = style_path
         self.options = effective_options
         self.dmenu_entries = list(dmenu_entries or [])
+        self.service_mode = service_mode
+        self.service_server = None
+        self._service_ready = False
+        self._active_response = None
+        self._base_entries: list[apps.AppEntry] | None = None
+        self._action_entries: list[apps.AppEntry] | None = None
+        self._path_entries: list[apps.AppEntry] | None = None
+        self._path_names_cache: set[str] = set()
+        self._index_dirty = True
+        self._index_monitors: list = []
+        self._config_signature = None
+        self._css_provider: Gtk.CssProvider | None = None
+        self._font_provider: Gtk.CssProvider | None = None
         self.window: Gtk.Window | None = None
         self.panel: Gtk.Box | None = None
+        self.search_row: Gtk.Box | None = None
+        self.separator: Gtk.Box | None = None
         self.prompt_label: Gtk.Label | None = None
         self.entry: Gtk.Entry | None = None
         self.footer_label: Gtk.Label | None = None
@@ -270,42 +295,311 @@ class LauncherApplication(Gio.Application):
         self._icon_cache: dict[str, str | None] = {}
         self._icon_resolver: IconResolver | None = None
 
-    def _ensure_style(self) -> None:
-        if self._style_loaded:
+    def _ensure_style(self, *, force: bool = False) -> None:
+        if self._style_loaded and not force:
             return
-        self._style_loaded = True
         display = Gdk.Display.get_default()
         if display is None:
             return
-        provider = Gtk.CssProvider()
+        self._style_loaded = True
         css = FALLBACK_CSS
         try:
             css = self.style_path.read_text(encoding="utf-8")
         except OSError:
             pass
-        provider.load_from_data(css.encode("utf-8"), -1)
-        Gtk.StyleContext.add_provider_for_display(
-            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-        )
-        font_css = font_override_css(str(self.config.get("font") or ""))
-        if font_css:
-            font_provider = Gtk.CssProvider()
-            font_provider.load_from_data(font_css.encode("utf-8"), -1)
+        if self._css_provider is None:
+            self._css_provider = Gtk.CssProvider()
             Gtk.StyleContext.add_provider_for_display(
                 display,
-                font_provider,
+                self._css_provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+        self._css_provider.load_from_data(css.encode("utf-8"), -1)
+        font_css = font_override_css(str(self.config.get("font") or ""))
+        if self._font_provider is None:
+            self._font_provider = Gtk.CssProvider()
+            Gtk.StyleContext.add_provider_for_display(
+                display,
+                self._font_provider,
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
             )
+        self._font_provider.load_from_data(
+            (font_css or "/* no font override */").encode("utf-8"), -1
+        )
 
     def do_activate(self) -> None:  # noqa: N802 - GObject vfunc
         if not self._held:
             self.hold()
             self._held = True
             self._ensure_style()
+        if self.service_mode:
+            if not self._service_ready:
+                self._setup_service()
+            return
         if self.window is not None and self.window.get_visible():
             self._cancel()
             return
         self.show_launcher()
+
+    def _config_signature_value(self) -> tuple:
+        signature = [str(self.style_path)]
+        for path in (self.style_path,):
+            try:
+                stat = path.stat()
+                signature.extend([stat.st_mtime_ns, stat.st_size])
+            except OSError:
+                signature.extend([None, None])
+        return tuple(signature)
+
+    def _setup_service(self) -> None:
+        self._refresh_warm_index(force=True)
+        self._ensure_style()
+        self._config_signature = self._config_signature_value()
+        monitor, monitor_w, monitor_h = self._monitor_and_size()
+        if self.window is None:
+            self._create_window()
+        self._configure_window(
+            monitor, monitor_w, monitor_h, _connector(monitor)
+        )
+        # Realize the hidden layer-shell surface now so the first user launch
+        # does not pay setup that can happen at login time.
+        if self.window is not None:
+            try:
+                self.window.realize()
+            except Exception:  # noqa: BLE001 - optional warm-up
+                pass
+        self._service_ready = True
+        if self.service_server is not None:
+            try:
+                self.service_server.start()
+            except Exception as exc:  # noqa: BLE001 - e.g. another instance
+                print(f"peel-launcher: could not start service: {exc}", file=sys.stderr)
+                self.quit()
+
+    def dispatch_service_request(self, argv, stdin_data, respond) -> bool:
+        """Accept a request from the socket thread and run it on the GTK loop."""
+        if not self._service_ready:
+            return False
+
+        def run() -> bool:
+            try:
+                self._handle_service_request(
+                    list(argv), bytes(stdin_data), respond
+                )
+            except Exception as exc:  # noqa: BLE001 - report to the client
+                self._active_response = None
+                try:
+                    self._hide_service_window()
+                except Exception:  # noqa: BLE001 - best effort cleanup
+                    pass
+                respond(
+                    {
+                        "type": "final",
+                        "code": 1,
+                        "stdout": "",
+                        "stderr": f"peel-launcher: {exc}\n",
+                        "service_error": True,
+                        "fallback": True,
+                    }
+                )
+            return False
+
+        GLib.idle_add(run)
+        return True
+
+    def _handle_service_request(
+        self, args: list[str], stdin_data: bytes, respond
+    ) -> None:
+        def finish(code: int, stdout: str = "", stderr: str = "") -> None:
+            respond(
+                {
+                    "type": "final",
+                    "code": int(code),
+                    "stdout": stdout,
+                    "stderr": stderr,
+                }
+            )
+
+        try:
+            cli = launcher_options.parse_args(args)
+        except UsageError as exc:
+            finish(1, stderr=str(exc).removeprefix("error: ") + "\n")
+            return
+        if cli.show_help:
+            finish(0, stdout=launcher_options.help_text())
+            return
+        if cli.show_version:
+            from . import __version__
+
+            finish(0, stdout=f"peel-launcher {__version__}\n")
+            return
+        if cli.check_config:
+            if cli.config_path:
+                error = launcher_options.check_config_file(cli.config_path)
+            else:
+                default_path = Path(
+                    os.environ.get("PEEL_LAUNCHER_CONFIG", str(DEFAULT_CONFIG))
+                )
+                error = launcher_options.check_config_file(
+                    default_path, missing_ok=True
+                )
+            config, _style, _ok = load_launcher_config()
+            if error is None:
+                try:
+                    launcher_options.resolve_launcher_options(config, cli)
+                except UsageError as exc:
+                    error = str(exc).removeprefix("error: ")
+            if error:
+                finish(1, stderr=f"error: {error}\n")
+            else:
+                finish(0)
+            return
+
+        config, style_path, _ok = load_launcher_config()
+        try:
+            config, opts = launcher_options.resolve_launcher_options(
+                config, cli
+            )
+        except UsageError as exc:
+            finish(1, stderr=str(exc).removeprefix("error: ") + "\n")
+            return
+
+        dmenu_entries: list = []
+        if opts.mode == "dmenu" and not opts.prompt_only:
+            from . import dmenu
+
+            if opts.no_run_if_empty and not stdin_data:
+                finish(1)
+                return
+            dmenu_entries = dmenu.entries_from_options(stdin_data, opts)
+            if opts.no_run_if_empty and not dmenu_entries:
+                finish(1)
+                return
+
+        # Refresh style/config and desktop/PATH caches only when they changed.
+        self._refresh_warm_index()
+        signature = self._config_signature_value()
+        changed = (
+            self._config_signature is None
+            or signature != self._config_signature
+            or config != self.config
+        )
+        if changed:
+            self._config_signature = signature
+            self._icon_cache.clear()
+            self._icon_resolver = None
+
+        # A second activation while visible behaves like the old single
+        # instance app: cancel the open launcher (and for app+app do not
+        # reopen it). A dmenu request can replace an open launcher so scripts
+        # always get a prompt.
+        active = self._active_response is not None
+        old_mode = self.options.mode
+        if active:
+            self._cancel()
+            if opts.mode != "dmenu" and old_mode != "dmenu":
+                finish(0)
+                return
+
+        self._active_response = respond
+        self.config = config
+        self.style_path = style_path
+        self.options = opts
+        if changed:
+            self._ensure_style(force=True)
+        self.dmenu_entries = dmenu_entries
+        self.result_text = None
+        self.result_code = 1 if opts.mode == "dmenu" else 0
+        self.selected_index = 0
+        self._loading = False
+        self._initial_select_pending = True
+        self._auto_select_scheduled = False
+        self._entries_loaded = False
+        try:
+            self.show_launcher()
+        except Exception as exc:  # noqa: BLE001 - report to the socket client
+            self._active_response = None
+            try:
+                self._hide_service_window()
+            except Exception:  # noqa: BLE001 - best effort cleanup
+                pass
+            respond(
+                {
+                    "type": "final",
+                    "code": 1,
+                    "stdout": "",
+                    "stderr": f"peel-launcher: {exc}\n",
+                    "service_error": True,
+                    "fallback": True,
+                }
+            )
+
+    def _refresh_warm_index(self, *, force: bool = False) -> None:
+        if not self.service_mode:
+            return
+        if not force and not self._index_dirty and self._base_entries is not None:
+            return
+        from . import apps
+
+        self._base_entries = apps.load_entries()
+        self._action_entries = None
+        self._path_entries = apps.load_path_executables()
+        self._path_names_cache = {
+            entry.name for entry in self._path_entries or []
+        }
+        self._index_dirty = False
+        self._install_index_monitors()
+
+    def _install_index_monitors(self) -> None:
+        if self._index_monitors:
+            return
+        from . import apps
+
+        directories: list[Path] = []
+        for root in apps.xdg_app_dirs():
+            if not root.is_dir():
+                continue
+            directories.append(root)
+            try:
+                for child in root.rglob("*"):
+                    if child.is_dir():
+                        directories.append(child)
+            except OSError:
+                continue
+        directories.extend(
+            directory for directory in apps.path_directories() if directory.is_dir()
+        )
+        seen: set[str] = set()
+        for directory in directories:
+            key = str(directory)
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                monitor = Gio.File.new_for_path(key).monitor_directory(
+                    Gio.FileMonitorFlags.NONE, None
+                )
+            except Exception:  # noqa: BLE001 - monitoring is best effort
+                continue
+            monitor.connect("changed", self._on_index_changed)
+            self._index_monitors.append(monitor)
+
+    def _on_index_changed(self, *_args) -> None:
+        self._index_dirty = True
+
+    def _complete_active(self, code: int, stdout: str = "", stderr: str = "") -> None:
+        respond = self._active_response
+        self._active_response = None
+        if respond is None:
+            return
+        respond(
+            {
+                "type": "final",
+                "code": int(code),
+                "stdout": stdout,
+                "stderr": stderr,
+            }
+        )
 
     def _monitor_and_size(self) -> tuple[object | None, int, int]:
         display = Gdk.Display.get_default()
@@ -336,20 +630,59 @@ class LauncherApplication(Gio.Application):
             width, height = 1920, 1080
         return chosen, max(1, width), max(1, height)
 
+    def _clear_result_rows(self) -> None:
+        if self.listbox is not None:
+            self._row_build_guard = True
+            try:
+                for row in list(self.rows):
+                    self.listbox.remove(row)
+            finally:
+                self._row_build_guard = False
+        self.rows = []
+        self._result_generation += 1
+
+    def _hide_service_window(self) -> None:
+        if self._load_source_id is not None:
+            GLib.source_remove(self._load_source_id)
+            self._load_source_id = None
+        self._clear_result_rows()
+        self.results = []
+        self._entries_loaded = False
+        self._auto_select_scheduled = False
+        if self.entry is not None:
+            try:
+                self.entry.set_text("")
+            except Exception:  # noqa: BLE001 - window may be shutting down
+                pass
+        window = self.window
+        if window is not None:
+            try:
+                window.set_visible(False)
+            except Exception:  # noqa: BLE001
+                pass
+
     def show_launcher(self) -> None:
         if not Gtk4LayerShell.is_supported():
             print("peel-launcher: layer shell is not supported", file=sys.stderr)
             self.quit()
             return
-        if self.window is not None:
+        if self.window is not None and not self.service_mode:
             self.window.destroy()
             self.window = None
+        self._entries_loaded = False
+        self._clear_result_rows()
+        self.results = []
+        self.selected_index = 0
+        if self._load_source_id is not None:
+            GLib.source_remove(self._load_source_id)
+            self._load_source_id = None
         monitor, monitor_w, monitor_h = self._monitor_and_size()
-        self._build_window(
+        if self.window is None:
+            self._create_window()
+        self._configure_window(
             monitor, monitor_w, monitor_h, _connector(monitor)
         )
         assert self.window is not None
-        self._entries_loaded = False
         self.window.present()
         if self.entry is not None:
             self.entry.grab_focus()
@@ -392,33 +725,16 @@ class LauncherApplication(Gio.Application):
             margin_bottom,
         )
 
-    def _build_window(
-        self, monitor, monitor_w: int, monitor_h: int, monitor_name: str = ""
-    ) -> None:
+    def _create_window(self) -> None:
         window = Gtk.Window()
         window.set_decorated(False)
         window.set_resizable(False)
-        window.set_default_size(max(1, monitor_w), max(1, monitor_h))
         window.add_css_class("peel-launcher-window")
         Gtk4LayerShell.init_for_window(window)
-        Gtk4LayerShell.set_namespace(
-            window, self.options.namespace or "peel-launcher"
-        )
-        layer = (
-            Gtk4LayerShell.Layer.TOP
-            if self.options.layer == "top"
-            else Gtk4LayerShell.Layer.OVERLAY
-        )
-        Gtk4LayerShell.set_layer(window, layer)
         Gtk4LayerShell.set_exclusive_zone(window, 0)
         Gtk4LayerShell.set_keyboard_mode(
             window, Gtk4LayerShell.KeyboardMode.EXCLUSIVE
         )
-        if monitor is not None:
-            try:
-                Gtk4LayerShell.set_monitor(window, monitor)
-            except Exception:  # noqa: BLE001
-                pass
         for edge in (
             Gtk4LayerShell.Edge.LEFT,
             Gtk4LayerShell.Edge.RIGHT,
@@ -440,10 +756,143 @@ class LauncherApplication(Gio.Application):
         background.add_controller(bg_click)
         overlay.set_child(background)
 
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        panel.add_css_class("peel-launcher-panel")
+        self.panel = panel
+
+        search_row = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=8
+        )
+        prompt = Gtk.Label()
+        prompt.add_css_class("peel-launcher-prompt")
+        prompt.set_valign(Gtk.Align.CENTER)
+        self.prompt_label = prompt
+        entry = Gtk.Entry()
+        entry.add_css_class("peel-launcher-entry")
+        entry.set_hexpand(True)
+        entry.set_has_frame(False)
+        entry.connect("changed", lambda *_: self._refresh_results())
+        entry.connect("activate", lambda *_: self._launch_selected())
+        self.entry = entry
+        search_row.append(prompt)
+        search_row.append(entry)
+        panel.append(search_row)
+        self.search_row = search_row
+
+        separator = Gtk.Box()
+        separator.add_css_class("peel-launcher-separator")
+        self.separator = separator
+        panel.append(separator)
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_propagate_natural_height(True)
+        scroller.set_overlay_scrolling(False)
+        scroller.set_hexpand(True)
+        scroller.add_css_class("peel-launcher-scroll")
+        scroller.get_vadjustment().connect(
+            "value-changed", self._on_scroll_changed
+        )
+        listbox = Gtk.ListBox()
+        listbox.add_css_class("peel-launcher-list")
+        listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        listbox.set_activate_on_single_click(True)
+        listbox.connect("row-activated", self._on_row_activated)
+        scroller.set_child(listbox)
+        panel.append(scroller)
+        self.scroller = scroller
+        self.listbox = listbox
+
+        empty_label = Gtk.Label(label="No applications found")
+        empty_label.add_css_class("peel-launcher-empty")
+        empty_label.set_visible(False)
+        panel.append(empty_label)
+        self.empty_label = empty_label
+
+        footer = Gtk.Label()
+        footer.add_css_class("peel-launcher-footer")
+        footer.set_xalign(0.0)
+        self.footer_label = footer
+        panel.append(footer)
+
+        overlay.add_overlay(panel)
+
+        key = Gtk.EventControllerKey()
+        key.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key.connect("key-pressed", self._on_key_pressed)
+        window.add_controller(key)
+        window.connect("map", self._on_window_mapped)
+        window.connect("close-request", self._on_close_request)
+
+        window.set_child(overlay)
+        self.window = window
+
+    def _on_close_request(self, *_args) -> bool:
+        if self.window is not None and (
+            self.service_mode or self.window.get_visible()
+        ):
+            self._cancel()
+            return True
+        return False
+
+    def _configure_window(
+        self, monitor, monitor_w: int, monitor_h: int, monitor_name: str = ""
+    ) -> None:
+        window = self.window
+        panel = self.panel
+        prompt = self.prompt_label
+        entry = self.entry
+        separator = self.separator
+        footer = self.footer_label
+        scroller = self.scroller
+        empty_label = self.empty_label
+        search_row = self.search_row
+        if (
+            window is None
+            or panel is None
+            or prompt is None
+            or entry is None
+            or separator is None
+            or footer is None
+            or scroller is None
+            or empty_label is None
+            or search_row is None
+        ):
+            return
+        window.set_default_size(max(1, monitor_w), max(1, monitor_h))
+        try:
+            Gtk4LayerShell.set_namespace(
+                window, self.options.namespace or "peel-launcher"
+            )
+        except Exception:  # noqa: BLE001 - namespace is fixed after realize on some builds
+            pass
+        layer = (
+            Gtk4LayerShell.Layer.TOP
+            if self.options.layer == "top"
+            else Gtk4LayerShell.Layer.OVERLAY
+        )
+        try:
+            Gtk4LayerShell.set_layer(window, layer)
+        except Exception:  # noqa: BLE001
+            pass
+        if monitor is not None:
+            try:
+                Gtk4LayerShell.set_monitor(window, monitor)
+            except Exception:  # noqa: BLE001
+                pass
+
         width = max(300, min(int(self.config.get("width", 560)), monitor_w - 32))
         halign, valign, margin_start, margin_end, margin_top, margin_bottom = (
             self._layout_margins(monitor_h, monitor_name)
         )
+        panel.set_size_request(width, -1)
+        panel.set_halign(halign)
+        panel.set_valign(valign)
+        panel.set_margin_top(margin_top)
+        panel.set_margin_bottom(margin_bottom)
+        panel.set_margin_start(margin_start)
+        panel.set_margin_end(margin_end)
+
         try:
             configured_lines = max(0, int(self.config.get("lines", 12)))
         except (TypeError, ValueError):
@@ -457,88 +906,27 @@ class LauncherApplication(Gio.Application):
             - margin_bottom
             - PANEL_BOTTOM_MARGIN,
         )
-        row_estimate = self._row_height_estimate()
-        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        panel.add_css_class("peel-launcher-panel")
-        panel.set_size_request(width, -1)
-        panel.set_halign(halign)
-        panel.set_valign(valign)
-        panel.set_margin_top(margin_top)
-        panel.set_margin_bottom(margin_bottom)
-        panel.set_margin_start(margin_start)
-        panel.set_margin_end(margin_end)
-        self.panel = panel
 
-        search_row = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL, spacing=8
-        )
-        prompt = Gtk.Label(
-            label=launcher_options.initial_prompt(self.options)
-        )
-        prompt.add_css_class("peel-launcher-prompt")
-        prompt.set_valign(Gtk.Align.CENTER)
-        if self.options.hide_prompt:
-            prompt.set_visible(False)
-        self.prompt_label = prompt
-        self.entry = Gtk.Entry()
-        self.entry.add_css_class("peel-launcher-entry")
-        self.entry.set_placeholder_text(
+        prompt.set_label(launcher_options.initial_prompt(self.options))
+        prompt.set_visible(not self.options.hide_prompt)
+        entry.set_placeholder_text(
             launcher_options.initial_placeholder(self.options)
         )
-        self.entry.set_hexpand(True)
-        self.entry.set_has_frame(False)
-        if self.options.password:
-            self.entry.set_visibility(False)
-            self.entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
-        self.entry.set_text(self.options.search or "")
-        self.entry.connect("changed", lambda *_: self._refresh_results())
-        self.entry.connect("activate", lambda *_: self._launch_selected())
-        search_row.append(prompt)
-        search_row.append(self.entry)
-        panel.append(search_row)
+        entry.set_text(self.options.search or "")
+        configure_password_entry(entry, self.options.password)
 
-        separator = Gtk.Box()
-        separator.add_css_class("peel-launcher-separator")
-        if configured_lines <= 0:
-            separator.set_visible(False)
-        panel.append(separator)
-
-        self.scroller = Gtk.ScrolledWindow()
-        self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.scroller.set_propagate_natural_height(True)
-        self.scroller.set_overlay_scrolling(False)
-        self.scroller.set_hexpand(True)
-        self.scroller.add_css_class("peel-launcher-scroll")
-        self.scroller.get_vadjustment().connect(
-            "value-changed", self._on_scroll_changed
+        list_enabled = configured_lines > 0
+        separator.set_visible(list_enabled)
+        footer.set_label(
+            "Enter select  ·  ↑↓ navigate  ·  Esc cancel"
+            if self.options.mode == "dmenu"
+            else "Enter launch  ·  ↑↓ select  ·  Esc close"
         )
-        self.listbox = Gtk.ListBox()
-        self.listbox.add_css_class("peel-launcher-list")
-        self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
-        self.listbox.set_activate_on_single_click(True)
-        self.listbox.connect("row-activated", self._on_row_activated)
-        self.scroller.set_child(self.listbox)
-        panel.append(self.scroller)
+        footer.set_visible(list_enabled)
+        empty_label.set_visible(False)
+        scroller.set_visible(list_enabled)
 
-        self.empty_label = Gtk.Label(label="No applications found")
-        self.empty_label.add_css_class("peel-launcher-empty")
-        self.empty_label.set_visible(False)
-        panel.append(self.empty_label)
-
-        footer = Gtk.Label(
-            label=(
-                "Enter select  ·  ↑↓ navigate  ·  Esc cancel"
-                if self.options.mode == "dmenu"
-                else "Enter launch  ·  ↑↓ select  ·  Esc close"
-            )
-        )
-        footer.add_css_class("peel-launcher-footer")
-        footer.set_xalign(0.0)
-        if configured_lines <= 0:
-            footer.set_visible(False)
-        self.footer_label = footer
-        panel.append(footer)
-
+        row_estimate = self._row_height_estimate()
         chrome_height = 0
         measured_chrome = False
         for child in (search_row, separator, footer):
@@ -563,22 +951,13 @@ class LauncherApplication(Gio.Application):
             )
             self._visible_lines = visible_lines
             list_height = visible_lines * row_estimate
-        self.scroller.set_max_content_height(max(1, int(list_height)))
+        scroller.set_min_content_height(-1)
+        scroller.set_max_content_height(max(1, int(list_height)))
         if configured_lines > 0 and list_height > 0:
             # Reserve the fitted list area during the first frame so the
             # window opens at its final size before rows are populated.
-            self.scroller.set_min_content_height(max(1, int(list_height)))
-
-        overlay.add_overlay(panel)
-
-        key = Gtk.EventControllerKey()
-        key.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        key.connect("key-pressed", self._on_key_pressed)
-        window.add_controller(key)
-        window.connect("map", self._on_window_mapped)
-
-        window.set_child(overlay)
-        self.window = window
+            scroller.set_min_content_height(max(1, int(list_height)))
+        scroller.get_vadjustment().set_value(0.0)
 
     def _on_window_mapped(self, *_args) -> None:
         # Fit synchronously on map so the first painted frame uses the real
@@ -686,6 +1065,22 @@ class LauncherApplication(Gio.Application):
         if self.options.mode == "dmenu":
             self._entries = []
             self._path_names = set()
+        elif self.service_mode:
+            self._refresh_warm_index()
+            base_entries = self._base_entries or []
+            if self.options.show_actions:
+                if self._action_entries is None:
+                    self._action_entries = apps.expand_desktop_actions(
+                        base_entries
+                    )
+                self._entries = list(self._action_entries)
+            else:
+                self._entries = list(base_entries)
+            if self.options.list_executables:
+                self._entries.extend(self._path_entries or [])
+                self._path_names = set(self._path_names_cache)
+            else:
+                self._path_names = set()
         else:
             self._entries = apps.load_entries()
             if self.options.show_actions:
@@ -1120,9 +1515,12 @@ class LauncherApplication(Gio.Application):
             except OSError:
                 pass
         # Keep the held application alive just long enough for the timeout to
-        # launch the chosen entry, then release it so the process exits.
+        # launch the chosen entry, then release it so the process exits (the
+        # warm service keeps its hold and launches while hidden).
+        launch_prefix = self.options.launch_prefix
+        terminal = self.options.terminal
         self.hide_launcher(quit=False)
-        GLib.timeout_add(50, self._do_launch, entry)
+        GLib.timeout_add(50, self._do_launch, entry, launch_prefix, terminal)
 
     def _execute_dmenu_input(self) -> None:
         """Fuzzel's Shift+Enter execute-input: return the typed prompt text."""
@@ -1139,15 +1537,26 @@ class LauncherApplication(Gio.Application):
         self.result_code = 0
         self.hide_launcher(quit=True)
 
-    def _do_launch(self, entry: "apps.AppEntry") -> bool:
+    def _do_launch(
+        self,
+        entry: "apps.AppEntry",
+        launch_prefix: tuple[str, ...] | None = None,
+        terminal: tuple[str, ...] | None = None,
+    ) -> bool:
         from . import apps
 
         try:
             launched = apps.launch_entry(
                 entry,
                 action_id=entry.action_id,
-                prefix=self.options.launch_prefix,
-                terminal=self.options.terminal,
+                prefix=(
+                    self.options.launch_prefix
+                    if launch_prefix is None
+                    else launch_prefix
+                ),
+                terminal=(
+                    self.options.terminal if terminal is None else terminal
+                ),
             )
             if not launched:
                 print(
@@ -1159,19 +1568,43 @@ class LauncherApplication(Gio.Application):
                 f"peel-launcher: could not launch {entry.desktop_id}: {exc}",
                 file=sys.stderr,
             )
-        if self._held:
+        if not self.service_mode and self._held:
             self._held = False
             self.release()
         return False
 
+    def _complete_service_hide(self) -> None:
+        if self._active_response is None:
+            return
+        if self.options.mode == "dmenu":
+            if self.result_text is None:
+                self._complete_active(self.result_code or 1)
+            else:
+                self._complete_active(
+                    0, stdout=self.result_text + "\n"
+                )
+        else:
+            self._complete_active(0)
+
     def _cancel(self) -> None:
+        self.result_text = None
         self.result_code = 2 if self.options.mode == "dmenu" else 0
         self.hide_launcher()
 
     def hide_launcher(self, *, quit: bool = True) -> None:
+        if self.service_mode:
+            self._hide_service_window()
+            if self._load_source_id is not None:
+                GLib.source_remove(self._load_source_id)
+                self._load_source_id = None
+            self._complete_service_hide()
+            self.result_text = None
+            return
         window = self.window
         self.window = None
         self.panel = None
+        self.search_row = None
+        self.separator = None
         self.prompt_label = None
         self.entry = None
         self.footer_label = None

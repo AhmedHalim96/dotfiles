@@ -79,6 +79,11 @@ def desired_units(ctx: BootstrapContext) -> list[str]:
             and local_unit(notify_runtime.GTK_UI_UNIT),
         )
     add("peel-dock.service", dock and local_unit("peel-dock.service"))
+    launcher = ((settings.get("launcher") or {}).get("backend") or "fuzzel")
+    add(
+        "peel-launcher.service",
+        launcher == "peel" and local_unit("peel-launcher.service"),
+    )
     apps = settings.get("apps") or {}
     gtklock = bool((apps.get("gtklock") or {}).get("enabled", False))
     add("peel-lock.service", gtklock and local_unit("peel-lock.service"))
