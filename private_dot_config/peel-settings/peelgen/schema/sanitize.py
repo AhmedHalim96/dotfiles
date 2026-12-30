@@ -526,6 +526,15 @@ def sanitize(settings: dict) -> dict:
             40,
             DEFAULT_LAUNCHER["border_radius"],
         ),
+        "opacity": round(
+            clamp_float(
+                raw_launcher.get("opacity"),
+                0.1,
+                1.0,
+                DEFAULT_LAUNCHER["opacity"],
+            ),
+            2,
+        ),
         "anchor": anchor,
         "x_margin": x_margin,
         "y_margin": y_margin,

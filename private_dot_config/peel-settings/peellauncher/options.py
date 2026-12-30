@@ -796,6 +796,7 @@ def _apply_json_config(raw: dict, config: dict) -> None:
             "icon_position",
             "border_width",
             "border_radius",
+            "opacity",
             "anchor",
             "x_margin",
             "y_margin",

@@ -42,6 +42,7 @@ def launcher_config(settings: dict) -> str:
         "icon_position": launcher["icon_position"],
         "border_width": launcher["border_width"],
         "border_radius": launcher["border_radius"],
+        "opacity": launcher.get("opacity", 0.96),
         "anchor": launcher["anchor"],
         "x_margin": launcher["x_margin"],
         "y_margin": launcher["y_margin"],
@@ -56,6 +57,7 @@ def launcher_style(settings: dict) -> str:
     family, size = _parse_font(launcher["font"])
     radius = max(0, int(launcher["border_radius"]))
     border_width = max(0, int(launcher["border_width"]))
+    opacity = max(0.1, min(1.0, float(launcher.get("opacity", 0.96))))
     border = (
         f"  border: {border_width}px solid {rgba_css(colors['primary'], 0.85)};"
         if border_width > 0
@@ -71,7 +73,7 @@ def launcher_style(settings: dict) -> str:
         "}",
         "",
         ".peel-launcher-panel {",
-        f"  background-color: {rgba_css(colors['background'], 0.96)};",
+        f"  background-color: {rgba_css(colors['background'], opacity)};",
         f"  color: {colors['fg']};",
         border,
         f"  border-radius: {radius}px;",

@@ -168,6 +168,7 @@ DEFAULT_LAUNCHER = {
     "icon_position": "left",
     "border_width": 2,
     "border_radius": 16,
+    "opacity": 0.96,
     "anchor": "top",
     "x_margin": 16,
     "y_margin": 180,

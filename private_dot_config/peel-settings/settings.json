@@ -31,15 +31,20 @@
     "icon_size": 24,
     "icon_position": "left",
     "border_width": 2,
-    "border_radius": 16,
+    "border_radius": 14,
     "anchor": "top",
-    "x_margin": 16,
-    "y_margin": 180,
+    "x_margin": 10,
+    "y_margin": 160,
     "monitor_positions": {
       "HDMI-A-1": {
         "anchor": "top",
         "x_margin": 16,
         "y_margin": 250
+      },
+      "eDP-1": {
+        "anchor": "top",
+        "x_margin": 10,
+        "y_margin": 140
       }
     }
   },

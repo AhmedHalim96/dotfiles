@@ -138,6 +138,21 @@ class LauncherPageMixin:
             )
             self.launcher_number_rows[key] = row
             group.add(row)
+
+        opacity = NumberRow(
+            "Background opacity",
+            "Launcher panel transparency (lower is more transparent)",
+            launcher.get("opacity", 0.96) * 100,
+            10,
+            100,
+            5,
+            0,
+            lambda: self.mark_dirty("launcher"),
+            "%",
+        )
+        opacity.scale = 0.01
+        self.launcher_number_rows["opacity"] = opacity
+        group.add(opacity)
         return group
 
     def build_launcher_placement_group(self):
@@ -438,7 +453,8 @@ class LauncherPageMixin:
                     else "fuzzel — forwards arguments unchanged"
                 )
             for key, row in self.launcher_number_rows.items():
-                row.set_value(launcher.get(key, 0))
+                default = 0.96 if key == "opacity" else 0
+                row.set_value(launcher.get(key, default))
             for key, row in self.launcher_text_rows.items():
                 row.set_text_value(launcher.get(key, ""))
             icon_positions = ["left", "right", "hidden"]
@@ -531,6 +547,9 @@ class LauncherPageMixin:
             ),
             "border_radius": round(
                 self.launcher_number_rows["border_radius"].get_value()
+            ),
+            "opacity": round(
+                self.launcher_number_rows["opacity"].get_value(), 2
             ),
             "anchor": anchor,
             "x_margin": round(
