@@ -193,6 +193,7 @@ DEFAULT_DROIDCAM = {
     "size": "",
     "device": "",
     "record_dir": "~/Videos/Peel",
+    "rotation": 0,
     "listen_preview": True,
     "listen_record": False,
 }
@@ -284,6 +285,7 @@ DEFAULTS = {
         "unfocused_opacity": 1.0,
         "blur": True,
         "shadow": True,
+        "keybindings": [],
         "colors": {
             "border": "#6d707b",
             "focus": "#c50ed2",

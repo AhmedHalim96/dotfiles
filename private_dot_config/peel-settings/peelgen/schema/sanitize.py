@@ -135,6 +135,90 @@ def _clean_dock_item(raw) -> dict | None:
     return None
 
 
+_MANGO_MOD_ALIASES = {
+    "NONE": "NONE",
+    "SUPER": "SUPER",
+    "SHIFT": "SHIFT",
+    "CTRL": "CTRL",
+    "CONTROL": "CTRL",
+    "ALT": "ALT",
+}
+_MANGO_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _normalize_mango_mods(value) -> str | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return "NONE"
+    parts = [part.strip() for part in raw.split("+") if part.strip()]
+    if not parts:
+        return None
+    mods: list[str] = []
+    for part in parts:
+        canonical = _MANGO_MOD_ALIASES.get(part.upper())
+        if canonical is None:
+            return None
+        if canonical == "NONE":
+            if len(parts) > 1:
+                return None
+            continue
+        if canonical not in mods:
+            mods.append(canonical)
+    return "+".join(mods) if mods else "NONE"
+
+
+def normalize_mango_binding(raw) -> dict | None:
+    """Validate and normalize one custom Mango ``bind=`` entry."""
+    if not isinstance(raw, dict):
+        return None
+    mode = text(raw.get("mode"), "default", 40) or "default"
+    if not _MANGO_TOKEN_RE.match(mode):
+        return None
+    mods = _normalize_mango_mods(raw.get("mods"))
+    if mods is None:
+        return None
+    key = text(raw.get("key"), "", 80)
+    action = text(raw.get("action"), "", 80)
+    args = text(raw.get("args"), "", 500)
+    label = text(raw.get("label"), "", 80)
+    if (
+        not key
+        or not action
+        or not _MANGO_TOKEN_RE.match(key)
+        or not _MANGO_TOKEN_RE.match(action)
+        or any(char in key + action for char in ",=\n\r\t ")
+        or any(char in args for char in "\n\r")
+        or any(char in mode for char in "\n\r\t ")
+    ):
+        return None
+    label = " ".join(label.replace("\r", " ").replace("\n", " ").split())
+    return {
+        "mode": mode,
+        "mods": mods,
+        "key": key,
+        "action": action,
+        "args": args,
+        "label": label,
+    }
+
+
+def _sanitize_mango_keybindings(raw) -> list[dict]:
+    if not isinstance(raw, list):
+        return []
+    bindings: list[dict] = []
+    seen: set[tuple[str, str, str]] = set()
+    for entry in raw[:128]:
+        binding = normalize_mango_binding(entry)
+        if binding is None:
+            continue
+        shortcut = (binding["mode"], binding["mods"], binding["key"])
+        if shortcut in seen:
+            continue
+        seen.add(shortcut)
+        bindings.append(binding)
+    return bindings
+
+
 def _sanitize_dock(raw: dict) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     items = raw.get("items")
@@ -388,6 +472,12 @@ def _sanitize_droidcam(raw: dict) -> dict:
     ).strip()
     if not record_dir:
         record_dir = defaults["record_dir"]
+    try:
+        rotation = int(raw.get("rotation", defaults["rotation"]))
+    except (TypeError, ValueError):
+        rotation = defaults["rotation"]
+    if rotation not in (0, 90, 180, 270):
+        rotation = defaults["rotation"]
     return {
         "mode": mode,
         "ip": ip,
@@ -395,6 +485,7 @@ def _sanitize_droidcam(raw: dict) -> dict:
         "size": size,
         "device": device,
         "record_dir": record_dir,
+        "rotation": rotation,
         "listen_preview": bool(
             raw.get("listen_preview", defaults["listen_preview"])
         ),
@@ -604,6 +695,9 @@ def sanitize(settings: dict) -> dict:
         ),
         "blur": bool(raw_mango.get("blur", True)),
         "shadow": bool(raw_mango.get("shadow", True)),
+        "keybindings": _sanitize_mango_keybindings(
+            raw_mango.get("keybindings")
+        ),
         "colors": {
             key: color(raw_mango_colors.get(key), DEFAULTS["mango"]["colors"][key])
             for key in MANGO_COLOR_KEYS

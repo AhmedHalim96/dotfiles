@@ -199,8 +199,9 @@ class SettingsSearchDeepLinkTests(unittest.TestCase):
         self.assertIn("requires --page", validate_page_target(None, "manage"))
         self.assertIn("unknown settings page", validate_page_target("nope"))
         self.assertIn(
-            "unknown subtab", validate_page_target("wallpaper", "manage")
+            "unknown subtab", validate_page_target("mango", "manage")
         )
+        self.assertIn("no subtabs", validate_page_target("wallpaper", "manage"))
         self.assertIn("no subtabs", validate_page_target("launcher", "x"))
 
     def test_peel_settings_cli_forwards_page_flags(self) -> None:

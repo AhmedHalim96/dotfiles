@@ -22,6 +22,8 @@ from ..droidcam import (
     MODE_LABELS,
     MODE_VALUES,
     MODE_WIFI,
+    ROTATION_LABELS,
+    ROTATION_VALUES,
     build_droidcam_command,
     camera_device_choices,
     camera_record_path,
@@ -33,6 +35,7 @@ from ..droidcam import (
     host_record_command,
     is_stream_active,
     list_camera_devices,
+    normalize_rotation,
     preview_stdin_command,
     read_client_log_tail,
     read_droidcam_config,
@@ -241,6 +244,25 @@ class DroidCamUIMixin:
         )
         group.add(self.droidcam_record_dir_row)
 
+        rotation_row = Adw.ActionRow(
+            title="Rotation",
+            subtitle=(
+                "Rotate the preview and recordings clockwise; applies to "
+                "the next feed started"
+            ),
+        )
+        self._droidcam_rotation_values = list(ROTATION_VALUES)
+        self.droidcam_rotation_dropdown = Gtk.DropDown.new_from_strings(
+            [ROTATION_LABELS[value] for value in self._droidcam_rotation_values]
+        )
+        self.droidcam_rotation_dropdown.set_valign(Gtk.Align.CENTER)
+        self.droidcam_rotation_dropdown.connect(
+            "notify::selected",
+            lambda *_: self.mark_dirty("droidcam"),
+        )
+        rotation_row.add_suffix(self.droidcam_rotation_dropdown)
+        group.add(rotation_row)
+
         self.droidcam_feed_buttons: list[Gtk.Button] = []
         feed_actions = (
             (
@@ -418,6 +440,12 @@ class DroidCamUIMixin:
             port = int(round(self.droidcam_port_row.get_value()))
         except (TypeError, ValueError):
             port = 4747
+        rotation_index = self.droidcam_rotation_dropdown.get_selected()
+        rotation = (
+            self._droidcam_rotation_values[rotation_index]
+            if 0 <= rotation_index < len(self._droidcam_rotation_values)
+            else 0
+        )
         return {
             "mode": mode,
             "ip": self.droidcam_ip_row.get_text_value(),
@@ -426,6 +454,7 @@ class DroidCamUIMixin:
             "device": self._droidcam_selected_device(),
             "record_dir": self.droidcam_record_dir_row.get_text_value()
             or DEFAULT_RECORD_DIR,
+            "rotation": rotation,
             "listen_preview": bool(
                 self.droidcam_listen_preview_switch.get_active()
             ),
@@ -454,6 +483,10 @@ class DroidCamUIMixin:
         self._droidcam_refresh_devices(str(dc.get("device") or ""))
         self.droidcam_record_dir_row.set_text_value(
             str(dc.get("record_dir") or DEFAULT_RECORD_DIR)
+        )
+        rotation = normalize_rotation(dc.get("rotation", 0))
+        self.droidcam_rotation_dropdown.set_selected(
+            self._droidcam_rotation_values.index(rotation)
         )
         self.droidcam_listen_preview_switch.set_active(
             bool(dc.get("listen_preview", True))

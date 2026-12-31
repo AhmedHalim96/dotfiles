@@ -129,6 +129,7 @@ class DroidCamFeedMixin:
         if kind not in ("view", "record", "view_record"):
             raise ValueError(f"Unsupported camera feed mode: {kind}")
         ui = self._droidcam_ui_settings()
+        rotation = int(ui.get("rotation") or 0)
         device = device or self._droidcam_device_for_status()
         if not device:
             raise ValueError(
@@ -172,7 +173,9 @@ class DroidCamFeedMixin:
         try:
             if kind == "view":
                 assert player is not None
-                command = host_preview_command(device, player[0], player[1])
+                command = host_preview_command(
+                    device, player[0], player[1], rotation
+                )
                 with open(log_path, "wb") as log:
                     proc = subprocess.Popen(
                         command,
@@ -183,7 +186,9 @@ class DroidCamFeedMixin:
                     )
             elif kind == "record":
                 assert ffmpeg_path is not None and output is not None
-                command = host_record_command(device, output, ffmpeg_path)
+                command = host_record_command(
+                    device, output, ffmpeg_path, rotation
+                )
                 with open(log_path, "wb") as log:
                     proc = subprocess.Popen(
                         command,
@@ -198,7 +203,9 @@ class DroidCamFeedMixin:
                     and player is not None
                     and output is not None
                 )
-                command = host_combined_command(device, output, ffmpeg_path)
+                command = host_combined_command(
+                    device, output, ffmpeg_path, rotation
+                )
                 with open(log_path, "wb") as log:
                     proc = subprocess.Popen(
                         command,

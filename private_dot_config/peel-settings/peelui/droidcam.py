@@ -26,6 +26,13 @@ DEFAULT_PORT = 4747
 DEFAULT_SIZE = ""
 DEFAULT_RECORD_DIR = "~/Videos/Peel"
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "droidcam"
+ROTATION_VALUES = (0, 90, 180, 270)
+ROTATION_LABELS = {
+    0: "0° (no rotation)",
+    90: "90° clockwise",
+    180: "180°",
+    270: "270° clockwise (90° counter-clockwise)",
+}
 SYS_VIDEO_ROOT = Path("/sys/class/video4linux")
 
 
@@ -380,6 +387,26 @@ def camera_record_path(
     return candidate
 
 
+def normalize_rotation(value) -> int:
+    try:
+        rotation = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return rotation if rotation in ROTATION_VALUES else 0
+
+
+def rotation_filter(value) -> str:
+    """Return the ffmpeg/ffplay video filter for a clockwise rotation."""
+    rotation = normalize_rotation(value)
+    if rotation == 90:
+        return "transpose=1"
+    if rotation == 180:
+        return "hflip,vflip"
+    if rotation == 270:
+        return "transpose=2"
+    return ""
+
+
 def find_preview_player() -> tuple[str, str] | None:
     mpv = shutil.which("mpv")
     if mpv:
@@ -394,29 +421,42 @@ def host_preview_command(
     path: str,
     player_kind: str = "mpv",
     player_path: str | None = None,
+    rotation=0,
 ) -> list[str]:
     executable = player_path or ("mpv" if player_kind == "mpv" else "ffplay")
+    rotation = normalize_rotation(rotation)
     if player_kind == "ffplay":
-        return [
+        command = [
             executable,
             "-hide_banner",
             "-loglevel",
             "error",
-            "-f",
-            "v4l2",
-            "-i",
-            str(path),
-            "-window_title",
-            "Peel Camera",
         ]
-    return [
+        video_filter = rotation_filter(rotation)
+        if video_filter:
+            command.extend(["-vf", video_filter])
+        command.extend(
+            [
+                "-f",
+                "v4l2",
+                "-i",
+                str(path),
+                "-window_title",
+                "Peel Camera",
+            ]
+        )
+        return command
+    command = [
         executable,
         "--no-config",
         "--force-window=yes",
         "--title=Peel Camera",
         "--autofit=960x720",
-        f"av://v4l2:{path}",
     ]
+    if rotation:
+        command.append(f"--video-rotate={rotation}")
+    command.append(f"av://v4l2:{path}")
+    return command
 
 
 def preview_stdin_command(
@@ -449,21 +489,31 @@ def _host_input_args(path: str) -> list[str]:
     return ["-f", "v4l2", "-i", str(path)]
 
 
-def _host_encode_args() -> list[str]:
-    return [
-        "-map",
-        "0:v:0",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
-        "-pix_fmt",
-        "yuv420p",
-    ]
+def _host_encode_args(rotation=0) -> list[str]:
+    args: list[str] = []
+    video_filter = rotation_filter(rotation)
+    if video_filter:
+        args.extend(["-vf", video_filter])
+    args.extend(
+        [
+            "-map",
+            "0:v:0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+        ]
+    )
+    return args
 
 
 def host_record_command(
-    path: str, output: str | Path, ffmpeg_path: str = "ffmpeg"
+    path: str,
+    output: str | Path,
+    ffmpeg_path: str = "ffmpeg",
+    rotation=0,
 ) -> list[str]:
     return [
         ffmpeg_path,
@@ -473,7 +523,7 @@ def host_record_command(
         "-nostdin",
         "-n",
         *_host_input_args(path),
-        *_host_encode_args(),
+        *_host_encode_args(rotation),
         "-movflags",
         "+faststart",
         str(output),
@@ -492,7 +542,10 @@ def _escape_tee_url(value: str) -> str:
 
 
 def host_combined_command(
-    path: str, output: str | Path, ffmpeg_path: str = "ffmpeg"
+    path: str,
+    output: str | Path,
+    ffmpeg_path: str = "ffmpeg",
+    rotation=0,
 ) -> list[str]:
     escaped = _escape_tee_url(str(output))
     tee = f"[f=mpegts]pipe:1|[f=mp4:movflags=+faststart]{escaped}"
@@ -504,7 +557,7 @@ def host_combined_command(
         "-nostdin",
         "-n",
         *_host_input_args(path),
-        *_host_encode_args(),
+        *_host_encode_args(rotation),
         "-f",
         "tee",
         tee,

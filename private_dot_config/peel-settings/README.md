@@ -370,12 +370,11 @@ existing commands and imports working. The implementation is split by concern:
 
 The app uses a GNOME Settings-style vertical sidebar grouped into sections.
 On narrow windows it collapses into a page list with back navigation, while
-the Apply and Reset buttons stay in the page header. The Bar and Dock pages
-show all of their sections on one scrolling page. Pages with several modules
-expand their subtab list vertically under the active main tab in the sidebar
-(Mango: Layout/Colors/Effects; App integrations:
-Terminal/Editors/Desktop/Browser; Tools: Screenshot/Recording/Tools;
-Wallpaper: Wallpaper/Extraction; System:
+the Apply and Reset buttons stay in the page header. The Bar, Dock and
+Wallpaper pages show all of their sections on one scrolling page. Pages with
+several modules expand their subtab list vertically under the active main tab
+in the sidebar (Mango: Layout/Colors/Effects/Keybindings; App integrations:
+Terminal/Editors/Desktop/Browser; Tools: Screenshot/Recording/Tools; System:
 Status/Lock screen/Login screen/Boot menu), and remember the last subtab when
 you return to a main tab. The Notifications page selects the notification
 backend and shows only the controls for the selected backend: Peel
@@ -403,8 +402,23 @@ Sidebar sections:
   the far right and is not draggable. Notifications and the notification bell
   belong to the eww bar and its standalone overlay.
 - **Mango** — border width/radius, inner and outer gaps, focused/unfocused
-  opacity, blur and shadows, plus every window color (focus, urgent, drop,
-  split, maximized, scratchpad, global, overlay, root, shadow).
+  opacity, blur and shadows, every window color (focus, urgent, drop, split,
+  maximized, scratchpad, global, overlay, root, shadow), and keybindings.
+  The Keybindings tab is a read-only table combining current Mango bindings
+  parsed from `config.conf` (and its sourced files) with Peel overrides.
+  Columns are Mode (full mode name), Modifiers, Key, Action and Value, with
+  edit and delete buttons at the end of every row. The table body scrolls
+  vertically under a sticky header and scrolls horizontally on narrow windows.
+  Delete is enabled for Peel overrides (reverting an overridden config binding
+  or removing a custom row). A toolbar
+  above the table provides search (key, action, value and action description),
+  mode and source filters, plus Add. Add and edit open a modal dialog with
+  mode and three modifier dropdowns (including `None`), key
+  capture, a searchable action menu labelled with the config action name and
+  an explanation subtitle, and the value field. New entries are inserted at
+  the top. Editing a hand-written binding creates an override entry; the
+  original `conf.d/keybinds.conf` stays untouched. Apply writes managed
+  entries as `bind=` lines in `peel.conf` and Mango reloads automatically.
 - **Displays** — detects connected outputs with `wlr-randr` and edits Mango
   `monitor_rule` entries: enable/disable, resolution and refresh rate, scale,
   X/Y arrangement, rotation/flip (all eight transforms), VRR/adaptive sync and
@@ -429,7 +443,9 @@ Sidebar sections:
   lists detected virtual cameras (Auto prefers `/dev/video0`). Once the camera
   is connected, **View**, **Record** and **View & Record** start an mpv/ffplay
   preview, an ffmpeg MP4 recording in the chosen folder, or both at once.
-  **Stop feed** finalizes the recording while leaving the client running;
+  The **Rotation** dropdown rotates the preview and recordings clockwise by
+  0°, 90°, 180° or 270° for the next feed started. **Stop feed** finalizes the
+  recording while leaving the client running;
   **Stop DroidCam** stops the client, listener and feed. The **View camera feed
   automatically** and **Record camera feed automatically** switches control
   what the listener starts on connect and are saved with Apply. Connection and
@@ -724,8 +740,9 @@ stops the timer and removes the generated units.
   load their section from it at invocation time. The legacy
   `~/.config/peel/screenshot.toml` is still used as a fallback until the
   generated config exists, and is never modified by Peel Settings.
-- **DroidCam** — connection fields, recording folder and automatic listener
-  switches are stored under `settings.json` `droidcam`; Apply only saves them
+- **DroidCam** — connection fields, recording folder, rotation and automatic
+  listener switches are stored under `settings.json` `droidcam`; Apply only
+  saves them
   (no generated files or services are rewritten). The Start/View/Record buttons
   use the values currently shown on the page and manage their own background
   processes. Preview uses `mpv` (or `ffplay` fallback), recording uses
@@ -744,7 +761,11 @@ stops the timer and removes the generated units.
   second copy; otherwise the desktop entry is launched in its own transient
   systemd scope so stopping the dock does not stop apps it started.
 - **Mango** — `peel.conf` is sourced last from `config.conf`; the app asks
-  `mmsg dispatch reload_config` to reload it. Display rules are written to
+  `mmsg dispatch reload_config` to reload it. Custom keybindings are emitted
+  there with an explicit `key_mode=` before each mode group, so they work even
+  when the hand-written `conf.d/keybinds.conf` leaves Mango in a non-default
+  mode. Existing keybindings in `conf.d/keybinds.conf` are never touched.
+  Display rules are written to
   `peel-displays.conf`, which the generator sources *before*
   `conf.d/monitors.conf`: Mango applies only the first matching `monitor_rule`
   per output, so generated display edits win over the hand-written monitor
@@ -1254,7 +1275,7 @@ Selecting a preset applies it immediately across every target.
   rows from the live session and preserves rules for disconnected outputs so
   docked displays keep their layout.
 - DroidCam settings live under `settings.json` `droidcam` (`mode`, `ip`,
-  `port`, `size`, `device`, `record_dir`, `listen_preview`,
+  `port`, `size`, `device`, `record_dir`, `rotation`, `listen_preview`,
   `listen_record`). Stream connection is detected through the v4l2loopback
   `buffers` sysfs attribute; `droidcam-cli` is started video-only
   (`-nocontrols -v`) and the listener retries when the client exits or never

@@ -41,6 +41,7 @@ from .sanitize import (
     _sanitize_droidcam,
     _sanitize_layout,
     load_settings,
+    normalize_mango_binding,
     sanitize,
 )
 from .targets import TargetDirs, floorp_profile_dirs, resolve_floorp
@@ -72,6 +73,7 @@ __all__ = [
     "TargetDirs",
     "floorp_profile_dirs",
     "load_settings",
+    "normalize_mango_binding",
     "resolve_floorp",
     "sanitize",
 ]

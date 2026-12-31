@@ -1,4 +1,4 @@
-"""Wallpaper tab: preview, matugen extraction and automatic sync."""
+"""Wallpaper page: preview, matugen extraction and automatic sync."""
 
 from __future__ import annotations
 
@@ -19,19 +19,14 @@ from ..widgets import make_dropdown
 
 class WallpaperPageMixin:
     def build_wallpaper_page(self):
-        return self.make_tabbed_page(
-            "wallpaper",
+        return self.make_page(
             [
-                ("wallpaper", "Wallpaper", [self.build_wallpaper_group()]),
-                (
-                    "colors",
-                    "Colors",
-                    [self.build_wallpaper_colors_group()],
-                ),
+                self.build_wallpaper_group(),
+                self.build_wallpaper_colors_group(),
             ]
         )
 
-    # ---- Bar groups ---------------------------------------------------
+    # ---- Wallpaper groups ---------------------------------------------
 
     def build_wallpaper_group(self):
         group = Adw.PreferencesGroup(

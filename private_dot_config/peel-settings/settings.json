@@ -16,9 +16,6 @@
     "blue": "#8380ea",
     "bt_blue": "#6aa0e7"
   },
-  "bar": {
-    "runtime": "eww"
-  },
   "notifications": {
     "backend": "gtk"
   },
@@ -174,6 +171,7 @@
     "unfocused_opacity": 1.0,
     "blur": true,
     "shadow": false,
+    "keybindings": [],
     "colors": {
       "border": "#968e98",
       "focus": "#dcb9f8",
@@ -319,6 +317,7 @@
     "size": "",
     "device": "",
     "record_dir": "~/Videos/Peel",
+    "rotation": 90,
     "listen_preview": true,
     "listen_record": false
   },

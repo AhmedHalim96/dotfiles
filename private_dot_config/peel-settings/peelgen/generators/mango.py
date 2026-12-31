@@ -28,13 +28,36 @@ def mango_conf(settings: dict) -> str:
     ]
     for key, config_key in MANGO_COLOR_KEYS.items():
         lines.append(f"{config_key}={mango_hex(mango['colors'][key])}")
-    if settings["apps"]["gtklock"]["enabled"]:
-        lines.extend(
-            [
-                "",
-                "# Lock screen (the logind bridge also handles loginctl lock-session).",
-                "bind=SUPER+ALT,l,spawn,gtklock",
-            ]
-        )
+
+    # peel.conf is sourced after conf.d/keybinds.conf, which may leave Mango's
+    # current key_mode set to the last mode in that file. Always select a mode
+    # explicitly before emitting binds from the generated override fragment.
+    keybindings = mango.get("keybindings") or []
+    lock_binding = settings["apps"]["gtklock"]["enabled"]
+    if lock_binding or keybindings:
+        lines.extend(["", "# Custom keybindings (managed by Peel Settings)."])
+        current_mode = None
+        if lock_binding:
+            lines.extend(
+                [
+                    "# Lock screen (the logind bridge also handles loginctl lock-session).",
+                    "key_mode=default",
+                    "bind=SUPER+ALT,l,spawn,gtklock",
+                ]
+            )
+            current_mode = "default"
+        for binding in keybindings:
+            mode = binding.get("mode") or "default"
+            if mode != current_mode:
+                lines.append(f"key_mode={mode}")
+                current_mode = mode
+            line = (
+                f"bind={binding.get('mods') or 'NONE'},"
+                f"{binding.get('key')},{binding.get('action')}"
+            )
+            args = binding.get("args") or ""
+            if args:
+                line += f",{args}"
+            lines.append(line)
     lines.append("")
     return "\n".join(lines)

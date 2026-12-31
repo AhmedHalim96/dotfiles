@@ -361,6 +361,47 @@ class DroidCamRecordingTests(unittest.TestCase):
             combined,
         )
 
+    def test_rotation_filters_and_commands(self) -> None:
+        self.assertEqual(droidcam.normalize_rotation("90"), 90)
+        self.assertEqual(droidcam.normalize_rotation(360), 0)
+        self.assertEqual(droidcam.normalize_rotation("bad"), 0)
+        self.assertEqual(droidcam.rotation_filter(0), "")
+        self.assertEqual(droidcam.rotation_filter(90), "transpose=1")
+        self.assertEqual(droidcam.rotation_filter(180), "hflip,vflip")
+        self.assertEqual(droidcam.rotation_filter(270), "transpose=2")
+
+        mpv = droidcam.host_preview_command(
+            "/dev/video0", "mpv", "/usr/bin/mpv", 90
+        )
+        self.assertIn("--video-rotate=90", mpv)
+        self.assertEqual(mpv[-1], "av://v4l2:/dev/video0")
+        self.assertNotIn(
+            "--video-rotate=0",
+            droidcam.host_preview_command("/dev/video0", "mpv", "/usr/bin/mpv"),
+        )
+        ffplay = droidcam.host_preview_command(
+            "/dev/video0", "ffplay", "/usr/bin/ffplay", 270
+        )
+        self.assertEqual(
+            ffplay[ffplay.index("-vf") + 1], "transpose=2"
+        )
+        record = droidcam.host_record_command(
+            "/dev/video0", "/tmp/cam.mp4", "/usr/bin/ffmpeg", 90
+        )
+        self.assertEqual(record[record.index("-vf") + 1], "transpose=1")
+        combined = droidcam.host_combined_command(
+            "/dev/video0", "/tmp/cam.mp4", "/usr/bin/ffmpeg", 180
+        )
+        self.assertEqual(
+            combined[combined.index("-vf") + 1], "hflip,vflip"
+        )
+        self.assertNotIn(
+            "-vf",
+            droidcam.host_record_command(
+                "/dev/video0", "/tmp/cam.mp4", "/usr/bin/ffmpeg"
+            ),
+        )
+
     def test_terminate_process_group(self) -> None:
         proc = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(30)"],
@@ -381,6 +422,7 @@ class DroidCamSchemaTests(unittest.TestCase):
                 "size": "",
                 "device": "",
                 "record_dir": "~/Videos/Peel",
+                "rotation": 0,
                 "listen_preview": True,
                 "listen_record": False,
             },
@@ -396,6 +438,7 @@ class DroidCamSchemaTests(unittest.TestCase):
             "size": "1280x720",
             "device": "/dev/video5",
             "record_dir": "/tmp/cam",
+            "rotation": 270,
             "listen_preview": False,
             "listen_record": True,
         }
@@ -408,6 +451,7 @@ class DroidCamSchemaTests(unittest.TestCase):
                 "size": "huge",
                 "device": "/dev/sda",
                 "record_dir": "",
+                "rotation": 45,
                 "listen_preview": 0,
                 "listen_record": "yes",
             }
@@ -421,10 +465,14 @@ class DroidCamSchemaTests(unittest.TestCase):
                 "size": "",
                 "device": "",
                 "record_dir": "~/Videos/Peel",
+                "rotation": 0,
                 "listen_preview": False,
                 "listen_record": True,
             },
         )
+        self.assertEqual(_sanitize_droidcam({"rotation": 90})["rotation"], 90)
+        self.assertEqual(_sanitize_droidcam({"rotation": 180})["rotation"], 180)
+        self.assertEqual(_sanitize_droidcam({"rotation": 360})["rotation"], 0)
         clamped = _sanitize_droidcam({"port": 99999})
         self.assertEqual(clamped["port"], 65535)
         self.assertEqual(
