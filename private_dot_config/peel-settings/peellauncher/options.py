@@ -790,6 +790,7 @@ def _apply_json_config(raw: dict, config: dict) -> None:
             "backend",
             "width",
             "lines",
+            "dmenu_lines",
             "font",
             "icon_theme",
             "icon_size",
@@ -836,11 +837,14 @@ def resolve_launcher_options(
     """Merge base JSON config, optional INI/JSON config, overrides and CLI."""
     config = copy.deepcopy(base_config)
     effective = LauncherOptions()
+    json_config_has_lines = False
 
     if cli.config_path:
         path = Path(cli.config_path).expanduser()
         if _looks_like_json(path):
-            _apply_json_config(_parse_json_config(path), config)
+            raw_config = _parse_json_config(path)
+            json_config_has_lines = "lines" in raw_config
+            _apply_json_config(raw_config, config)
         else:
             _apply_ini_sections(_parse_ini(path), config, effective)
     for override in cli.overrides:
@@ -864,6 +868,19 @@ def resolve_launcher_options(
     effective.show_version = cli.show_version
     effective.explicit = set(cli.explicit)
 
+    if (
+        effective.mode == "dmenu"
+        and effective.lines is None
+        and not json_config_has_lines
+    ):
+        try:
+            dmenu_lines = max(
+                0,
+                int(config.get("dmenu_lines", config.get("lines", 12))),
+            )
+        except (TypeError, ValueError):
+            dmenu_lines = max(0, int(config.get("lines", 12)))
+        config["lines"] = dmenu_lines
     if effective.lines is not None:
         config["lines"] = max(0, int(effective.lines))
     if effective.width_chars is not None:

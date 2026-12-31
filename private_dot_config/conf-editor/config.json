@@ -5,7 +5,7 @@
   "dirs": [
    "~/.config/mango",
    "~/.config/eww",
-   "~/coding/python/peel/"
+   "~/.config/peel-settings"
   ],
   "paths": [
     "~/.config/alacritty/alacritty.toml",

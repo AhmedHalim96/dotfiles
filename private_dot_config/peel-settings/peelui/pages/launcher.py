@@ -9,6 +9,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gtk  # noqa: E402
 
+from peellauncher import frecency  # noqa: E402
 from ..widgets import NumberRow, TextRow, make_dropdown
 
 LAUNCHER_ANCHOR_CHOICES = (
@@ -56,26 +57,29 @@ def live_monitor_names() -> list[str]:
 
 class LauncherPageMixin:
     def build_launcher_page(self):
+        self.launcher_native_group = None
+        self.launcher_placement_group = None
+        self.fuzzel_group = None
         return self.make_page(
             [
+                self.build_launcher_backend_group(),
                 self.build_launcher_group(),
                 self.build_launcher_placement_group(),
                 self.build_fuzzel_group(),
             ]
         )
 
-    def build_launcher_group(self):
+    def build_launcher_backend_group(self):
         self.launcher_number_rows: dict[str, NumberRow] = {}
         self.launcher_text_rows: dict[str, TextRow] = {}
         self._launcher_backend_guard = False
-        launcher = self.settings["launcher"]
         group = Adw.PreferencesGroup(
-            title="Peel launcher",
+            title="Launcher",
             description=(
                 "Choose the backend behind 'peel launch'. The switch takes "
                 "effect on the next invocation, so fuzzel stays available as "
-                "a fallback. Native styling applies to the Peel launcher and "
-                "is regenerated with the palette."
+                "a fallback. Settings for the selected backend are shown "
+                "below."
             ),
         )
         self.launcher_backend_row = Adw.ActionRow(
@@ -102,6 +106,47 @@ class LauncherPageMixin:
             "notify::active", lambda *_: self.mark_dirty("launcher")
         )
         group.add(self.launcher_settings_search_row)
+
+        self.launcher_history_row = Adw.ActionRow(
+            title="Launch history",
+            subtitle=(
+                "Keep recent and frequently launched apps at the top of the "
+                "Peel launcher"
+            ),
+        )
+        self.launcher_clear_history_button = Gtk.Button(
+            label="Clear history"
+        )
+        self.launcher_clear_history_button.add_css_class(
+            "destructive-action"
+        )
+        self.launcher_clear_history_button.set_valign(Gtk.Align.CENTER)
+        self.launcher_clear_history_button.connect(
+            "clicked", self.on_launcher_clear_history
+        )
+        self.launcher_history_row.add_suffix(
+            self.launcher_clear_history_button
+        )
+        group.add(self.launcher_history_row)
+        return group
+
+    def on_launcher_clear_history(self, *_args):
+        try:
+            frecency.clear_history(frecency.configured_history_path())
+        except OSError as exc:
+            self.toast(f"Could not clear launch history: {exc}")
+            return
+        self.toast("Launch history cleared")
+
+    def build_launcher_group(self):
+        launcher = self.settings["launcher"]
+        group = Adw.PreferencesGroup(
+            title="Peel launcher",
+            description=(
+                "Native launcher styling and search behavior. Native styling "
+                "is regenerated with the palette."
+            ),
+        )
 
         for key, title, subtitle in (
             ("font", "Font", "GTK CSS font, e.g. FiraCode Nerd Font:size=11"),
@@ -133,6 +178,15 @@ class LauncherPageMixin:
         for key, title, subtitle, low, high, step, suffix in (
             ("width", "Width", "Launcher panel width", 300, 1400, 10, "px"),
             ("lines", "Lines", "Visible result rows before scrolling", 1, 50, 1, ""),
+            (
+                "dmenu_lines",
+                "dmenu lines",
+                "Default visible result rows for --dmenu prompts",
+                1,
+                50,
+                1,
+                "",
+            ),
             ("icon_size", "Icon size", "Application icon size", 16, 64, 1, "px"),
             ("border_width", "Border width", "Launcher outline", 0, 10, 1, "px"),
             ("border_radius", "Corner radius", "Launcher rounding", 0, 40, 1, "px"),
@@ -165,6 +219,7 @@ class LauncherPageMixin:
         opacity.scale = 0.01
         self.launcher_number_rows["opacity"] = opacity
         group.add(opacity)
+        self.launcher_native_group = group
         return group
 
     def build_launcher_placement_group(self):
@@ -269,7 +324,21 @@ class LauncherPageMixin:
             )
             self.launcher_placement_rows[f"monitor_{key}"] = row
             group.add(row)
+        self.launcher_placement_group = group
         return group
+
+    def _sync_launcher_backend_controls(self):
+        dropdown = getattr(self, "launcher_backend_dropdown", None)
+        if dropdown is None:
+            return
+        is_peel = dropdown.get_selected() == 0
+        for attr in ("launcher_native_group", "launcher_placement_group"):
+            group = getattr(self, attr, None)
+            if group is not None:
+                group.set_visible(is_peel)
+        fuzzel_group = getattr(self, "fuzzel_group", None)
+        if fuzzel_group is not None:
+            fuzzel_group.set_visible(not is_peel)
 
     def on_launcher_backend_changed(self, dropdown, _param):
         if self._launcher_backend_guard:
@@ -280,6 +349,7 @@ class LauncherPageMixin:
                 if dropdown.get_selected() == 0
                 else "fuzzel — forwards arguments unchanged"
             )
+        self._sync_launcher_backend_controls()
         self.mark_dirty("launcher")
 
     def _global_launcher_placement(self) -> dict:
@@ -445,6 +515,7 @@ class LauncherPageMixin:
             )
             self.fuzzel_number_rows[key] = row
             group.add(row)
+        self.fuzzel_group = group
         return group
 
     def populate_launcher(self, settings: dict):
@@ -530,6 +601,7 @@ class LauncherPageMixin:
         finally:
             self._launcher_placement_guard = False
             self._launcher_backend_guard = False
+        self._sync_launcher_backend_controls()
         self._sync_launcher_monitor_controls()
 
     def collect_launcher(self, data: dict):
@@ -556,6 +628,9 @@ class LauncherPageMixin:
             ].get_text_value(),
             "width": round(self.launcher_number_rows["width"].get_value()),
             "lines": round(self.launcher_number_rows["lines"].get_value()),
+            "dmenu_lines": round(
+                self.launcher_number_rows["dmenu_lines"].get_value()
+            ),
             "icon_size": round(self.launcher_number_rows["icon_size"].get_value()),
             "icon_position": ("left", "right", "hidden")[
                 self.launcher_icon_position_dropdown.get_selected()

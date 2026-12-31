@@ -371,27 +371,27 @@ def validate_generated(
 
     commands_config = dirs.peel / COMMANDS_CONFIG_FILE
     if not commands_config.is_file():
-        errors.append("Commands: config.toml is missing")
+        errors.append("Tools: config.toml is missing")
     else:
         try:
             parsed_commands = tomllib.loads(
                 commands_config.read_text(encoding="utf-8")
             )
         except (OSError, tomllib.TOMLDecodeError) as exc:
-            errors.append(f"Commands: {exc}")
+            errors.append(f"Tools: {exc}")
         else:
             expected_sections = (settings or {}).get("commands") or {}
             for section in COMMANDS_SECTIONS:
                 actual = parsed_commands.get(section)
                 if not isinstance(actual, dict):
                     errors.append(
-                        f"Commands: config.toml is missing [{section}]"
+                        f"Tools: config.toml is missing [{section}]"
                     )
                     continue
                 expected = expected_sections.get(section)
                 if isinstance(expected, dict) and actual != expected:
                     errors.append(
-                        f"Commands: config.toml [{section}] does not match settings"
+                        f"Tools: config.toml [{section}] does not match settings"
                     )
 
     return errors

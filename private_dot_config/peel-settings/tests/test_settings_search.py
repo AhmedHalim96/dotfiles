@@ -238,3 +238,165 @@ class SettingsSearchDeepLinkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SidebarCollapseTests(unittest.TestCase):
+    def test_sidebar_sections_and_subtab_menus_toggle(self) -> None:
+        from peelui.window_ui import _WindowUIMixin
+
+        class TextEntry:
+            def __init__(self):
+                self.text = ""
+
+            def get_text(self):
+                return self.text
+
+        class Stack:
+            def get_visible_child_name(self):
+                return "wallpaper"
+
+        class Widget:
+            def __init__(self):
+                self.visible = True
+                self.icon = None
+                self.tooltip = None
+                self.expanded = False
+                self.text = ""
+
+            def set_visible(self, value):
+                self.visible = bool(value)
+
+            def set_from_icon_name(self, value):
+                self.icon = value
+
+            def set_tooltip_text(self, value):
+                self.tooltip = value
+
+            def set_expanded(self, value, animate=True):
+                self.expanded = bool(value)
+
+        def make_entry(name, subtitle_names=(), section=None, current=False):
+            button = Widget()
+            container = Widget()
+            arrow = Widget()
+            toggle = Widget()
+            revealer = Widget() if subtitle_names else None
+            entry = {
+                "name": name,
+                "title": name.title(),
+                "button": button,
+                "label": Widget(),
+                "arrow": arrow,
+                "toggle": toggle if subtitle_names else None,
+                "container": container,
+                "section": section,
+                "expanded_override": None,
+                "page_visible": True,
+                "revealer": revealer,
+                "subtabs": [
+                    {
+                        "name": sub,
+                        "title": sub.title(),
+                        "button": Widget(),
+                        "label": Widget(),
+                    }
+                    for sub in subtitle_names
+                ],
+            }
+            return entry
+
+        mixin = object.__new__(_WindowUIMixin)
+        mixin.search_entry = TextEntry()
+        mixin.stack = Stack()
+        mixin._sidebar_empty_label = Widget()
+        appearance = {
+            "title": "Appearance",
+            "heading": Widget(),
+            "label": Widget(),
+            "arrow": Widget(),
+            "expanded": True,
+            "entries": [],
+        }
+        desktop = {
+            "title": "Desktop",
+            "heading": Widget(),
+            "label": Widget(),
+            "arrow": Widget(),
+            "expanded": True,
+            "entries": [],
+        }
+        wallpaper = make_entry(
+            "wallpaper", ("wallpaper", "colors"), appearance, current=True
+        )
+        theme = make_entry("theme", (), appearance)
+        bar = make_entry("bar", ("layout", "modules"), desktop)
+        appearance["entries"] = [wallpaper, theme]
+        desktop["entries"] = [bar]
+        mixin._sidebar_sections = [appearance, desktop]
+        mixin._sidebar_pages = [wallpaper, theme, bar]
+        mixin._search_index = {
+            "wallpaper": {
+                "title": "Wallpaper",
+                "category": "Appearance",
+                "subtabs": {
+                    "wallpaper": "Wallpaper sync",
+                    "colors": "Colors palette",
+                },
+            },
+            "theme": {
+                "title": "Theme",
+                "category": "Appearance",
+                "text": "Palette colors",
+                "subtabs": {},
+            },
+            "bar": {
+                "title": "Bar",
+                "category": "Desktop",
+                "subtabs": {"layout": "Layout", "modules": "Modules"},
+            },
+        }
+
+        mixin._refresh_sidebar_filter()
+        self.assertTrue(wallpaper["revealer"].expanded)
+        self.assertFalse(bar["revealer"].expanded)
+        self.assertEqual(wallpaper["arrow"].icon, "pan-down-symbolic")
+        self.assertEqual(bar["arrow"].icon, "pan-end-symbolic")
+
+        # Current page submenu collapses and expands manually.
+        mixin._on_subtab_toggle_clicked(None, "wallpaper")
+        self.assertFalse(wallpaper["revealer"].expanded)
+        self.assertEqual(wallpaper["arrow"].icon, "pan-end-symbolic")
+        mixin._on_subtab_toggle_clicked(None, "wallpaper")
+        self.assertTrue(wallpaper["revealer"].expanded)
+
+        # A non-current menu can be expanded independently.
+        mixin._on_subtab_toggle_clicked(None, "bar")
+        self.assertTrue(bar["revealer"].expanded)
+        self.assertEqual(bar["arrow"].icon, "pan-down-symbolic")
+
+        # Category sections collapse and expand their entries.
+        mixin._on_sidebar_section_clicked(None, "Appearance")
+        self.assertFalse(appearance["expanded"])
+        self.assertEqual(appearance["arrow"].icon, "pan-end-symbolic")
+        self.assertTrue(appearance["heading"].visible)
+        self.assertFalse(wallpaper["container"].visible)
+        self.assertFalse(theme["button"].visible)
+        self.assertTrue(bar["container"].visible)
+        mixin._on_sidebar_section_clicked(None, "Appearance")
+        self.assertTrue(appearance["expanded"])
+        self.assertTrue(wallpaper["container"].visible)
+        self.assertTrue(theme["button"].visible)
+
+        # Search temporarily reveals matches even in a collapsed section.
+        mixin._on_sidebar_section_clicked(None, "Appearance")
+        mixin.search_entry.text = "wallpaper"
+        mixin._refresh_sidebar_filter()
+        self.assertTrue(wallpaper["container"].visible)
+        self.assertTrue(wallpaper["revealer"].visible)
+        self.assertTrue(wallpaper["revealer"].expanded)
+        self.assertFalse(theme["button"].visible)
+        self.assertFalse(bar["container"].visible)
+        mixin.search_entry.text = ""
+        mixin._refresh_sidebar_filter()
+        self.assertFalse(wallpaper["container"].visible)
+        self.assertTrue(appearance["heading"].visible)

@@ -42,6 +42,7 @@ def launcher_config(settings: dict) -> str:
         "backend": launcher["backend"],
         "width": launcher["width"],
         "lines": launcher["lines"],
+        "dmenu_lines": launcher.get("dmenu_lines", launcher["lines"]),
         "font": launcher["font"],
         "icon_theme": launcher["icon_theme"],
         "icon_size": launcher["icon_size"],

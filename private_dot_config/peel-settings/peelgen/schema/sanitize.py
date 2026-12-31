@@ -27,6 +27,7 @@ from .defaults import (
     RECORD_CONTAINERS,
     RECORD_PIXEL_FORMATS,
     RECORD_PRESETS,
+    record_codec_for_container,
     SCHEME_MODES,
     SCHEME_PREFERS,
     SCHEME_TYPES,
@@ -197,8 +198,17 @@ def _sanitize_commands(raw: dict) -> dict:
 
     shot_format = shot.get("format")
     urgency = notify.get("default_urgency")
-    container = record.get("container")
-    codec = record.get("codec")
+    container = (
+        record.get("container")
+        if record.get("container") in RECORD_CONTAINERS
+        else record_defaults["container"]
+    )
+    codec = (
+        record.get("codec")
+        if record.get("codec") in RECORD_CODECS
+        else record_defaults["codec"]
+    )
+    codec = record_codec_for_container(container, codec)
     preset = record.get("preset")
     pixel_format = record.get("pixel_format")
 
@@ -276,14 +286,8 @@ def _sanitize_commands(raw: dict) -> dict:
         },
         "record": {
             "save_dir": line(record.get("save_dir"), "", 400),
-            "container": (
-                container
-                if container in RECORD_CONTAINERS
-                else record_defaults["container"]
-            ),
-            "codec": (
-                codec if codec in RECORD_CODECS else record_defaults["codec"]
-            ),
+            "container": container,
+            "codec": codec,
             "preset": (
                 preset if preset in RECORD_PRESETS else record_defaults["preset"]
             ),
@@ -493,6 +497,12 @@ def sanitize(settings: dict) -> dict:
         ),
         "lines": clamp_int(
             raw_launcher.get("lines"), 1, 50, DEFAULT_LAUNCHER["lines"]
+        ),
+        "dmenu_lines": clamp_int(
+            raw_launcher.get("dmenu_lines"),
+            1,
+            50,
+            DEFAULT_LAUNCHER["dmenu_lines"],
         ),
         "font": text(
             raw_launcher.get("font"), DEFAULT_LAUNCHER["font"], 120

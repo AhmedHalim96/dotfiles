@@ -87,7 +87,7 @@ fuzzel indexes the same desktop entries. The **Launcher** page has a
 default) that disables the entries and removes the generated files on Apply.
 
 `peel` is the CLI interface for this project. It also exposes the desktop
-command modules using the configuration generated from the **Commands** page:
+command modules using the configuration generated from the **Tools** page:
 
 ```sh
 peel screenshot region
@@ -298,7 +298,9 @@ existing commands and imports working. The implementation is split by concern:
   (`filename,name,generic,exec,categories,keywords,comment`),
   `--show-actions` desktop action entries, launch prefix/terminal, config,
   override and check-config options, plus `--list-executables-in-path` with
-  typed command arguments.
+  typed command arguments. History is stored in
+  `~/.local/state/peel-launcher/history.json`; the Launcher settings page has a
+  **Clear history** button.
 - `peel-dock/peel_dock.py` — executable entry point for the GTK3 +
   gtk-layer-shell dock daemon. The implementation lives in the
   `peel-dock/peeldock/` package (`config`, `loaders`, `mango`, `render`,
@@ -347,9 +349,10 @@ existing commands and imports working. The implementation is split by concern:
   `droidcam-cli`/ffmpeg/mpv commands and computing camera recording paths.
 - `peelui/packages.py` — GTK-free package helpers for pacman/AUR cache sizes,
   orphan discovery, package search, available updates, IgnorePkg pinning,
-  paccache/pacman/systemd command construction, the existing
-  `paccache-download` service mode/status, update-reminder preferences/units,
-  reusable sudo/pkexec privileged execution and safe cache directory cleanup.
+  paccache/pacman/systemd/`yay` command construction, repo and AUR update
+  discovery, the existing `paccache-download` service mode/status,
+  update-reminder preferences/units, reusable sudo/pkexec privileged execution
+  and safe cache directory cleanup.
 - `peel/update_reminder.py` — user-timer entry point that checks `pacman -Qu`
   and sends an update-reminder desktop notification while reminders are
   enabled.
@@ -372,19 +375,22 @@ The app uses a GNOME Settings-style vertical sidebar grouped into sections.
 On narrow windows it collapses into a page list with back navigation, while
 the Apply and Reset buttons stay in the page header. Pages with several
 modules expand their subtab list vertically under the active main tab in the
-sidebar (Bar: General/Appearance/Layout; Mango: Layout/Colors/Effects; Apps:
-Terminal/Editors/Desktop/Browser; Commands:
-Screenshot/Notifications/Recording/Tools; Dock: Behaviour/Appearance/Items;
+sidebar (Bar: General/Appearance/Layout; Mango: Layout/Colors/Effects; App
+integrations: Terminal/Editors/Desktop/Browser; Tools:
+Screenshot/Recording/Tools; Dock: Behaviour/Appearance/Items;
 Wallpaper: Wallpaper/Extraction; System:
 Status/Lock screen/Login screen/Boot menu), and remember the last subtab when
 you return to a main tab. The Notifications page selects the notification
-backend and edits SwayNC geometry and theme settings.
+backend and shows only the controls for the selected backend: Peel
+notification defaults for the native backend, or SwayNC geometry and theme
+settings for SwayNC.
 
 Sidebar sections:
-- **Appearance** — Wallpaper, Palette & theme, GTK & Qt.
+- **Appearance** — Wallpaper, Palette & theme, GTK & Qt, App integrations.
 - **Desktop** — Bar, Dock, Launcher, Notifications, Mango, Displays.
-- **Apps & Tools** — App themes, DroidCam, Commands.
+- **Apps & Tools** — DroidCam, Tools.
 - **System** — System health, lock screen, login screen and boot menu, plus
+  Hardware for read-only hardware health checks and periodic reports, and
   Packages for maintenance, package search/install/pin/uninstall,
   auto-update management and update reminders.
 
@@ -443,10 +449,13 @@ Sidebar sections:
   backend). Native notifications render in both bar runtimes: the GTK bar
   embeds the overlay, while eww runs `peel-notify-ui.service`. The eww
   control center reads the active backend and routes its status and actions
-  through `peelbar/notifications/bridge.py`. SwayNC position, panel and
-  notification size, timeout, opacity, corner radius and the Peel theme switch
-  are grouped on the same page.
-- **App themes** — kitty background opacity, font family and size; the
+  through `peelbar/notifications/bridge.py`. With **Peel (native)** selected,
+  the page shows the `peel notify` defaults (duplicate suppression window,
+  default urgency, app name and icon) and a test-notification button. With
+  **SwayNC** selected, it shows SwayNC position, panel and notification size,
+  timeout, opacity, corner radius and the Peel theme switch. Only the selected
+  backend's settings are visible.
+- **App integrations** — kitty background opacity, font family and size; the
   Starship prompt switch; the Yazi theme switch; the Neovim/LazyVim
   colorscheme switch with transparent-background control; the Zed theme
   switch; the CopyQ theme switch with its accent choice; the Strata Peel theme
@@ -466,18 +475,22 @@ Sidebar sections:
   - **Manage packages** — a Synaptic-like table of the full package catalog
     (official repositories from `pacman -Ss` plus installed foreign/local
     packages from `pacman -Qm`) with columns for package, installed and
-    available versions, repository, status and description. The search field
-    filters by name, repository or description, and the status dropdown
-    filters by **All packages**, **Installed**, **Not installed**, **Pinned**,
-    **Updates available** or **Foreign / local**. Click column headers to sort,
-    and multi-select rows in the table. Right-click the selection (or use the
-    **Actions** menu) to **Install selected** with `pacman -S --needed
-    --noconfirm`, **Uninstall selected** with `pacman -Rns --noconfirm`,
-    **Pin selected** or **Unpin selected**. Batch actions send all eligible
-    selected packages in one `pacman` or `IgnorePkg` update; pinning
-    adds/removes packages in `IgnorePkg` in `/etc/pacman.conf` so upgrades
-    skip their installed version. The footer shows the selected package
-    details or a summary of the selection.
+    available versions, repository, status and description. Typing in the
+    search field also queries the installed AUR helper (`yay -Ss --aur` or
+    `paru`) and adds matching AUR packages with the `aur` repository. The
+    search field filters by name, repository or description, and the status
+    dropdown filters by **All packages**, **Installed**, **Not installed**,
+    **Pinned**, **Updates available** or **Foreign / AUR / local**. Click
+    column headers to sort, and multi-select rows in the table. Right-click the
+    selection (or use the **Actions** menu) to **Install selected**:
+    repository packages use `pacman -S --needed --noconfirm`, AUR packages use
+    `<helper> -S --aur --needed --noconfirm`, and mixed selections install the
+    repository batch first and then the AUR batch. **Uninstall selected** uses
+    `pacman -Rns --noconfirm` (or `IgnorePkg` updates for pinning), and works
+    for installed AUR/foreign packages too. **Pin selected** or **Unpin
+    selected** add/remove packages in `IgnorePkg` in `/etc/pacman.conf` so
+    upgrades skip their installed version. The footer shows the selected
+    package details or a summary of the selection.
   - **Updates** — manages the system's existing `paccache-download.service`
     and `paccache-download.timer` instead of creating a duplicate timer. It
     reports the current mode, timer state, last and next run; can enable or
@@ -485,58 +498,78 @@ Sidebar sections:
     download-only (`pacman -Syuw --noconfirm`, the existing service command)
     and download-and-install (`pacman -Syu --noconfirm`, via a Peel drop-in at
     `/etc/systemd/system/paccache-download.service.d/peel-auto-update.conf`);
-    and lists pending updates from `pacman -Qu` with **Install…** running
-    `pacman -Su --noconfirm`. **Update reminders** can be enabled with an
+    and lists pending repository updates from `pacman -Qu` with **Install…**
+    running `pacman -Su --noconfirm`. **AUR updates** lists pending updates
+    for installed AUR packages from the first available helper (`yay -Qua` or
+    `paru -Qua`) with **Update…** running `<helper> -Sua --noconfirm
+    --sudoloop --sudoflags=-A` through the askpass provider (Peel Launcher
+    first, then zenity/yad); those
+    updates also appear in the **Manage packages** updates filter. **Update
+    reminders** can be enabled with an
     interval (6h/12h/24h/3 days) using `~/.config/peel/packages.json` and a
     Peel user timer (`peel-update-reminder.timer`) that sends a desktop
     notification when updates are pending; **Notify now** sends a reminder
     immediately.
   Root package operations show a confirmation dialog first, then refresh the
-  status and report the result in a toast. When `sudo` and a graphical askpass
-  tool (`zenity` or `yad`) are available, the first privileged action — or the
-  **Authenticate** button on the **Administrator session** row — prompts once
-  through a GTK password dialog and establishes sudo's temporary credential
-  cache. Later privileged actions reuse that cached sudo timestamp instead of
-  prompting again until sudo's timeout expires. If sudo or askpass is
-  unavailable, Peel Settings falls back to `pkexec` for polkit authentication.
+  status and report the result in a toast. When `sudo` and an askpass provider
+  (`peel`, `zenity`, or `yad`) are available, the first privileged action — or
+  the **Authenticate** button on the **Administrator session** row — prompts once
+  through `peel launch --dmenu --prompt-only --password` and establishes
+  sudo's temporary credential cache. If `peel` is unavailable, Peel Settings
+  falls back to a `zenity` or `yad` password prompt. Later privileged actions
+  reuse that cached sudo timestamp instead of prompting again until sudo's
+  timeout expires. If sudo or askpass is unavailable, Peel Settings falls back
+  to `pkexec` for polkit authentication.
+  AUR installs and updates run the configured AUR helper as your desktop user
+  (never as root) with `--sudoflags=-A` and `SUDO_ASKPASS` pointing at the
+  same password prompt. A small shell wrapper authenticates with `sudo -A -v`
+  and then `exec`s the helper without changing its process ID, so the helper's
+  internal sudo calls reuse that cached timestamp and `--sudoloop` keeps it
+  alive during long builds. When sudo's timestamp cache is shared (same
+  terminal or `timestamp_type=global`), an existing **Administrator session**
+  cache is reused without another prompt; with parent-process timestamps the
+  AUR run asks once through Peel Launcher and reuses that timestamp for the
+  whole build.
   Long-running actions (installing/uninstalling packages, updating, running
   the scheduled update service, cache/orphan cleanup, pinning and reminder
   tests) also open a progress dialog with a spinner, elapsed time and live
   command output; when the action finishes the dialog shows the final result
   and a **Close** button. Packages actions run immediately and do not modify
   `settings.json`, so Apply/Reset stay hidden on this page.
-- **Launcher** — the backend switch (**Peel native** or **fuzzel**), the
-  **Search Peel Settings pages** toggle, placement and both launchers'
-  styling in one dedicated page. Placement covers the
-  native launcher's anchor (top/center/bottom and left/center/right variants),
+- **Launcher** — the backend switch (**Peel native** or **fuzzel**) and the
+  **Search Peel Settings pages** toggle, showing only the settings of the
+  selected backend. With **Peel native** selected, it shows the native styling
+  and placement controls: width, visible lines, font, icon theme, icon size
+  and position (left, right or hidden), border width and corner radius,
+  opacity, anchor (top/center/bottom and left/center/right variants),
   horizontal and vertical margins (for example the distance from the top
   edge), and per-monitor overrides keyed by monitor connector so each display
-  can keep its own anchor and offsets. Styling covers Peel native width,
-  visible lines, font, icon theme, icon size and position (left, right or
-  hidden), border width and corner radius, plus fuzzel font, icon theme, width,
-  lines, border width and corner radius. Both backends read the switch and
-  generated `config.json` when `peel launch` runs, so changes take effect on
-  the next invocation without restarting anything. Mango keybindings and the
+  can keep its own anchor and offsets. With **fuzzel** selected, it shows
+  fuzzel font, icon theme, width, lines, border width and corner radius. Both
+  backends read the switch and generated `config.json` when `peel launch`
+  runs, so changes take effect on the next invocation without restarting
+  anything. Mango keybindings and the
   helper scripts call `peel launch`, so they follow the same backend switch
   automatically. CLI `-a`, `--x-margin` and
   `--y-margin` still override the configured placement for a single launch.
-- **Commands** — settings for the `peel` CLI command modules, written to
+- **Tools** — settings for the `peel` CLI command modules, written to
   `~/.config/peel/config.toml`: screenshot capture behaviour, save folder,
-  format and external command templates; notification dedupe window,
-  urgency, app name and icon defaults; recording save folder, container,
+  format and external command templates; recording save folder, container,
   codec, pixel format, preset, CRF, FPS, audio and audio source; script
   install folder, editor and shebang; desktop entry applications folder,
-  editor, categories and terminal preference. Recording defaults to
+  editor, categories and terminal preference. The `peel notify` defaults
+  (dedupe window, urgency, app name and icon) live on the **Notifications**
+  page with the native notification backend. Recording defaults to
   `libx264` at CRF 22 for much smaller, widely compatible files;
   `libx264rgb` remains available when maximum color fidelity matters more
   than file size, and `yuv444p` keeps text sharper than `yuv420p` at a
   moderate size cost. FPS `0` keeps wf-recorder's update-driven recording;
   a positive value records at a constant frame rate. Each group also has GUI actions that run with the
   values currently shown in the page and report results in a toast: **Capture**
-  opens the screenshot modes, **Notify** sends a test notification, **New
-  script** opens a script form (name and contents, installed executable), and
-  **New entry** opens a desktop-entry form (name, command, comment,
-  categories, keywords and terminal preference). The CLI still uses the
+  opens the screenshot modes, **New script** opens a script form (name and
+  contents, installed executable), and **New entry** opens a desktop-entry
+  form (name, command, comment, categories, keywords and terminal preference).
+  The **Notify** test button lives on the **Notifications** page. The CLI still uses the
   configured editor for `peel bin` and `peel desktop`. **Region** and
   **Monitor** start `wf-recorder` directly without opening a terminal;
   **Monitor** opens a monitor picker so you choose which output to record
@@ -571,6 +604,25 @@ Sidebar sections:
   re-run checks; root/manual actions expose a **Copy command** button instead of
   executing. The page does not edit settings, so Apply and Reset are hidden
   while it is visible.
+- **Hardware** — read-only hardware health checks with a status banner,
+  **Recheck** button and expandable rows for temperatures (hwmon/thermal
+  sensors), storage SMART health (via `smartctl`), battery health and cycle
+  count, fans and memory/swap. Startup, **Recheck** and report runs never
+  prompt for a password; they use cached sudo credentials silently when
+  available. The **Authenticate** button beside **Storage SMART health**
+  prompts through the same Peel Launcher askpass prompt and temporary sudo
+  credential cache as package actions, then rechecks with privileged
+  `smartctl`; missing tools, permissions and unsupported devices report clear
+  `unknown`/limited-visibility statuses instead of failing. **Periodic health
+  check reports** can be enabled on a timer (every
+  6, 12, 24, 72 hours or 7 days), optionally notify when warnings or errors
+  are found, and save timestamped text/JSON reports under
+  `~/.local/state/peel/hardware-reports` with `latest.txt` and `latest.json`
+  copies. **Run report now**, **View** and **Copy path** act on the saved
+  report immediately. Preferences live in `~/.config/peel/hardware.json` and
+  user units in `~/.config/systemd/user/peel-hardware-report.{service,timer}`;
+  like Packages, this page does not edit `settings.json`, so Apply and Reset
+  are hidden while it is visible.
 
 One **Apply** button at the top of the window applies every dirty page at once
 and reports exactly which targets were updated.
@@ -620,6 +672,40 @@ restoring a missing age key, repairing permissions during system sync, etc.)
 only print or copy a command. Dotfiles checks report the chezmoi source tree,
 `chezmoi status` differences and age-key permissions.
 
+## Hardware health and periodic reports
+
+`peelgen/hardware.py` is a separate GTK-free read-only probe module behind the
+Hardware page and the `peel.hardware_report` user-timer entry point. It checks:
+
+- temperatures from `/sys/class/hwmon` (falling back to
+  `/sys/class/thermal`), warning at 85°C and erroring at 100°C;
+- storage SMART health for physical block devices using `smartctl -H -j`
+  JSON, including NVMe wear/media errors and ATA reallocated/pending/
+  uncorrectable sectors; the Hardware page's **Authenticate** button prompts
+  for sudo via the shared Peel Launcher askpass prompt and reuses the temporary
+  sudo cache (running `sudo -n -- smartctl`), while startup checks, rechecks,
+  manual reports and periodic reports never prompt and only use an already
+  cached sudo timestamp; permission failures suggest
+  `sudo smartctl -H /dev/<disk>`;
+- battery health from energy/charge full vs. design values plus cycle count
+  and status;
+- fan RPM sensors from hwmon; and
+- memory and swap usage from `/proc/meminfo`.
+
+`python3 -m peel.hardware_report` reads `~/.config/peel/hardware.json`
+(`periodic_report`, `report_interval_hours`, `notify_on_issues`), runs the
+checks, saves reports and notifies via `notify-send` only for warnings/errors
+when enabled. It reuses cached sudo credentials non-interactively for
+`smartctl` when available. `--force` runs even when periodic reporting is
+disabled, `--dry-run` prints without saving, and `--json` prints the JSON
+payload.
+Reports keep the latest 30 timestamped pairs under
+`~/.local/state/peel/hardware-reports` (mode `0644`) and atomically refresh
+`latest.txt`/`latest.json`. The Hardware page's timer controls write user units
+`peel-hardware-report.service` and `peel-hardware-report.timer` and run
+`systemctl --user daemon-reload`, `enable --now` and `restart`; disabling
+stops the timer and removes the generated units.
+
 ## How applying works
 
 - **Notifications** — selecting a different notification backend updates
@@ -640,7 +726,7 @@ only print or copy a command. Dotfiles checks report the chezmoi source tree,
   active bar is running, Apply leaves the bar files and service alone. When a
   bar restart is needed, the running bar is stopped before writing generated
   fragments so eww never hot-reloads them in place.
-- **Commands** — `~/.config/peel/config.toml` is regenerated from the shared
+- **Tools** — `~/.config/peel/config.toml` is regenerated from the shared
   `settings.json` and validated as TOML before anything is applied. The
   `peel` CLI modules (`screenshot`, `notify`, `record`, `bin`, `desktop`)
   load their section from it at invocation time. The legacy
@@ -677,10 +763,12 @@ only print or copy a command. Dotfiles checks report the chezmoi source tree,
   regenerated with the palette. The backend is read when `peel launch` runs, so
   switching between native Peel and fuzzel takes effect on the next
   invocation; fuzzel remains available as a fallback. The native launcher
-  searches XDG desktop entries with fuzzy matching and frecency history, then
-  launches through desktop-entry semantics; with
+  searches XDG desktop entries with fuzzy matching and frecency history (recent
+  and frequent apps rank first even with an empty query), then launches
+  through desktop-entry semantics; with
   `--list-executables-in-path` it also indexes `PATH` executables and runs typed
-  `command arg...` lines; the result list renders in lazy batches while scrolling
+  `command arg...` lines, while dmenu prompts use the separate `dmenu_lines`
+  default from Launcher settings; the result list renders in lazy batches while scrolling
   so huge `PATH` listings stay responsive. Its fuzzel-compatible dmenu mode reads newline- or
   NUL-separated entries from stdin and prints the selected line, index, or
   `--*-nth` column to stdout; Shift+Enter returns the typed text like fuzzel's

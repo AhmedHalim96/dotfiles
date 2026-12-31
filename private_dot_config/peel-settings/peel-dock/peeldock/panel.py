@@ -349,13 +349,22 @@ class DockPanel(
             return None
         if items[index].get("type") == "separator":
             return None
+        if items[index].get("minimized"):
+            return None
         windows = self.item_windows(index)
         if not windows:
             return None
         representative = next(
             (window for window in windows if window.get("focused")),
-            windows[0],
+            None,
         )
+        if representative is None:
+            representative = next(
+                (window for window in windows if not window.get("minimized")),
+                windows[0],
+            )
+        if representative.get("minimized"):
+            return None
         client_id = representative.get("client_id")
         if not isinstance(client_id, int) or isinstance(client_id, bool):
             return None

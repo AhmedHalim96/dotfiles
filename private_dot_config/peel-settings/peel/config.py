@@ -1,7 +1,7 @@
 """Shared configuration for the peel command modules.
 
 Peel Settings owns ``~/.config/peel-settings/settings.json`` and writes
-``~/.config/peel/config.toml`` from its Commands tab. Every module loads its
+``~/.config/peel/config.toml`` from its Tools tab. Every module loads its
 section through :func:`load_config`, falling back to sensible defaults when the
 file has not been generated yet. ``PEEL_CONFIG`` overrides the config file path
 for previews and tests.

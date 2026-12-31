@@ -8,14 +8,19 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
-from ..widgets import NumberRow, make_dropdown
+from peelgen.schema import NOTIFY_URGENCIES  # noqa: E402
+
+from ..widgets import NumberRow, TextRow, make_dropdown
 
 
 class NotificationsPageMixin:
     def build_notifications_page(self):
+        self.notifications_peel_group = None
+        self.notifications_swaync_group = None
         return self.make_page(
             [
                 self.build_notification_backend_group(),
+                self.build_peel_notifications_group(),
                 self.build_swaync_group(),
             ]
         )
@@ -46,6 +51,80 @@ class NotificationsPageMixin:
         row.add_suffix(self.notifications_backend_dropdown)
         self.notifications_backend_row = row
         group.add(row)
+        return group
+
+    def build_peel_notifications_group(self):
+        notify = self.settings["commands"]["notify"]
+        group = Adw.PreferencesGroup(
+            title="Peel notifications",
+            description=(
+                "Defaults used by peel notify and screenshot notifications. "
+                "Identical notifications are suppressed within the dedupe "
+                "window."
+            ),
+        )
+        action_row = Adw.ActionRow(
+            title="Send test notification",
+            subtitle=(
+                "Runs peel notify in the background with the notification "
+                "defaults on this page"
+            ),
+        )
+        test_button = Gtk.Button(label="Notify")
+        test_button.set_valign(Gtk.Align.CENTER)
+        test_button.connect(
+            "clicked",
+            lambda *_: self._run_peel_background(
+                "notify",
+                "Peel Settings",
+                "Test notification from Peel Settings",
+            ),
+        )
+        action_row.add_suffix(test_button)
+        self.notifications_test_button = test_button
+        group.add(action_row)
+
+        self.notify_dedupe_row = NumberRow(
+            "Duplicate suppression window",
+            "Seconds to ignore identical notifications; 0 disables dedupe",
+            notify["dedupe_window"],
+            0.0,
+            60.0,
+            0.5,
+            1,
+            lambda: self.mark_dirty("commands"),
+            "s",
+        )
+        group.add(self.notify_dedupe_row)
+
+        urgency_row = Adw.ActionRow(
+            title="Default urgency",
+            subtitle="Used when --urgency is not passed",
+        )
+        self.notify_urgency_dropdown = make_dropdown(
+            list(NOTIFY_URGENCIES), notify.get("default_urgency", "normal")
+        )
+        self.notify_urgency_dropdown.connect(
+            "notify::selected", lambda *_: self.mark_dirty("commands")
+        )
+        urgency_row.add_suffix(self.notify_urgency_dropdown)
+        group.add(urgency_row)
+
+        self.notify_app_name_row = TextRow(
+            "Default app name (optional)",
+            notify.get("default_app_name", ""),
+            lambda: self.mark_dirty("commands"),
+        )
+        group.add(self.notify_app_name_row)
+
+        self.notify_icon_row = TextRow(
+            "Default icon (optional)",
+            notify.get("default_icon", ""),
+            lambda: self.mark_dirty("commands"),
+        )
+        group.add(self.notify_icon_row)
+
+        self.notifications_peel_group = group
         return group
 
     def build_swaync_group(self):
@@ -141,7 +220,20 @@ class NotificationsPageMixin:
         opacity.scale = 0.01
         self.swaync_number_rows["opacity"] = opacity
         group.add(opacity)
+        self.notifications_swaync_group = group
         return group
+
+    def _sync_notifications_backend_controls(self):
+        dropdown = getattr(self, "notifications_backend_dropdown", None)
+        peel_group = getattr(self, "notifications_peel_group", None)
+        swaync_group = getattr(self, "notifications_swaync_group", None)
+        if dropdown is None:
+            return
+        is_swaync = dropdown.get_selected() == 1
+        if peel_group is not None:
+            peel_group.set_visible(not is_swaync)
+        if swaync_group is not None:
+            swaync_group.set_visible(is_swaync)
 
     def on_notifications_backend_changed(self, dropdown, _param):
         if getattr(self, "_notifications_backend_guard", False):
@@ -157,6 +249,7 @@ class NotificationsPageMixin:
                 row.set_subtitle(
                     "Peel native notifications — peel-notify.service"
                 )
+        self._sync_notifications_backend_controls()
 
     def populate_notifications(self, settings: dict):
         backend = (settings.get("notifications") or {}).get("backend", "gtk")
@@ -165,8 +258,34 @@ class NotificationsPageMixin:
             self._notifications_backend_guard = True
             try:
                 dropdown.set_selected(1 if backend == "swaync" else 0)
+                row = getattr(self, "notifications_backend_row", None)
+                if row is not None:
+                    row.set_subtitle(
+                        "SwayNC — swaync.service owns notifications and shows its own panel"
+                        if backend == "swaync"
+                        else "Peel native notifications — peel-notify.service"
+                    )
             finally:
                 self._notifications_backend_guard = False
+        self._sync_notifications_backend_controls()
+
+        notify = (settings.get("commands") or {}).get("notify") or {}
+        if getattr(self, "notify_dedupe_row", None) is not None:
+            self.notify_dedupe_row.set_value(
+                float(notify.get("dedupe_window", 1.0))
+            )
+            urgency = notify.get("default_urgency", "normal")
+            self.notify_urgency_dropdown.set_selected(
+                NOTIFY_URGENCIES.index(urgency)
+                if urgency in NOTIFY_URGENCIES
+                else 0
+            )
+            self.notify_app_name_row.set_text_value(
+                str(notify.get("default_app_name", ""))
+            )
+            self.notify_icon_row.set_text_value(
+                str(notify.get("default_icon", ""))
+            )
 
         swaync = settings["apps"]["swaync"]
         self.swaync_switch.set_active(bool(swaync.get("enabled", True)))
@@ -185,6 +304,28 @@ class NotificationsPageMixin:
             data["notifications"] = {
                 "backend": "swaync" if dropdown.get_selected() == 1 else "gtk"
             }
+        commands = data.get("commands")
+        if not isinstance(commands, dict):
+            commands = {}
+            data["commands"] = commands
+        notify = commands.get("notify")
+        if not isinstance(notify, dict):
+            notify = {}
+            commands["notify"] = notify
+        if getattr(self, "notify_dedupe_row", None) is not None:
+            notify["dedupe_window"] = round(
+                self.notify_dedupe_row.get_value(), 1
+            )
+            selected = self.notify_urgency_dropdown.get_selected()
+            notify["default_urgency"] = (
+                NOTIFY_URGENCIES[selected]
+                if 0 <= selected < len(NOTIFY_URGENCIES)
+                else NOTIFY_URGENCIES[0]
+            )
+            notify["default_app_name"] = (
+                self.notify_app_name_row.get_text_value()
+            )
+            notify["default_icon"] = self.notify_icon_row.get_text_value()
         apps = dict(data.get("apps") or {})
         apps["swaync"] = {
             "enabled": self.swaync_switch.get_active(),

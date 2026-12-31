@@ -105,6 +105,16 @@ RECORD_PRESETS = [
     "veryslow",
     "placebo",
 ]
+RECORD_WEBM_CODEC = "libvpx-vp9"
+RECORD_WEBM_AUDIO_CODEC = "libopus"
+
+
+def record_codec_for_container(container, codec):
+    """Keep the selected codec compatible with the container format."""
+    normalized = str(container or "").strip().lower().lstrip(".")
+    if normalized == "webm" and codec != RECORD_WEBM_CODEC:
+        return RECORD_WEBM_CODEC
+    return codec
 DEFAULT_COMMANDS = {
     "screenshot": {
         "save_dir": "~/Pictures/Screenshots",
@@ -162,6 +172,7 @@ DEFAULT_LAUNCHER = {
     "backend": "fuzzel",
     "width": 560,
     "lines": 12,
+    "dmenu_lines": 12,
     "font": "FiraCode Nerd Font:size=11",
     "icon_theme": "Papirus",
     "icon_size": 30,

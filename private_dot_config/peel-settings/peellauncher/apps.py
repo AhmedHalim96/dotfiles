@@ -724,7 +724,8 @@ def rank_entries(
     scored: list[tuple[float, str, AppEntry]] = []
     if not tokens:
         for entry in entries:
-            scored.append((0.0, entry.name.lower(), entry))
+            frecency = frecency_weight(history, entry.desktop_id, now)
+            scored.append((frecency, entry.name.lower(), entry))
     else:
         for entry in entries:
             score = match_score_tokens(tokens, entry, field_set)

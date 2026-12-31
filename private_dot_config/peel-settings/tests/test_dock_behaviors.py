@@ -15,6 +15,7 @@ if str(DOCK_DIR) not in sys.path:
 try:
     from peeldock import context_menu as context_menu_module
     from peeldock import panel as panel_module
+    from peeldock import previews_lifecycle as previews_lifecycle_module
     from peeldock.actions import ActionsMixin
     from peeldock.context_menu import ContextMenuMixin
     from peeldock.panel import DockPanel
@@ -441,6 +442,82 @@ class DockContextPreviewTests(unittest.TestCase):
             panel.hover_index = 1
             panel.schedule_hover_focus()
         self.assertIsNone(panel.hover_focus_client_id)
+
+    def test_hover_focus_skips_minimized_windows(self) -> None:
+        class FakeApp:
+            running = True
+            context_menu_open = False
+            clients = {}
+            focused_client_id = None
+            dock = {}
+
+            def focus_client_by_id(self, client_id: int) -> None:
+                raise AssertionError(f"unexpected focus: {client_id}")
+
+            def windows_for_item(self, item):
+                return item.get("windows", [])
+
+        panel = DockPanel(FakeApp(), SimpleNamespace(), ("eDP-1",))
+        panel.pointer_inside = True
+        panel.items_cache = [
+            {
+                "type": "client",
+                "client_id": 7,
+                "minimized": True,
+                "windows": [{"client_id": 7, "minimized": True}],
+            },
+            {
+                "type": "client",
+                "client_id": 8,
+                "windows": [
+                    {"client_id": 8, "minimized": True},
+                    {"client_id": 9, "minimized": False},
+                ],
+            },
+        ]
+        with mock.patch.object(
+            panel_module.GLib, "timeout_add", side_effect=AssertionError("scheduled")
+        ):
+            panel.hover_index = 0
+            panel.schedule_hover_focus()
+            self.assertIsNone(panel.hover_focus_client_id)
+        created = {}
+        with mock.patch.object(
+            panel_module.GLib,
+            "timeout_add",
+            side_effect=lambda delay, callback, *args: (
+                created.update(delay=delay, callback=callback, args=args) or 55
+            ),
+        ):
+            panel.hover_index = 1
+            panel.schedule_hover_focus()
+        self.assertEqual(created["args"], (9,))
+        self.assertEqual(panel.hover_focus_client_id, 9)
+
+    def test_preview_hover_focus_skips_minimized_clients(self) -> None:
+        calls = []
+        fake = SimpleNamespace(
+            preview_clients=[{"client_id": 5, "minimized": True}],
+            clients={5: {"id": 5, "is_minimized": True}},
+            focused_client_id=None,
+            preview_win=object(),
+            running=True,
+            preview_focus_client_id=None,
+            preview_focus_timer_id=None,
+            cancel_preview_focus=lambda: calls.append("cancel"),
+            focus_client_by_id=lambda client_id: calls.append(("focus", client_id)),
+        )
+        with mock.patch.object(
+            previews_lifecycle_module.GLib,
+            "timeout_add",
+            side_effect=AssertionError("scheduled"),
+        ):
+            PreviewMixin._focus_preview_hover(fake, ("card", 0))
+        self.assertEqual(calls, ["cancel"])
+        self.assertIsNone(fake.preview_focus_client_id)
+        fake.preview_focus_client_id = 5
+        PreviewMixin._preview_focus_timeout(fake, 5)
+        self.assertEqual(calls, ["cancel"])
 
     def test_context_menu_action_closes_preview_before_running_action(self) -> None:
         calls = []

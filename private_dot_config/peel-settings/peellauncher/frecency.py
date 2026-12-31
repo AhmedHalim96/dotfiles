@@ -18,6 +18,14 @@ def default_history_path(env: dict[str, str] | None = None) -> Path:
     return state_home / "peel-launcher" / "history.json"
 
 
+def configured_history_path(env: dict[str, str] | None = None) -> Path:
+    env = os.environ if env is None else env
+    override = str(env.get("PEEL_LAUNCHER_HISTORY") or "").strip()
+    if override:
+        return Path(override).expanduser()
+    return default_history_path(env)
+
+
 def load_history(path: Path) -> dict:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -55,6 +63,14 @@ def save_history(path: Path, history: dict) -> None:
         except OSError:
             pass
         raise
+
+
+def clear_history(path: Path) -> None:
+    """Remove the stored launch history if it exists."""
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
 
 
 def record_launch(

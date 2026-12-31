@@ -308,8 +308,96 @@ class PackageCommandTests(unittest.TestCase):
             yad_script = yad_helper.read_text(encoding="utf-8")
             self.assertIn("/usr/bin/yad --password", yad_script)
             self.assertIn("--on-top", yad_script)
+
+            peel_helper = packages.ensure_askpass_helper(
+                tmp,
+                tool_name="peel",
+                tool_path="/home/ahmed/.local/bin/peel",
+            )
+            assert peel_helper is not None
+            peel_script = peel_helper.read_text(encoding="utf-8")
+            self.assertIn(
+                "exec /home/ahmed/.local/bin/peel launch --dmenu "
+                '--prompt-only="$1" --placeholder="" --password',
+                peel_script,
+            )
             with self.assertRaises(ValueError):
                 packages.askpass_helper_script("xmessage", "/usr/bin/xmessage")
+
+            env = packages.askpass_environment("/usr/bin/zenity", tmp)
+            self.assertIsNotNone(env)
+            assert env is not None
+            self.assertEqual(
+                env["SUDO_ASKPASS"],
+                str(packages.askpass_helper_path(tmp)),
+            )
+            default_env = packages.askpass_environment("", tmp)
+            self.assertEqual(
+                default_env["SUDO_ASKPASS"],
+                str(packages.askpass_helper_path(tmp)),
+            )
+            self.assertIsNone(
+                packages.askpass_environment("/nonexistent/zenity", tmp)
+            )
+
+    def test_askpass_provider_prefers_peel_launcher(self) -> None:
+        available = {
+            "peel": "/home/ahmed/.local/bin/peel",
+            "zenity": "/usr/bin/zenity",
+            "yad": "/usr/bin/yad",
+        }
+        with mock.patch.object(
+            packages.shutil, "which", side_effect=available.get
+        ):
+            self.assertEqual(
+                packages.find_askpass_tool(),
+                ("peel", "/home/ahmed/.local/bin/peel"),
+            )
+        available.pop("peel")
+        with mock.patch.object(
+            packages.shutil, "which", side_effect=available.get
+        ):
+            self.assertEqual(
+                packages.find_askpass_tool(), ("zenity", "/usr/bin/zenity")
+            )
+
+    def test_peel_askpass_helper_forwards_prompt_and_password(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_peel = root / "bin" / "peel"
+            fake_peel.parent.mkdir()
+            fake_peel.write_text(
+                "#!/bin/sh\n"
+                "printf '%s\\n' \"$@\"\n"
+                "printf 'secret-password\\n'\n",
+                encoding="utf-8",
+            )
+            fake_peel.chmod(0o755)
+            home = root / "home"
+            env = packages.askpass_environment(str(fake_peel), home)
+            self.assertIsNotNone(env)
+            assert env is not None
+            helper = Path(env["SUDO_ASKPASS"])
+            self.assertEqual(helper, packages.askpass_helper_path(home))
+            prompt = "[sudo] password for ahmed: "
+            result = subprocess.run(
+                [str(helper), prompt],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(
+                result.stdout.splitlines(),
+                [
+                    "launch",
+                    "--dmenu",
+                    f"--prompt-only={prompt}",
+                    "--placeholder=",
+                    "--password",
+                    "secret-password",
+                ],
+            )
 
     def test_privilege_session_reuses_sudo_cache_and_wraps_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -592,11 +680,17 @@ class PackageCleanupTests(unittest.TestCase):
             updates = (
                 packages.UpdateInfo("foo", "1.0-1", "1.0-2"),
             )
+            aur_updates = (
+                packages.UpdateInfo("yay-bin", "1.0-1", "1.1-1"),
+            )
             with (
                 mock.patch.object(
                     packages, "list_orphans", return_value=["orphan-a", "orphan-b"]
                 ),
                 mock.patch.object(packages, "list_updates", return_value=updates),
+                mock.patch.object(
+                    packages, "list_aur_updates", return_value=aur_updates
+                ),
                 mock.patch.object(
                     packages, "collect_auto_update_status", return_value=auto
                 ),
@@ -612,6 +706,7 @@ class PackageCleanupTests(unittest.TestCase):
                     pkexec_path="/usr/bin/pkexec",
                     sudo_path="/usr/bin/sudo",
                     askpass_tool="/usr/bin/zenity",
+                    aur_helper_path="/usr/bin/yay",
                 )
             self.assertEqual(status.pacman, "/usr/bin/pacman")
             self.assertEqual(status.paccache, "/usr/bin/paccache")
@@ -636,6 +731,9 @@ class PackageCleanupTests(unittest.TestCase):
             self.assertEqual(status.pinned_error, "")
             self.assertEqual(status.updates, updates)
             self.assertEqual(status.updates_error, "")
+            self.assertEqual(status.aur_helper, "/usr/bin/yay")
+            self.assertEqual(status.aur_updates, aur_updates)
+            self.assertEqual(status.aur_updates_error, "")
             self.assertEqual(status.auto_update, auto)
             self.assertEqual(status.reminder, reminder)
             self.assertEqual(status.python3, packages._system_python())
@@ -685,6 +783,7 @@ class PackageCleanupTests(unittest.TestCase):
                     pkexec_path="",
                     sudo_path="",
                     askpass_tool="",
+                    aur_helper_path="",
                 )
             self.assertIsNone(status.paccache)
             self.assertIsNone(status.pkexec)
@@ -693,6 +792,11 @@ class PackageCleanupTests(unittest.TestCase):
             self.assertEqual(status.orphans_error, "db locked")
             self.assertEqual(status.updates, ())
             self.assertEqual(status.updates_error, "db locked")
+            self.assertIsNone(status.aur_helper)
+            self.assertEqual(status.aur_updates, ())
+            self.assertEqual(
+                status.aur_updates_error, "yay or paru was not found on PATH"
+            )
             self.assertEqual(status.aur_caches, ())
 
             with (
@@ -709,6 +813,7 @@ class PackageCleanupTests(unittest.TestCase):
                     pacman_path="",
                     paccache_path="",
                     pkexec_path="",
+                    aur_helper_path="",
                 )
             self.assertIsNone(status.pacman)
             self.assertEqual(status.orphans_error, "pacman was not found on PATH")
@@ -1012,6 +1117,23 @@ class PackageManagementCommandTests(unittest.TestCase):
                 "--noconfirm",
             ],
         )
+        self.assertEqual(
+            packages.build_aur_update_install_command(
+                helper_path="/usr/bin/yay"
+            ),
+            [
+                "/usr/bin/yay",
+                "-Sua",
+                "--noconfirm",
+                "--sudoloop",
+                "--sudoflags=-A",
+            ],
+        )
+        with mock.patch.object(
+            packages, "find_aur_helper_path", return_value=None
+        ):
+            with self.assertRaises(RuntimeError):
+                packages.build_aur_update_install_command()
         with self.assertRaises(ValueError):
             packages.build_install_package_command("foo;bar")
         with self.assertRaises(ValueError):
@@ -1053,6 +1175,84 @@ class PackageManagementCommandTests(unittest.TestCase):
             packages.build_install_packages_command([])
         with self.assertRaises(ValueError):
             packages.build_uninstall_packages_command(["ok", "bad name"])
+
+    def test_aur_install_and_sudo_wrapper_commands(self) -> None:
+        self.assertEqual(
+            packages.build_aur_install_command(
+                ["yay-bin", "spotify"],
+                helper_path="/usr/bin/yay",
+            ),
+            [
+                "/usr/bin/yay",
+                "-S",
+                "--aur",
+                "--needed",
+                "--noconfirm",
+                "--sudoloop",
+                "--sudoflags=-A",
+                "yay-bin",
+                "spotify",
+            ],
+        )
+        with mock.patch.object(
+            packages, "find_aur_helper_path", return_value=None
+        ):
+            with self.assertRaises(RuntimeError):
+                packages.build_aur_install_command(["yay-bin"])
+        with self.assertRaises(ValueError):
+            packages.build_aur_install_command(["bad name"])
+
+        helper_command = [
+            "/usr/bin/yay",
+            "-Sua",
+            "--noconfirm",
+            "--sudoloop",
+            "--sudoflags=-A",
+        ]
+        with mock.patch.object(packages.shutil, "which", return_value="/bin/sh"):
+            wrapped = packages.build_aur_command_with_sudo(
+                helper_command, sudo_path="/usr/bin/sudo"
+            )
+        self.assertEqual(
+            wrapped,
+            [
+                "/bin/sh",
+                "-c",
+                '/usr/bin/sudo -A -v || exit $?; exec "$@"',
+                "peel-aur-helper",
+                *helper_command,
+            ],
+        )
+        self.assertEqual(
+            packages.format_command_for_progress(wrapped),
+            "sudo -v && "
+            + packages.format_command_for_progress(helper_command),
+        )
+        with mock.patch.object(packages.shutil, "which", return_value=None):
+            self.assertEqual(
+                packages.build_aur_command_with_sudo(
+                    helper_command, sudo_path="/usr/bin/sudo"
+                )[0],
+                "/bin/sh",
+            )
+            with self.assertRaises(RuntimeError):
+                packages.build_aur_command_with_sudo(helper_command)
+        with self.assertRaises(ValueError):
+            packages.build_aur_command_with_sudo(
+                [], sudo_path="/usr/bin/sudo"
+            )
+        self.assertEqual(
+            packages.summarize_command_result(
+                1, "", "sudo: no password was provided\n"
+            ),
+            "Authentication cancelled",
+        )
+        self.assertEqual(
+            packages.summarize_command_result(
+                1, "", "Sorry, try again.\n"
+            ),
+            "Incorrect administrator password",
+        )
 
     def test_auto_update_commands_and_mode_script(self) -> None:
         self.assertEqual(
@@ -1216,6 +1416,132 @@ class PackageSearchAndUpdateTests(unittest.TestCase):
             ],
         )
 
+    def test_parse_package_search_output_aur_markers(self) -> None:
+        parsed = packages.parse_package_search_output(
+            "aur/yay-bin 13.1.1-1 (+372 2.22) [9d12h] (Installed)\n"
+            "    Yet another yogurt.\n"
+            "aur/spotify 1.2.0-1 (+100 1.00)\n"
+            "    Music player\n"
+            "aur/oldaur 2.0-1 (Installed: 1.0-1)\n"
+            "    Old AUR package\n"
+        )
+        self.assertEqual(
+            parsed,
+            [
+                packages.PackageInfo(
+                    "yay-bin",
+                    "aur",
+                    "13.1.1-1",
+                    "13.1.1-1",
+                    "Yet another yogurt.",
+                ),
+                packages.PackageInfo(
+                    "spotify",
+                    "aur",
+                    "1.2.0-1",
+                    "",
+                    "Music player",
+                ),
+                packages.PackageInfo(
+                    "oldaur", "aur", "2.0-1", "1.0-1", "Old AUR package"
+                ),
+            ],
+        )
+
+    def test_search_aur_packages_filters_aur_and_handles_fallback(self) -> None:
+        output = (
+            "aur/yay-bin 13.1.1-1 (+372 2.22) [9d12h] (Installed)\n"
+            "    Yet another yogurt.\n"
+            "aur/yay 12.0.0-1 (+100 1.00)\n"
+            "    AUR helper\n"
+            "extra/yay-bin 1.0-1\n"
+            "    Repo result\n"
+        )
+        completed = subprocess.CompletedProcess(
+            ["/usr/bin/yay", "-Ss", "--aur", "yay"],
+            0,
+            output,
+            "",
+        )
+        with mock.patch.object(
+            packages.subprocess, "run", return_value=completed
+        ) as run:
+            items = packages.search_aur_packages(
+                "yay", helper_path="/usr/bin/yay"
+            )
+        run.assert_called_once_with(
+            ["/usr/bin/yay", "-Ss", "--aur", "yay"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual([item.name for item in items], ["yay-bin", "yay"])
+        self.assertTrue(all(item.repo == "aur" for item in items))
+        self.assertEqual(items[0].installed, "13.1.1-1")
+
+        fallback_failed = subprocess.CompletedProcess(
+            ["/usr/bin/yay", "-Ss", "--aur", "yay"],
+            2,
+            "",
+            "error: unknown option --aur\n",
+        )
+        fallback_ok = subprocess.CompletedProcess(
+            ["/usr/bin/yay", "-Ss", "yay"],
+            0,
+            "aur/only-aur 1.0-1\n    AUR only\n",
+            "",
+        )
+        with mock.patch.object(
+            packages.subprocess,
+            "run",
+            side_effect=[fallback_failed, fallback_ok],
+        ) as run:
+            items = packages.search_aur_packages(
+                "yay", helper_path="/usr/bin/yay"
+            )
+        self.assertEqual(
+            [call.args[0] for call in run.call_args_list],
+            [
+                ["/usr/bin/yay", "-Ss", "--aur", "yay"],
+                ["/usr/bin/yay", "-Ss", "yay"],
+            ],
+        )
+        self.assertEqual([item.name for item in items], ["only-aur"])
+        self.assertEqual(
+            packages.search_aur_packages("", helper_path="/usr/bin/yay"), []
+        )
+        with self.assertRaises(ValueError):
+            packages.search_aur_packages(
+                "-bad", helper_path="/usr/bin/yay"
+            )
+        with mock.patch.object(
+            packages, "find_aur_helper_path", return_value=None
+        ):
+            with self.assertRaises(RuntimeError):
+                packages.search_aur_packages("yay")
+
+        empty = subprocess.CompletedProcess(
+            ["/usr/bin/yay", "-Ss", "--aur", "missing"], 1, "", ""
+        )
+        with mock.patch.object(packages.subprocess, "run", return_value=empty):
+            self.assertEqual(
+                packages.search_aur_packages(
+                    "missing", helper_path="/usr/bin/yay"
+                ),
+                [],
+            )
+        failed = subprocess.CompletedProcess(
+            ["/usr/bin/yay", "-Ss", "--aur", "missing"],
+            2,
+            "",
+            "network error\n",
+        )
+        with mock.patch.object(packages.subprocess, "run", return_value=failed):
+            with self.assertRaises(RuntimeError):
+                packages.search_aur_packages(
+                    "missing", helper_path="/usr/bin/yay"
+                )
+
     def test_list_all_packages_merges_repo_and_foreign(self) -> None:
         repo = subprocess.CompletedProcess(
             ["pacman", "-Ss", ""],
@@ -1334,18 +1660,20 @@ class PackageSearchAndUpdateTests(unittest.TestCase):
         sample = (
             "amd-ucode 20261224-1 -> 20261224-2\n"
             "github-cli 2.0.0-1 -> 2.1.0-1\n"
+            "vscodium-bin 1.0-1 -> 1.0-2 [23h37m]\n"
         )
         self.assertEqual(
             packages.parse_update_lines(sample),
             (
                 packages.UpdateInfo("amd-ucode", "20261224-1", "20261224-2"),
                 packages.UpdateInfo("github-cli", "2.0.0-1", "2.1.0-1"),
+                packages.UpdateInfo("vscodium-bin", "1.0-1", "1.0-2"),
             ),
         )
         completed = subprocess.CompletedProcess(["pacman", "-Qu"], 0, sample, "")
         with mock.patch.object(packages.subprocess, "run", return_value=completed) as run:
             updates = packages.list_updates("/usr/bin/pacman")
-        self.assertEqual(len(updates), 2)
+        self.assertEqual(len(updates), 3)
         self.assertEqual(run.call_args.args[0], ["/usr/bin/pacman", "-Qu"])
         empty = subprocess.CompletedProcess(["pacman", "-Qu"], 1, "", "")
         with mock.patch.object(packages.subprocess, "run", return_value=empty):
@@ -1354,6 +1682,39 @@ class PackageSearchAndUpdateTests(unittest.TestCase):
         with mock.patch.object(packages.subprocess, "run", return_value=failed):
             with self.assertRaises(RuntimeError):
                 packages.list_updates("/usr/bin/pacman")
+
+    def test_list_aur_updates_and_error_handling(self) -> None:
+        sample = (
+            "vscodium-bin 1.0-1 -> 1.0-2 [23h37m]\n"
+            "flipflip-bin 2.0-1 -> 3.0-1 [1d2h]\n"
+        )
+        completed = subprocess.CompletedProcess(
+            ["/usr/bin/yay", "-Qua"], 0, sample, ""
+        )
+        with mock.patch.object(
+            packages.subprocess, "run", return_value=completed
+        ) as run:
+            updates = packages.list_aur_updates("/usr/bin/yay")
+        self.assertEqual(
+            updates,
+            (
+                packages.UpdateInfo("flipflip-bin", "2.0-1", "3.0-1"),
+                packages.UpdateInfo("vscodium-bin", "1.0-1", "1.0-2"),
+            ),
+        )
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/yay", "-Qua"])
+        empty = subprocess.CompletedProcess(
+            ["/usr/bin/yay", "-Qua"], 1, "", ""
+        )
+        with mock.patch.object(packages.subprocess, "run", return_value=empty):
+            self.assertEqual(packages.list_aur_updates("/usr/bin/yay"), ())
+        failed = subprocess.CompletedProcess(
+            ["/usr/bin/yay", "-Qua"], 2, "", "AUR unreachable"
+        )
+        with mock.patch.object(packages.subprocess, "run", return_value=failed):
+            with self.assertRaises(RuntimeError):
+                packages.list_aur_updates("/usr/bin/yay")
 
     def test_format_systemd_time(self) -> None:
         self.assertEqual(

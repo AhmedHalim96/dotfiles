@@ -7,6 +7,11 @@ from datetime import datetime
 from pathlib import Path
 
 from peel.config import load_config
+from peelgen.schema.defaults import (
+    RECORD_CONTAINERS,
+    RECORD_WEBM_AUDIO_CODEC,
+    record_codec_for_container,
+)
 
 DEFAULT_SAVE_DIR = ""
 DEFAULT_CONTAINER = "mkv"
@@ -158,6 +163,14 @@ def snap_geometry_even(geom: str) -> str:
     return geom.strip()
 
 
+def _container_for_output(filename: str, cfg: dict) -> str:
+    suffix = Path(filename).suffix.lstrip(".").lower()
+    if suffix in RECORD_CONTAINERS:
+        return suffix
+    configured = str(cfg.get("container") or DEFAULT_CONTAINER).strip().lower()
+    return configured if configured in RECORD_CONTAINERS else DEFAULT_CONTAINER
+
+
 def build_wf_command(
     filename: str,
     geometry: str | None = None,
@@ -166,7 +179,10 @@ def build_wf_command(
 ) -> list[str]:
     if cfg is None:
         cfg = _record_config()
-    codec = str(cfg.get("codec") or DEFAULT_CODEC)
+    container = _container_for_output(filename, cfg)
+    codec = record_codec_for_container(
+        container, str(cfg.get("codec") or DEFAULT_CODEC)
+    )
     preset = str(cfg.get("preset") or DEFAULT_PRESET)
     crf = cfg.get("crf", DEFAULT_CRF)
     pixel_format = str(cfg.get("pixel_format") or DEFAULT_PIXEL_FORMAT)
@@ -200,6 +216,8 @@ def build_wf_command(
     cmd.extend(["-f", filename])
 
     if cfg.get("audio", True):
+        if container == "webm":
+            cmd.extend(["-C", RECORD_WEBM_AUDIO_CODEC])
         audio_source = str(cfg.get("audio_source") or "").strip()
         if audio_source and audio_source != "auto":
             cmd.append(f"--audio={audio_source}")

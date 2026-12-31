@@ -34,6 +34,8 @@ class LauncherSettingsTests(unittest.TestCase):
         defaults = sanitize(json.loads(json.dumps(DEFAULTS)))
         self.assertEqual(defaults["launcher"]["backend"], "fuzzel")
         self.assertEqual(defaults["launcher"]["width"], 560)
+        self.assertEqual(defaults["launcher"]["lines"], 12)
+        self.assertEqual(defaults["launcher"]["dmenu_lines"], 12)
         self.assertEqual(defaults["launcher"]["icon_size"], 30)
         self.assertEqual(defaults["launcher"]["icon_position"], "left")
         self.assertEqual(defaults["launcher"]["anchor"], "top")
@@ -46,6 +48,7 @@ class LauncherSettingsTests(unittest.TestCase):
             "backend": "peel",
             "width": 900,
             "lines": 20,
+            "dmenu_lines": 14,
             "font": "JetBrainsMono Nerd Font:size=12",
             "icon_theme": "Papirus-Dark",
             "icon_size": 44,
@@ -71,6 +74,7 @@ class LauncherSettingsTests(unittest.TestCase):
         self.assertEqual(clean["launcher"]["backend"], "peel")
         self.assertEqual(clean["launcher"]["width"], 900)
         self.assertEqual(clean["launcher"]["lines"], 20)
+        self.assertEqual(clean["launcher"]["dmenu_lines"], 14)
         self.assertEqual(clean["launcher"]["icon_size"], 44)
         self.assertEqual(clean["launcher"]["icon_position"], "right")
         self.assertEqual(clean["launcher"]["opacity"], 0.72)
@@ -93,6 +97,7 @@ class LauncherSettingsTests(unittest.TestCase):
             "backend": "unknown",
             "width": 5,
             "lines": 999,
+            "dmenu_lines": 999,
             "icon_size": 999,
             "icon_position": "sideways",
             "opacity": 0.01,
@@ -104,6 +109,7 @@ class LauncherSettingsTests(unittest.TestCase):
         self.assertEqual(clean["launcher"]["backend"], "fuzzel")
         self.assertEqual(clean["launcher"]["width"], 300)
         self.assertEqual(clean["launcher"]["lines"], 50)
+        self.assertEqual(clean["launcher"]["dmenu_lines"], 50)
         self.assertEqual(clean["launcher"]["icon_size"], 64)
         self.assertEqual(clean["launcher"]["icon_position"], "left")
         self.assertEqual(clean["launcher"]["opacity"], 0.1)
@@ -118,6 +124,7 @@ class LauncherSettingsTests(unittest.TestCase):
                 "backend": "peel",
                 "width": 640,
                 "lines": 8,
+                "dmenu_lines": 11,
                 "font": "JetBrainsMono Nerd Font:size=12",
                 "icon_size": 42,
                 "icon_position": "hidden",
@@ -136,6 +143,7 @@ class LauncherSettingsTests(unittest.TestCase):
         self.assertEqual(config["backend"], "peel")
         self.assertEqual(config["width"], 640)
         self.assertEqual(config["lines"], 8)
+        self.assertEqual(config["dmenu_lines"], 11)
         self.assertEqual(config["icon_size"], 42)
         self.assertEqual(config["icon_position"], "hidden")
         self.assertEqual(config["opacity"], 0.65)
@@ -616,6 +624,41 @@ class LauncherAppsTests(unittest.TestCase):
         self.assertGreater(recent, old)
         path.write_text("not json", encoding="utf-8")
         self.assertEqual(frecency.load_history(path), {})
+        frecency.record_launch(path, "kitty.desktop", now=now)
+        frecency.clear_history(path)
+        self.assertFalse(path.exists())
+        self.assertEqual(frecency.load_history(path), {})
+        frecency.clear_history(path)
+
+    def test_configured_history_path_honors_override(self) -> None:
+        override = self.root / "custom-history.json"
+        with mock.patch.dict(
+            os.environ, {"PEEL_LAUNCHER_HISTORY": str(override)}, clear=False
+        ):
+            self.assertEqual(frecency.configured_history_path(), override)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(
+                frecency.configured_history_path({"HOME": str(self.root)}),
+                self.root / ".local/state/peel-launcher/history.json",
+            )
+
+    def test_clear_history_settings_action(self) -> None:
+        from peelui.pages.launcher import LauncherPageMixin
+
+        path = self.root / "history.json"
+        frecency.record_launch(path, "kitty.desktop")
+        messages = []
+
+        class Fake(LauncherPageMixin):
+            def toast(self, message):
+                messages.append(message)
+
+        with mock.patch.dict(
+            os.environ, {"PEEL_LAUNCHER_HISTORY": str(path)}, clear=False
+        ):
+            Fake().on_launcher_clear_history()
+        self.assertFalse(path.exists())
+        self.assertEqual(messages, ["Launch history cleared"])
 
     def test_launch_entry_rejects_missing_desktop_file(self) -> None:
         entry = apps.AppEntry(
@@ -940,6 +983,47 @@ class LauncherOptionsTests(unittest.TestCase):
         self.assertEqual(
             launcher_options.initial_prompt(opts), "Search"
         )
+
+    def test_dmenu_uses_separate_default_lines(self) -> None:
+        base = dict(self.base, lines=7, dmenu_lines=13)
+        config, opts = launcher_options.resolve_launcher_options(
+            base, launcher_options.parse_args(["--dmenu"])
+        )
+        self.assertEqual(config["lines"], 13)
+        self.assertEqual(opts.mode, "dmenu")
+        # App mode keeps the normal launcher lines.
+        config, _opts = launcher_options.resolve_launcher_options(
+            base, launcher_options.parse_args([])
+        )
+        self.assertEqual(config["lines"], 7)
+        # Explicit CLI lines still win.
+        config, opts = launcher_options.resolve_launcher_options(
+            base, launcher_options.parse_args(["--dmenu", "--lines", "5"])
+        )
+        self.assertEqual(config["lines"], 5)
+        self.assertEqual(opts.lines, 5)
+        # An explicit custom JSON config lines value also wins.
+        custom = self.root / "dmenu-custom.json"
+        custom.write_text(json.dumps({"lines": 6}), encoding="utf-8")
+        config, _opts = launcher_options.resolve_launcher_options(
+            base,
+            launcher_options.parse_args(
+                ["--dmenu", "--config", str(custom)]
+            ),
+        )
+        self.assertEqual(config["lines"], 6)
+        # dmenu_lines from a custom JSON config is honored too.
+        custom_dmenu = self.root / "dmenu-lines.json"
+        custom_dmenu.write_text(
+            json.dumps({"dmenu_lines": 9}), encoding="utf-8"
+        )
+        config, _opts = launcher_options.resolve_launcher_options(
+            base,
+            launcher_options.parse_args(
+                ["--dmenu", "--config", str(custom_dmenu)]
+            ),
+        )
+        self.assertEqual(config["lines"], 9)
 
     def test_config_json_overlay_and_check_config(self) -> None:
         native = self.root / "native.json"
@@ -1984,6 +2068,61 @@ class LauncherServiceRequestTests(unittest.TestCase):
         self.assertEqual(responses, [{"type": "final", "code": 0, "stdout": "", "stderr": ""}])
         self.assertEqual(calls["cancel"], 1)
         self.assertEqual(calls["show"], 0)
+
+    def test_initial_pointer_enter_does_not_change_selection(self) -> None:
+        from peellauncher.launcher_results import _LauncherResultsMixin
+
+        class Fake(_LauncherResultsMixin):
+            def __init__(self):
+                self.selected = None
+
+            def _select_index(self, index: int, *, scroll: bool = True) -> None:
+                self.selected = (index, scroll)
+
+        fake = Fake()
+        fake._arm_pointer_guard()
+        # Synthetic motion events at the launch cursor position are ignored.
+        fake._on_row_motion(4, 120.0, 24.0)
+        fake._on_row_motion(4, 120.5, 24.5)
+        self.assertIsNone(fake.selected)
+        # A real pointer movement enables normal hover selection.
+        fake._on_row_motion(2, 118.0, 45.0)
+        self.assertEqual(fake.selected, (2, False))
+        # The next launch arms the guard again.
+        fake._arm_pointer_guard()
+        fake.selected = None
+        fake._on_row_motion(1, 80.0, 10.0)
+        self.assertIsNone(fake.selected)
+        fake._on_row_motion(1, 80.0, 30.0)
+        self.assertEqual(fake.selected, (1, False))
+
+    def test_hover_selection_is_ignored_while_searching(self) -> None:
+        from peellauncher.launcher_results import _LauncherResultsMixin
+
+        class Entry:
+            def __init__(self):
+                self.text = ""
+
+            def get_text(self):
+                return self.text
+
+        class Fake(_LauncherResultsMixin):
+            def __init__(self):
+                self.selected = None
+                self.entry = Entry()
+                self._pointer_guard = False
+                self._pointer_guard_pos = None
+
+            def _select_index(self, index: int, *, scroll: bool = True) -> None:
+                self.selected = (index, scroll)
+
+        fake = Fake()
+        fake.entry.text = "term"
+        fake._on_row_motion(3, 100.0, 40.0)
+        self.assertIsNone(fake.selected)
+        fake.entry.text = "   "
+        fake._on_row_motion(3, 100.0, 40.0)
+        self.assertEqual(fake.selected, (3, False))
 
     def test_password_entry_configuration_hides_input(self) -> None:
         ui = self._ui()
