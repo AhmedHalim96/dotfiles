@@ -237,9 +237,6 @@ DEFAULTS = {
         "blue": "#89b4fa",
         "bt_blue": "#017cf0",
     },
-    "bar": {
-        "runtime": "eww",
-    },
     "notifications": {
         "backend": "gtk",
     },

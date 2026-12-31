@@ -1,4 +1,4 @@
-"""Stdlib-only status probes for the native GTK bar and control center.
+"""Stdlib-only status probes for the eww bar, overlay and HUDs.
 
 The implementation is split across focused modules (Wi-Fi, Bluetooth, audio,
 battery, MPRIS, layouts and the background monitor); this package keeps the

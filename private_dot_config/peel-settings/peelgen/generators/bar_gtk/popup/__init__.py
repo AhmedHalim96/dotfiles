@@ -1,21 +1,14 @@
-"""Stylesheet sections for GTK bar popups and the control center."""
+"""Stylesheet tokens and notification/HUD sections for the overlay."""
 
 from __future__ import annotations
 
 from ....common import rgba_css
 from ....schema import FONT_SIZES, RADII
-from .base import base_style
-from .cc_bar import cc_bar_style
-from .cc_controls import cc_controls_style
-from .cc_detail import cc_detail_style
-from .cc_home import cc_home_style
-from .cc_mpris import cc_mpris_style
-from .cc_pages import cc_pages_style
 from .notifications import notifications_style
 
 
 def popup_style(settings: dict, radius: int, card_radius: int) -> list[str]:
-    """Stylesheet lines for bar popups, layout chooser and control center."""
+    """Stylesheet lines for notification toasts, drawer and system HUDs."""
     del radius
     colors = settings["colors"]
     appearance = settings["appearance"]
@@ -55,16 +48,7 @@ def popup_style(settings: dict, radius: int, card_radius: int) -> list[str]:
         "font_2xl": round(FONT_SIZES["2xl"] * font_scale),
         "font_display": round(FONT_SIZES["display"] * font_scale),
     }
-    lines: list[str] = []
-    lines.extend(base_style(tokens))
-    lines.extend(cc_bar_style(tokens))
-    lines.extend(cc_home_style(tokens))
-    lines.extend(cc_detail_style(tokens))
-    lines.extend(cc_controls_style(tokens))
-    lines.extend(cc_pages_style(tokens))
-    lines.extend(cc_mpris_style(tokens))
-    lines.extend(notifications_style(tokens))
-    return lines
+    return notifications_style(tokens)
 
 
 __all__ = ["popup_style"]

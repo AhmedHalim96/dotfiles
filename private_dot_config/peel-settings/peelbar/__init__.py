@@ -1,1 +1,1 @@
-"""Experimental native GTK4 bar."""
+"""Shared status probes, HUD tracking and native notifications."""

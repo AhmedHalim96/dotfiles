@@ -24,9 +24,10 @@ generated fragments for every part of the desktop:
 ~/.config/gtklock/config.ini
 ~/.config/gtklock/style.css
 ~/.config/systemd/user/peel-lock.service
-~/.config/systemd/user/peel-bar.service
 ~/.config/systemd/user/peel-notify.service
 ~/.config/systemd/user/peel-notify-ui.service
+~/.config/peel-bar/config.json
+~/.config/peel-bar/style.css
 ~/.config/peel-dock/config.json
 ~/.config/peel-dock/theme.css
 ~/.config/peel-launcher/config.json
@@ -190,16 +191,14 @@ Stages performed:
    fixed-scope SDDM/Limine/systemd integration (warns if `sddm-astronaut-theme`
    is missing).
 9. **User services** — reloads systemd user units and enables the units that
-   exist. The bar unit follows `settings.json`: `peel-bar.service` when
-   `bar.runtime` is `gtk` or `eww-bar.service` for the legacy eww runtime.
-   Notification service ownership follows `notifications.backend`:
-   `peel-notify.service` for the native Peel daemon (default) or
-   `swaync.service` when SwayNC is selected. For SwayNC, bootstrap unmasks the
-   unit if needed and disables `peel-notify.service` and
-   `peel-notify-ui.service` so only one daemon owns
-   `org.freedesktop.Notifications`. In eww mode with the native backend,
-   bootstrap enables `peel-notify-ui.service` (the standalone notification
-   overlay); with the GTK bar or SwayNC it disables that unit.
+   exist, including `eww-bar.service` when present. Notification service
+   ownership follows `notifications.backend`: `peel-notify.service` for the
+   native Peel daemon (default) or `swaync.service` when SwayNC is selected.
+   For SwayNC, bootstrap unmasks the unit if needed and disables
+   `peel-notify.service` and `peel-notify-ui.service` so only one daemon owns
+   `org.freedesktop.Notifications`. With the native backend, bootstrap enables
+   `peel-notify-ui.service` (the standalone notification overlay); with SwayNC
+   it disables that unit.
 10. **Login shell** — changes the login shell to `zsh` with `chsh` when needed.
 
 Useful flags: `--distro auto|arch|fedora|debian`, `--dry-run`, `-y`/`--yes`,
@@ -318,16 +317,14 @@ existing commands and imports working. The implementation is split by concern:
 - `peelgen/common.py` — shared paths and colour/number helpers.
 - `peelgen/outputs.py` — generated paths, backups, hand-written hooks and the
   write pipeline.
-- `peelgen/bar_runtime.py` — stdlib-only service lifecycle helpers for the
-  experimental GTK bar and the eww/GTK runtime switch.
-- `peelbar/` — native GTK4 layer-shell bar: per-monitor surface, generated
-  palette, clock, ready marker, status probes (`status/`, split by Wi-Fi,
-  Bluetooth, audio, battery, MPRIS, layouts, notifications and the background
-  monitor), shared overlay popups (`popups.py`), the ported quick-settings
-  panel (`control_center/`, assembled from bar/widgets/panel/actions mixins
-  plus `pages/`), native notifications (`notifications/`: D-Bus daemon, client,
-  standalone eww overlay and eww bridge, plus toast/drawer/HUD surfaces) and
-  transient system HUD watchers (`hud.py`).
+- `peelgen/bar_runtime.py` — stdlib-only render helpers and change detection
+  for the eww bar.
+- `peelbar/` — shared status probes (`status/`, split by Wi-Fi, Bluetooth,
+  audio, battery, MPRIS, layouts, notifications and the background monitor),
+  native notifications (`notifications/`: D-Bus daemon, client, standalone
+  overlay and eww bridge, plus toast/drawer/HUD surfaces), notification
+  overlay configuration/style generation and transient system HUD watchers
+  (`hud.py`).
 - `peelgen/health/` — the GTK-free health-check model shared by `peel doctor`
   and the System page: runtime/config/service/system/environment/font/dotfile
   checks (`checks/`), allowlisted fixes (`fixes/`), result models and a
@@ -373,11 +370,11 @@ existing commands and imports working. The implementation is split by concern:
 
 The app uses a GNOME Settings-style vertical sidebar grouped into sections.
 On narrow windows it collapses into a page list with back navigation, while
-the Apply and Reset buttons stay in the page header. Pages with several
-modules expand their subtab list vertically under the active main tab in the
-sidebar (Bar: General/Appearance/Layout; Mango: Layout/Colors/Effects; App
-integrations: Terminal/Editors/Desktop/Browser; Tools:
-Screenshot/Recording/Tools; Dock: Behaviour/Appearance/Items;
+the Apply and Reset buttons stay in the page header. The Bar and Dock pages
+show all of their sections on one scrolling page. Pages with several modules
+expand their subtab list vertically under the active main tab in the sidebar
+(Mango: Layout/Colors/Effects; App integrations:
+Terminal/Editors/Desktop/Browser; Tools: Screenshot/Recording/Tools;
 Wallpaper: Wallpaper/Extraction; System:
 Status/Lock screen/Login screen/Boot menu), and remember the last subtab when
 you return to a main tab. The Notifications page selects the notification
@@ -403,10 +400,8 @@ Sidebar sections:
   ordered layout editor with Left, Centre and Right columns. Modules can be
   dragged between or within columns, added from the catalogue, removed, copied
   to all monitors or reset independently. The system tray is always pinned at
-  the far right and is not draggable. The Bar page also selects the bar
-  runtime (eww or GTK); in the GTK bar the control-center cluster includes the
-  notification bell with an unread badge (left click opens the drawer, right
-  click toggles Do Not Disturb).
+  the far right and is not draggable. Notifications and the notification bell
+  belong to the eww bar and its standalone overlay.
 - **Mango** — border width/radius, inner and outer gaps, focused/unfocused
   opacity, blur and shadows, plus every window color (focus, urgent, drop,
   split, maximized, scratchpad, global, overlay, root, shadow).
@@ -446,10 +441,10 @@ Sidebar sections:
   **SwayNC** (`"notifications": {"backend": "swaync"}`, `swaync.service`).
   Apply switches the running unit, stops and disables the other daemon, and
   reports a failure if the target cannot start (restoring the previous
-  backend). Native notifications render in both bar runtimes: the GTK bar
-  embeds the overlay, while eww runs `peel-notify-ui.service`. The eww
-  control center reads the active backend and routes its status and actions
-  through `peelbar/notifications/bridge.py`. With **Peel (native)** selected,
+  backend). Native notifications render through the standalone
+  `peel-notify-ui.service` overlay. The eww control center reads the active
+  backend and routes its status and actions through
+  `peelbar/notifications/bridge.py`. With **Peel (native)** selected,
   the page shows the `peel notify` defaults (duplicate suppression window,
   default urgency, app name and icon) and a test-notification button. With
   **SwayNC** selected, it shows SwayNC position, panel and notification size,
@@ -645,12 +640,12 @@ overwritten. The current fix registry is:
 
 - `fix_create_dirs` (`safe`) — create missing Peel config/runtime directories.
 - `fix_services` (`safe`) — reload user units, enable and start expected
-  services such as the active bar unit (`peel-bar.service` or
-  `eww-bar.service`), `peel-notify.service`, `peel-notify-ui.service`
-  (eww runtime with the native notification backend), `peel-dock.service`,
-  `peel-lock.service` and `peel-wallpaper.path`. It also stops/disables the
-  unselected notification daemon and any standalone overlay that is not needed
-  for the active runtime/backend.
+  services such as `eww-bar.service`, `peel-notify.service`,
+  `peel-notify-ui.service` (native notification backend),
+  `peel-dock.service`, `peel-lock.service` and `peel-wallpaper.path`. It also
+  stops/disables the unselected notification daemon, the standalone overlay
+  when SwayNC owns notifications, and any legacy `peel-bar.service` left from
+  older releases.
 - `fix_age_key_perms` (`safe`) — restrict `~/.config/chezmoi/key.txt` to mode
   `600`.
 - `fix_regenerate` (`needs_apply`) — run the generator to refresh mismatched or
@@ -712,17 +707,14 @@ stops the timer and removes the generated units.
   `settings.json`, regenerates outputs, then transfers ownership of
   `org.freedesktop.Notifications`: the old daemon is stopped and disabled and
   the selected daemon is unmasked/enabled/started. The standalone overlay
-  (`peel-notify-ui.service`) is started/stopped to match `bar.runtime` and the
-  backend. A failure restores the old settings, generated files, daemon and
-  overlay state.
+  (`peel-notify-ui.service`) is enabled with the native Peel backend and
+  stopped/disabled with SwayNC. A failure restores the old settings, generated
+  files, daemon and overlay state.
 - **Bar** — color, appearance, layout and wallpaper changes are regenerated
-  and applied to the active runtime. In the eww runtime they are compile-checked
-  in an isolated eww instance and applied by restarting `eww-bar.service`; every
-  monitor's generated layout and window are validated, all configured windows
-  are reopened, and the loaded revision is verified before the apply succeeds.
-  With `bar.runtime` set to `gtk`, `~/.config/peel-bar/config.json` and
-  `style.css` are rewritten, `peel-bar.service` is restarted and its ready
-  marker is verified. When the bar content and runtime did not change and the
+  and compile-checked in an isolated eww instance, then applied by restarting
+  `eww-bar.service`; every monitor's generated layout and window are validated,
+  all configured windows are reopened, and the loaded revision is verified
+  before the apply succeeds. When the bar content did not change and the
   active bar is running, Apply leaves the bar files and service alone. When a
   bar restart is needed, the running bar is stopped before writing generated
   fragments so eww never hot-reloads them in place.
@@ -1015,63 +1007,14 @@ writes the generated files, and then starts it again. Applies that only touch
 non-bar settings (launcher, dock, commands, notification daemon, apps, and so
 on) leave the running bar untouched: the eww revision and the generated bar
 files are preserved because their rendered content did not change, and
-unchanged generated files are not rewritten. A runtime switch, a missing or
-drifted bar config, or a stopped bar still goes through the full stop/start
-cycle. If generation or the isolated compile check fails, the backup is
-restored and the old bar is started instead.
+unchanged generated files are not rewritten. A missing or drifted bar config,
+or a stopped bar, still goes through the full stop/start cycle. If generation
+or the isolated compile check fails, the backup is restored and the old bar is
+started instead.
 
-## Bar runtime switch (experimental)
-
-The **Bar runtime** dropdown at the top of the Bar page switches between the
-stable eww bar (`"bar": {"runtime": "eww"}`, default) and the experimental
-native GTK4 bar (`"bar": {"runtime": "gtk"}`). This is additive: eww's
-configuration, generator and `eww-bar.service` remain in place, and all eww
-outputs are still rendered alongside the GTK outputs so switching runtimes does
-not depend on regenerating the other backend. The GTK bar owns only new paths:
-
-- `~/.config/peel-bar/config.json` and `style.css`
-- `~/.config/systemd/user/peel-bar.service` (`Conflicts=eww-bar.service`)
-- `~/.cache/peel-bar/ready` (removed before start; written after mapping)
-
-Applying a runtime change stops the old backend before writing generated
-files, starts the target backend, and verifies the GTK bar's ready marker or
-eww's revision/windows. Exactly one unit stays enabled: switching to GTK
-disables `eww-bar.service`, and switching back disables `peel-bar.service`.
-If the new backend fails to start, the previous settings/generated backup is
-restored and the old backend is brought back. `peel doctor` follows the active
-runtime for its expected bar unit and only requires `eww` on PATH in eww mode.
-
-```sh
-systemctl --user status peel-bar.service
-journalctl --user -u peel-bar.service
-```
-
-The GTK bar reads the same generated module order and palette as eww. Clock
-clicks open a `Gtk.Calendar` popup; layout clicks open the Mango layout chooser
-and dispatch `mmsg dispatch setlayout,<name>`; and the right-hand status pill
-opens the ported control center with Home, Wi-Fi, Bluetooth, Sound, Brightness,
-Battery and Power pages plus the MPRIS now-playing card. The Notifications tile
-and header bell on the home page open the notification drawer directly rather
-than a separate page. Popups live on the compositor overlay layer with a
-full-screen outside-click closer and close on `Escape`. Status comes from
-stdlib probes in `peelbar/status/` so the parsers stay testable without a
-display. Updates are event-driven: NetworkManager and PowerProfiles changes
-arrive over the system D-Bus (`status/events.py`), BlueZ and UPower over their
-D-Bus signals, audio from `pactl subscribe`, media from MPRIS D-Bus signals,
-brightness from a fast local sysfs watcher, notifications from the Peel notify
-client, and the timer follows `/tmp/timer_status.log` with `tail -F`.
-`StatusMonitor` publishes these partial updates immediately; full shell probes
-are only a slow fallback (30 s, 15 s while the control center is open), and
-fresh event snapshots cannot be overwritten by a slower poll. Only the clock,
-CPU/RAM/network-rate indicators (local `/proc` sampling every 1–2 s) and
-weather (every 15 min) are periodic refreshes.
-
-The GTK bar is still experimental: the system tray (`StatusNotifier`) is not
-ported yet, so eww remains available as a fallback when the tray is required.
 With `notifications.backend` set to `gtk`, native toasts, the drawer and
-system HUDs work in both runtimes: the GTK bar embeds `PeelNotificationsUI`,
-while eww runs the standalone `peel-notify-ui.service` overlay. With
-`notifications.backend` set to `swaync`, the bar bell and the eww control
+system HUDs are provided by the standalone `peel-notify-ui.service` overlay.
+With `notifications.backend` set to `swaync`, the bar bell and the eww control
 center delegate to `swaync-client` (`--toggle-panel`, `--open-panel`,
 `--toggle-dnd`, `--close-all`) and SwayNC renders its own popups and panel.
 The eww control center chooses its backend at runtime by reading
@@ -1094,18 +1037,16 @@ daemon (`peelbar/notifications/daemon.py`) with the system Python. It owns
 
 `~/.config/systemd/user/peel-notify-ui.service` runs the standalone GTK
 overlay (`peelbar/notifications/overlay.py`), which reuses
-`PeelNotificationsUI` and the generated `~/.config/peel-bar` config/style. It
-is enabled only when `bar.runtime` is `eww` and
-`notifications.backend = "gtk"`. With `bar.runtime = "gtk"` the notification
-UI is embedded in the bar and the standalone overlay is stopped/disabled;
-with SwayNC it is also stopped/disabled because SwayNC owns popups.
+`PeelNotificationsUI` and the generated `~/.config/peel-bar/config.json` and
+`style.css`. It is enabled when `notifications.backend = "gtk"` and
+stopped/disabled when SwayNC owns notifications.
 
 The **Notifications** page in Peel Settings selects which service owns the
 notification bus. **Peel (native)** is the default
 (`notifications.backend = "gtk"`): Apply enables and starts
 `peel-notify.service`, stops and disables `swaync.service`, and masks it so it
-cannot be socket/unit activated. It also starts `peel-notify-ui.service` in
-eww mode (and stops it in GTK mode). **SwayNC**
+cannot be socket/unit activated. It also starts `peel-notify-ui.service`.
+**SwayNC**
 (`notifications.backend = "swaync"`): Apply stops and disables
 `peel-notify.service` and `peel-notify-ui.service`, unmasks `swaync.service`,
 enables it and starts it; SwayNC supplies its own panel/popups and both bars
@@ -1128,16 +1069,16 @@ and flags an unselected daemon/overlay that is still active or enabled
   dismissing or clearing removes it. A replacement reuses the id and becomes
   active again. Enabling DND pauses expiry deadlines until DND is turned off.
   Transient HUDs are never stored in history.
-- Both bar runtimes render notifications as macOS-style top-right toasts (up
-  to four stacked) and a top-right drawer opened from the bell in the
-  control-center cluster or from the Notifications tile/header bell on the
-  control-center home page. The bell badge shows the unread count, left-click
-  opens the drawer and right-click toggles DND. Drawer cards are grouped by
-  application and show the icon, title, body, relative time, action buttons,
-  dismiss and clear controls. The drawer sizes to its contents and switches to
-  a capped, scrollable list with a visible scrollbar when notifications would
-  overflow the usable screen height. In eww mode these overlays are provided
-  by `peel-notify-ui.service`.
+- Native notifications render as macOS-style top-right toasts (up to four
+  stacked) and a top-right drawer opened from the bell in the control-center
+  cluster or from the Notifications tile/header bell on the control-center
+  home page. The bell badge shows the unread count, left-click opens the
+  drawer and right-click toggles DND. Drawer cards are grouped by application
+  and show the icon, title, body, relative time, action buttons, dismiss and
+  clear controls. The drawer sizes to its contents and switches to a capped,
+  scrollable list with a visible scrollbar when notifications would overflow
+  the usable screen height. These overlays are provided by
+  `peel-notify-ui.service`.
 - Top-center transient HUDs appear on the active monitor for keyboard layout
   (`mmsg watch keyboardlayout`), volume/mute and output-device changes
   (`pactl subscribe`), Bluetooth adapter/device changes (BlueZ D-Bus signals;
@@ -1150,10 +1091,9 @@ and flags an unselected daemon/overlay that is still active or enabled
   itself after 1.8 s. “Sound” HUDs refer only to output volume/mute; Peel does
   not play notification sounds.
 
-The daemon runs independently of the bar. In GTK mode the drawer, toasts and
-HUDs live inside `peel-bar.service`; in eww mode `peel-notify-ui.service` runs
-them as a standalone overlay. They require `notifications.backend = "gtk"`
-(see above).
+The daemon runs independently of the bar. `peel-notify-ui.service` runs the
+drawer, toasts and HUDs as a standalone overlay and requires
+`notifications.backend = "gtk"` (see above).
 
 ```sh
 systemctl --user status peel-notify.service peel-notify-ui.service

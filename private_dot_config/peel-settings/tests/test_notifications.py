@@ -719,7 +719,7 @@ class NotificationBackendTests(unittest.TestCase):
         self.assertEqual(units["peel-notify.service"]["ActiveState"], "active")
         self.assertEqual(units["swaync.service"]["ActiveState"], "inactive")
 
-    def test_overlay_lifecycle_follows_runtime_and_backend(self) -> None:
+    def test_overlay_lifecycle_follows_backend(self) -> None:
         from peelgen import notify_runtime
 
         env = self._env()
@@ -733,21 +733,23 @@ class NotificationBackendTests(unittest.TestCase):
         self.assertEqual(units[ui]["ActiveState"], "inactive")
         self.assertEqual(units[ui]["UnitFileState"], "disabled")
 
-        def sync(runtime: str, backend: str) -> None:
-            ok, detail = notify_runtime.sync_overlay(dirs, runtime, backend)
+        def sync(backend: str) -> None:
+            ok, detail = notify_runtime.sync_overlay(dirs, backend)
             self.assertTrue(ok, detail)
 
-        sync("eww", "gtk")
+        sync("gtk")
         units = env.systemctl_state()["units"]
         self.assertEqual(units[ui]["ActiveState"], "active")
         self.assertEqual(units[ui]["UnitFileState"], "enabled")
+        self.assertFalse(notify_runtime.overlay_required("swaync"))
+        self.assertTrue(notify_runtime.overlay_required("gtk"))
 
-        sync("gtk", "gtk")
+        sync("swaync")
         units = env.systemctl_state()["units"]
         self.assertEqual(units[ui]["ActiveState"], "inactive")
         self.assertEqual(units[ui]["UnitFileState"], "disabled")
 
-        sync("eww", "gtk")
+        sync("gtk")
         switched, detail = notify_runtime.switch_backend(dirs, "swaync")
         self.assertTrue(switched, detail)
         units = env.systemctl_state()["units"]
@@ -761,7 +763,7 @@ class NotificationBackendTests(unittest.TestCase):
         units = env.systemctl_state()["units"]
         self.assertEqual(units[ui]["ActiveState"], "inactive")
         self.assertEqual(units["peel-notify.service"]["ActiveState"], "active")
-        sync("eww", "gtk")
+        sync("gtk")
         units = env.systemctl_state()["units"]
         self.assertEqual(units[ui]["ActiveState"], "active")
         self.assertEqual(units[ui]["UnitFileState"], "enabled")

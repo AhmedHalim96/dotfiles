@@ -58,26 +58,38 @@ def validate_generated(
                 )
 
     if settings is not None:
-        bar_config = dirs.bar / "config.json"
-        bar_style = dirs.bar / "style.css"
-        bar_unit = dirs.systemd_user / "peel-bar.service"
+        overlay_config = dirs.bar / "config.json"
+        overlay_style = dirs.bar / "style.css"
+        overlay_unit = dirs.systemd_user / "peel-notify-ui.service"
         try:
-            parsed_bar = json.loads(bar_config.read_text(encoding="utf-8"))
-            if not isinstance(parsed_bar, dict):
+            parsed_overlay = json.loads(
+                overlay_config.read_text(encoding="utf-8")
+            )
+            if not isinstance(parsed_overlay, dict):
                 raise ValueError("not a JSON object")
         except (OSError, json.JSONDecodeError, ValueError) as exc:
-            errors.append(f"GTK bar: config.json is invalid: {exc}")
+            errors.append(
+                f"Notification overlay: config.json is invalid: {exc}"
+            )
         try:
-            if not bar_style.read_text(encoding="utf-8").strip():
-                errors.append("GTK bar: style.css is empty")
+            if not overlay_style.read_text(encoding="utf-8").strip():
+                errors.append("Notification overlay: style.css is empty")
         except OSError as exc:
-            errors.append(f"GTK bar: style.css is missing: {exc}")
+            errors.append(f"Notification overlay: style.css is missing: {exc}")
         try:
-            unit_text = bar_unit.read_text(encoding="utf-8")
-            if "ExecStart=" not in unit_text:
-                errors.append("GTK bar: peel-bar.service has no ExecStart")
+            unit_text = overlay_unit.read_text(encoding="utf-8")
+            if (
+                "ExecStart=" not in unit_text
+                or "notifications/overlay.py" not in unit_text
+            ):
+                errors.append(
+                    "Notification overlay: peel-notify-ui.service has no "
+                    "valid ExecStart"
+                )
         except OSError as exc:
-            errors.append(f"GTK bar: peel-bar.service is missing: {exc}")
+            errors.append(
+                f"Notification overlay: peel-notify-ui.service is missing: {exc}"
+            )
 
     mango = shutil.which("mango")
     mango_config = dirs.mango / "config.conf"

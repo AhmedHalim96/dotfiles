@@ -104,9 +104,8 @@ def _write_post_scripts(source: Path) -> None:
         (scripts / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
 
 
-def _minimal_settings(runtime: str = "eww") -> dict:
+def _minimal_settings() -> dict:
     return {
-        "bar": {"runtime": runtime},
         "dock": {"enabled": True},
         "wallpaper": {"auto_sync": True},
         "apps": {
@@ -117,7 +116,7 @@ def _minimal_settings(runtime: str = "eww") -> dict:
     }
 
 
-def _write_live_repo(home: Path, *, runtime: str = "eww") -> Path:
+def _write_live_repo(home: Path) -> Path:
     repo = home / ".config/peel-settings"
     for path in (
         repo / "gen_config.py",
@@ -133,7 +132,7 @@ def _write_live_repo(home: Path, *, runtime: str = "eww") -> Path:
         icon.parent.mkdir(parents=True, exist_ok=True)
         icon.write_bytes(b"\x89PNG\r\n\x1a\n")
     (repo / "settings.json").write_text(
-        json.dumps(_minimal_settings(runtime), indent=2) + "\n",
+        json.dumps(_minimal_settings(), indent=2) + "\n",
         encoding="utf-8",
     )
     return repo

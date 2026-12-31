@@ -31,8 +31,8 @@ class NotificationsPageMixin:
             description=(
                 "Choose which service owns freedesktop notifications. Peel "
                 "uses peel-notify.service and renders toasts and the drawer "
-                "in both the eww and GTK bars (via the standalone overlay for "
-                "eww). SwayNC stops peel-notify, unmasks swaync.service and "
+                "through the standalone overlay (peel-notify-ui.service). "
+                "SwayNC stops peel-notify, unmasks swaync.service and "
                 "enables it with its own panel and popups. Apply switches the "
                 "running service."
             ),

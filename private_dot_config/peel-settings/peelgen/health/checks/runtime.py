@@ -65,18 +65,12 @@ def _runtime_checks(ctx: _Context) -> list[CheckResult]:
             )
         )
 
-    runtime = ((settings.get("bar") or {}).get("runtime") or "eww")
-    core_tools = ("mmsg", "systemctl")
-    if runtime == "eww":
-        core_tools = ("eww", *core_tools)
+    core_tools = ("eww", "mmsg", "systemctl")
     missing = [name for name in core_tools if shutil.which(name) is None]
     if missing:
         detail = (
             "eww controls the bar, mmsg queries Mango and systemctl "
             "manages the user services."
-            if runtime == "eww"
-            else "peel-bar (GTK) controls the bar, mmsg queries Mango and "
-            "systemctl manages the user services."
         )
         results.append(
             _check(
@@ -94,11 +88,8 @@ def _runtime_checks(ctx: _Context) -> list[CheckResult]:
                 "runtime.core_tools",
                 "runtime",
                 "Core desktop tools",
-                (
-                    "eww, mmsg and systemctl are on PATH"
-                    if runtime == "eww"
-                    else "peel-bar (GTK), mmsg and systemctl are available"
-                ),
+                "eww, mmsg and systemctl are on PATH",
+                "ok",
             )
         )
 

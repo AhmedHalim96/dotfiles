@@ -1,4 +1,4 @@
-"""GTK bar configuration JSON and output file names."""
+"""Notification overlay configuration JSON and output file names."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import json
 
 CONFIG_FILE = "config.json"
 STYLE_FILE = "style.css"
-SERVICE_NAME = "peel-bar.service"
 
 
 def bar_config(settings: dict) -> str:

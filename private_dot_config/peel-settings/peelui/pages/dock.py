@@ -22,20 +22,11 @@ class DockPageMixin:
         self.dock_entries = {
             entry.id: entry for entry in installed_desktop_entries()
         }
-        return self.make_tabbed_page(
-            "dock",
+        return self.make_page(
             [
-                (
-                    "behaviour",
-                    "Behaviour",
-                    [self.build_dock_behaviour_group()],
-                ),
-                (
-                    "appearance",
-                    "Appearance",
-                    [self.build_dock_appearance_group()],
-                ),
-                ("items", "Items", [self.build_dock_items_group()]),
+                self.build_dock_behaviour_group(),
+                self.build_dock_appearance_group(),
+                self.build_dock_items_group(),
             ]
         )
 

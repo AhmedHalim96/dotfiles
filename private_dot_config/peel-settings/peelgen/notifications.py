@@ -1,6 +1,6 @@
 """Pure notification state and persistence helpers.
 
-The notification daemon and the GTK bar both need the same serialisable model.
+The notification daemon and the overlay both need the same serialisable model.
 Keeping it stdlib-only means it can be unit-tested without D-Bus or GTK, while
 the daemon adds the ``org.freedesktop.Notifications`` protocol on top.
 """

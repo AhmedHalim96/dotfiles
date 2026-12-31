@@ -49,18 +49,19 @@ def _fix_services(ctx: _Context) -> FixResult:
         needs_start = state.get("ActiveState") != "active"
         if needs_enable or needs_start:
             pending.append((unit, state))
-    runtime = ((ctx.settings.get("bar") or {}).get("runtime") or "eww")
-    other_unit = "peel-bar.service" if runtime == "eww" else "eww-bar.service"
     conflicts: list[tuple[str, dict[str, str]]] = []
-    if (ctx.dirs.systemd_user / other_unit).is_file():
-        state, error = _unit_state(systemctl, other_unit)
+    # Retire a legacy experimental GTK bar unit if an older release left it
+    # enabled or running.
+    legacy_bar = "peel-bar.service"
+    if (ctx.dirs.systemd_user / legacy_bar).is_file():
+        state, error = _unit_state(systemctl, legacy_bar)
         if state is None:
-            errors.append(f"{other_unit}: {error}")
+            errors.append(f"{legacy_bar}: {error}")
         elif (
             state.get("UnitFileState") == "enabled"
             or state.get("ActiveState") == "active"
         ):
-            conflicts.append((other_unit, state))
+            conflicts.append((legacy_bar, state))
     backend = notify_runtime.backend_of(ctx.settings)
     other_notify = (
         notify_runtime.GTK_UNIT

@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Standalone GTK notification overlay for the eww bar.
 
-When ``bar.runtime`` is ``eww`` and ``notifications.backend`` is ``gtk`` the
-GTK bar is not running, so this small service owns Peel's native toast stack,
-notification drawer and system HUDs. It shares the exact same UI and generated
-stylesheet as the embedded GTK bar overlay. The GTK bar keeps its embedded
-overlay when ``bar.runtime == "gtk"`` so only one overlay is ever active.
+When ``notifications.backend`` is ``gtk`` this service owns Peel's native toast
+stack, notification drawer and system HUDs. It reads the generated
+``~/.config/peel-bar/config.json`` and ``style.css`` shared with Peel's
+notification UI.
 """
 
 from __future__ import annotations

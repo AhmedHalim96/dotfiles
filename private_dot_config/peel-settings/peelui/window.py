@@ -18,7 +18,6 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 
 import gen_config as gen
 import wallpaper as wp
-from peelgen import bar_runtime, notify_runtime
 from peelgen.settings_pages import SETTINGS_PAGES
 
 from .common import (

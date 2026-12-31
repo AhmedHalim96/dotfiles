@@ -21,8 +21,6 @@ SWAYNC_BACKEND = "swaync"
 GTK_UNIT = "peel-notify.service"
 GTK_UI_UNIT = "peel-notify-ui.service"
 SWAYNC_UNIT = "swaync.service"
-EWW_RUNTIME = "eww"
-GTK_RUNTIME = "gtk"
 PACKAGE_UNIT_DIRS = (
     Path("/usr/lib/systemd/user"),
     Path("/usr/share/systemd/user"),
@@ -35,20 +33,13 @@ def backend_of(settings: dict) -> str:
     return value if value in (GTK_BACKEND, SWAYNC_BACKEND) else GTK_BACKEND
 
 
-def runtime_of(settings: dict) -> str:
-    value = ((settings or {}).get("bar") or {}).get("runtime")
-    return value if value in (EWW_RUNTIME, GTK_RUNTIME) else EWW_RUNTIME
-
-
-def overlay_required(runtime: str | None, backend: str | None) -> bool:
+def overlay_required(backend: str | None) -> bool:
     """Return whether the standalone notification overlay must be running."""
-    return (runtime or EWW_RUNTIME) != GTK_RUNTIME and (
-        backend or GTK_BACKEND
-    ) == GTK_BACKEND
+    return (backend or GTK_BACKEND) == GTK_BACKEND
 
 
 def ui_unit_required(settings: dict) -> bool:
-    return overlay_required(runtime_of(settings), backend_of(settings))
+    return overlay_required(backend_of(settings))
 
 
 def _systemctl() -> str | None:
@@ -263,9 +254,9 @@ def set_overlay_enabled(dirs: TargetDirs, enabled: bool) -> tuple[bool, str]:
 
 
 def sync_overlay(
-    dirs: TargetDirs, runtime: str | None, backend: str | None
+    dirs: TargetDirs, backend: str | None
 ) -> tuple[bool, str]:
-    return set_overlay_enabled(dirs, overlay_required(runtime, backend))
+    return set_overlay_enabled(dirs, overlay_required(backend))
 
 
 def switch_backend(dirs: TargetDirs, backend: str) -> tuple[bool, str]:
@@ -278,9 +269,7 @@ def switch_backend(dirs: TargetDirs, backend: str) -> tuple[bool, str]:
 
 
 __all__ = [
-    "EWW_RUNTIME",
     "GTK_BACKEND",
-    "GTK_RUNTIME",
     "GTK_UI_UNIT",
     "GTK_UNIT",
     "SWAYNC_BACKEND",
@@ -289,7 +278,6 @@ __all__ = [
     "is_masked",
     "overlay_required",
     "package_unit_path",
-    "runtime_of",
     "set_overlay_enabled",
     "switch_backend",
     "sync_overlay",

@@ -248,9 +248,9 @@ class BootstrapEngineTests(unittest.TestCase):
     def commands_with_env(runner: FakeRunner) -> list[dict]:
         return runner.commands
 
-    def test_gtk_runtime_enables_peel_bar_and_fedora_reports_unmapped(self) -> None:
+    def test_fedora_reports_unmapped_packages_and_keeps_eww_bar(self) -> None:
         self._state()
-        _write_live_repo(self.home, runtime="gtk")
+        _write_live_repo(self.home)
         _write_os_release(self.root / "fedora-release", "fedora", "Fedora")
         os_release = self.root / "fedora-release"
         runner = FakeRunner(tools=self._tools(), responder=self._responder)
@@ -270,14 +270,10 @@ class BootstrapEngineTests(unittest.TestCase):
         self.assertTrue(report.is_file())
         self.assertIn("mangowm", report.read_text(encoding="utf-8"))
         enabled = [c[-1] for c in commands if c[:3] == ["/usr/bin/systemctl", "--user", "enable"]]
-        self.assertIn("peel-bar.service", enabled)
+        self.assertIn("eww-bar.service", enabled)
         self.assertIn("peel-notify.service", enabled)
-        self.assertIn(
-            ["/usr/bin/systemctl", "--user", "disable", "peel-notify-ui.service"],
-            commands,
-        )
-        self.assertNotIn("peel-notify-ui.service", enabled)
-        self.assertNotIn("eww-bar.service", enabled)
+        self.assertIn("peel-notify-ui.service", enabled)
+        self.assertNotIn("peel-bar.service", enabled)
         self.assertNotIn("swaync.service", enabled)
 
     def test_swaync_backend_unmasks_and_enables_swaync_service(self) -> None:

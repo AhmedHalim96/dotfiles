@@ -12,9 +12,20 @@ import textwrap
 from pathlib import Path
 from unittest import mock
 
-from peelgen import assets, bar_runtime, health
+from peelgen import assets, health
 from peelgen import outputs as outputs_mod
 from peelgen.schema import DEFAULTS, sanitize
+
+# The Peel Settings/launcher UI targets Gtk 4; mark it before any Gtk 3-only
+# dock tests are imported in the same process so GI fails cleanly instead of
+# loading two incompatible Gtk majors.
+try:
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk as _Gtk  # noqa: F401
+except Exception:  # noqa: BLE001 - GI is optional in the pipx venv
+    pass
 
 
 def minimal_settings() -> dict:
@@ -60,7 +71,6 @@ class PeelTestEnv:
         self.systemctl_log_path = self.log_dir / "systemctl.log"
         self.chezmoi_log_path = self.log_dir / "chezmoi.log"
         self.chezmoi_sync_log_path = self.log_dir / "chezmoi-sync.log"
-        self.gtk_ready_path = self.cache_dir / "peel-bar/ready"
         self.socket: socket.socket | None = None
         self._patchers: list[mock._patch] = []
         self._env_patch: mock._patch | None = None
@@ -103,7 +113,6 @@ class PeelTestEnv:
         self._patch(assets, "VARIETY_FALLBACK", self.variety_image)
         self._patch(outputs_mod, "CACHE_DIR", self.cache_dir)
         self._patch(outputs_mod, "BACKUP_DIR", self.cache_dir / "backup")
-        self._patch(bar_runtime, "READY_FILE", self.gtk_ready_path)
 
         self.validation_mock = mock.Mock(return_value=([], None))
         self._patch(health, "_validate_generated_errors", self.validation_mock)
@@ -120,7 +129,6 @@ class PeelTestEnv:
             "FAKE_CHEZMOI_STATUS": "",
             "FAKE_CHEZMOI_LOG": str(self.chezmoi_log_path),
             "FAKE_CHEZMOI_SYNC_LOG": str(self.chezmoi_sync_log_path),
-            "FAKE_GTK_BAR_READY": str(self.gtk_ready_path),
         }
         self._env_patch = mock.patch.dict(os.environ, environment, clear=False)
         self._env_patch.start()
@@ -503,28 +511,11 @@ class PeelTestEnv:
                         state["ActiveState"] = "inactive"
                         state["SubState"] = "dead"
                     elif action in ("start", "restart"):
-                        if unit == "peel-bar.service" and os.environ.get("FAKE_GTK_BAR_START_FAIL") == "1":
-                            state["ActiveState"] = "failed"
-                            state["SubState"] = "failed"
-                            save(data)
-                            sys.exit(1)
                         state["ActiveState"] = "active"
                         state["SubState"] = "running"
-                        if unit == "peel-bar.service" and action in ("start", "restart"):
-                            ready = os.environ.get("FAKE_GTK_BAR_READY", "")
-                            if ready:
-                                Path(ready).parent.mkdir(parents=True, exist_ok=True)
-                                Path(ready).write_text(json.dumps({"pid": 12345, "monitors": 1}) + "\\n", encoding="utf-8")
                     elif action == "stop":
                         state["ActiveState"] = "inactive"
                         state["SubState"] = "dead"
-                        if unit == "peel-bar.service":
-                            ready = os.environ.get("FAKE_GTK_BAR_READY", "")
-                            if ready:
-                                try:
-                                    Path(ready).unlink()
-                                except OSError:
-                                    pass
                     save(data)
                     sys.exit(0)
             sys.exit(0)

@@ -1,4 +1,4 @@
-"""Tests for GTK bar module data sources, styling and dock client config."""
+"""Tests for bar module data sources and dock client config."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from unittest import mock
 
 from peelbar import data
 from peelgen import dock_clients, dock_entries, modules
-from peelgen.generators.bar_gtk import bar_style
 from peelgen.generators.dock import dock_config, dock_theme
 from tests.support import minimal_settings
 
@@ -81,24 +80,6 @@ class BarModuleLayoutTests(unittest.TestCase):
             layout = modules.default_layout(monitor)
             self.assertNotIn("clients", layout["left"])
             self.assertEqual(layout["left"][0], "workspaces")
-
-    def test_gtk_style_restores_eww_numeric_tags(self) -> None:
-        style = bar_style(minimal_settings())
-        self.assertIn(".peel-tags", style)
-        self.assertIn("button.peel-tag", style)
-        self.assertIn("border: 4px double transparent", style)
-        self.assertIn("padding: 0 7px", style)
-        self.assertIn(".peel-tag-index", style)
-        self.assertIn("button.peel-tag.occupied", style)
-        self.assertIn("button.peel-tag.active", style)
-        self.assertIn("button.peel-tag.urgent", style)
-        self.assertIn("button.peel-tag:hover", style)
-        tag_block = style.split("button.peel-tag {", 1)[1].split(
-            ".peel-tag-index", 1
-        )[0]
-        # Workspace tags use the eww double-border chip, not circular dots.
-        self.assertNotIn("border-radius: 999px", tag_block)
-        self.assertIn("border-radius: 8px", tag_block)
 
     def test_dock_config_carries_active_clients_switch(self) -> None:
         settings = minimal_settings()

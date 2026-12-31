@@ -1,8 +1,7 @@
-"""Stdlib-only data sources for the experimental GTK bar.
+"""Stdlib-only data sources for Peel status and HUD widgets.
 
-Watchers run in background threads and call their callback directly; the app
-is responsible for bouncing updates onto the GTK main loop with
-``GLib.idle_add``. Keeping the parsers and probes here makes them testable
+Watchers run in background threads and call their callback directly; GTK
+consumers bounce updates onto the main loop with ``GLib.idle_add``. Keeping the parsers and probes here makes them testable
 without a display and without importing GI.
 """
 

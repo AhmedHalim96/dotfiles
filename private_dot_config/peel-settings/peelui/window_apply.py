@@ -73,18 +73,12 @@ class _WindowApplyMixin:
             release_apply_lock(lock)
 
     def _bar_needs_restart(
-        self, dirs: gen.TargetDirs, data: dict, target_runtime: str, eww: str
+        self, dirs: gen.TargetDirs, data: dict, eww: str
     ) -> bool:
-        if bar_runtime.runtime_of(self.settings) != target_runtime:
-            return True
         if bar_runtime.bar_render_changed(self.settings, data):
             return True
-        if not bar_runtime.bar_render_files_current(
-            dirs, self.settings, target_runtime
-        ):
+        if not bar_runtime.bar_render_files_current(dirs, self.settings):
             return True
-        if target_runtime == "gtk":
-            return not bar_runtime.ready_marker_ok()
         # If eww is not running, let the apply bring the configured bar back.
         return not ping_eww(eww)
 
@@ -93,54 +87,37 @@ class _WindowApplyMixin:
     ) -> tuple[bool, str]:
         dirs = gen.TargetDirs()
         settings_text = json.dumps(data, indent=2) + "\n"
-        previous_runtime = bar_runtime.runtime_of(self.settings)
-        target_runtime = bar_runtime.runtime_of(data)
         previous_backend = notify_runtime.backend_of(self.settings)
         target_backend = notify_runtime.backend_of(data)
         notifications_switched = False
         eww = eww_binary()
         eww_available = shutil.which(eww) is not None
-        if target_runtime == "eww" and not eww_available:
+        if not eww_available:
             return False, "eww was not found on PATH"
-        bar_restart = self._bar_needs_restart(dirs, data, target_runtime, eww)
+        bar_restart = self._bar_needs_restart(dirs, data, eww)
 
         # When the bar is being restarted, stop it before any generated file
-        # changes: eww hot-reloads on write, and the GTK bar is restarted
-        # explicitly after validation so a partial config is never rendered.
+        # changes: eww hot-reloads on write, so a partial config is never
+        # rendered.
         if bar_restart:
-            if previous_runtime == "gtk":
-                stopped, detail = bar_runtime.stop_gtk_bar(dirs)
-            elif eww_available:
-                stopped = stop_bar(eww)
-                detail = "" if stopped else "eww did not stop"
-            else:
-                stopped, detail = True, ""
+            stopped = stop_bar(eww)
+            detail = "" if stopped else "eww did not stop"
             if not stopped:
                 return False, (
-                    f"Could not stop the {previous_runtime} bar; nothing was changed"
+                    "Could not stop the bar; nothing was changed"
                     + (f": {detail}" if detail else "")
                 )
 
         def recover_old_bar() -> None:
             if not bar_restart:
                 return
-            if previous_runtime == "gtk":
-                bar_runtime.start_gtk_bar(dirs)
-            elif eww_available:
-                restored_revision = file_revision(dirs.eww)
-                if restored_revision is not None:
-                    restart_bar(
-                        eww, dirs, self.settings, restored_revision, preflight=False
-                    )
+            restored_revision = file_revision(dirs.eww)
+            if restored_revision is not None:
+                restart_bar(
+                    eww, dirs, self.settings, restored_revision, preflight=False
+                )
 
         def fail_apply(message: str) -> tuple[bool, str]:
-            if (
-                bar_restart
-                and target_runtime == "gtk"
-                and previous_runtime != "gtk"
-            ):
-                # A failed first GTK start may have left the unit enabled.
-                bar_runtime.leave_gtk(dirs)
             try:
                 self._restore(dirs, previous_text)
             except Exception as exc:  # noqa: BLE001 - always try to revive the bar
@@ -152,9 +129,7 @@ class _WindowApplyMixin:
                     pass
             recover_old_bar()
             try:
-                notify_runtime.sync_overlay(
-                    dirs, previous_runtime, previous_backend
-                )
+                notify_runtime.sync_overlay(dirs, previous_backend)
             except Exception:
                 pass
             return False, message
@@ -191,40 +166,12 @@ class _WindowApplyMixin:
         summary: list[str] = []
 
         if bar_restart:
-            if target_runtime == "gtk":
-                applied, detail = bar_runtime.start_gtk_bar(dirs)
-                if not applied:
-                    return fail_apply("GTK bar did not start: " + detail)
-                if previous_runtime == "eww":
-                    disabled, detail = bar_runtime.disable_unit(
-                        dirs, bar_runtime.EWW_UNIT
-                    )
-                    if not disabled:
-                        return fail_apply(
-                            "Could not disable eww-bar.service: " + detail
-                        )
-                summary.append("Bar (GTK)")
-            else:
-                if previous_runtime == "gtk":
-                    # Stop/disable the GTK backend before eww takes back the bar.
-                    left, detail = bar_runtime.leave_gtk(dirs)
-                    if not left:
-                        return fail_apply(
-                            "Could not disable peel-bar.service: " + detail
-                        )
-                    enabled, detail = bar_runtime.enable_unit(
-                        dirs, bar_runtime.EWW_UNIT
-                    )
-                    if not enabled:
-                        return fail_apply(
-                            "Could not enable eww-bar.service: " + detail
-                        )
-                applied, detail = restart_bar(eww, dirs, data, revision)
-                if not applied:
-                    return fail_apply(
-                        "eww did not start with the new config: " + detail
-                    )
-                summary.append("Bar")
+            applied, detail = restart_bar(eww, dirs, data, revision)
+            if not applied:
+                return fail_apply(
+                    "eww did not start with the new config: " + detail
+                )
+            summary.append("Bar")
 
         if target_backend != previous_backend:
             notifications_switched = True
@@ -239,7 +186,7 @@ class _WindowApplyMixin:
         swaync_started = notifications_switched and target_backend == "swaync"
 
         overlay_ok, overlay_detail = notify_runtime.sync_overlay(
-            dirs, target_runtime, target_backend
+            dirs, target_backend
         )
         if not overlay_ok:
             return fail_apply(

@@ -314,14 +314,6 @@ class HealthTests(unittest.TestCase):
         )
         self.assertTrue(units[1].package_unit)
 
-        gtk_settings = minimal_settings()
-        gtk_settings["bar"] = {"runtime": "gtk"}
-        units = health._expected_units(gtk_settings, dirs)
-        self.assertEqual(
-            [unit.name for unit in units],
-            ["peel-bar.service", "peel-notify.service"],
-        )
-
         settings = sanitize(json.loads(json.dumps(DEFAULTS)))
         settings["wallpaper"]["auto_sync"] = True
         names = [unit.name for unit in health._expected_units(settings, dirs)]

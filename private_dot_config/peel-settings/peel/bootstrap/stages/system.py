@@ -45,8 +45,6 @@ def unit_dir_has_swaync(user_dir: Path) -> bool:
 
 def desired_units(ctx: BootstrapContext) -> list[str]:
     settings = ctx.load_settings()
-    runtime = str((settings.get("bar") or {}).get("runtime") or "eww")
-    bar_unit = "peel-bar.service" if runtime == "gtk" else "eww-bar.service"
     user_dir = ctx.home / ".config/systemd/user"
     dry = ctx.options.dry_run
 
@@ -61,7 +59,7 @@ def desired_units(ctx: BootstrapContext) -> list[str]:
             units.append(name)
 
     add("chezmoi-sync.timer", local_unit("chezmoi-sync.timer"))
-    add(bar_unit, local_unit(bar_unit))
+    add("eww-bar.service", local_unit("eww-bar.service"))
     dock = bool((settings.get("dock") or {}).get("enabled", False))
     backend = notify_runtime.backend_of(settings)
     if backend == notify_runtime.SWAYNC_BACKEND:
@@ -75,8 +73,7 @@ def desired_units(ctx: BootstrapContext) -> list[str]:
         add(notify_runtime.GTK_UNIT, local_unit(notify_runtime.GTK_UNIT))
         add(
             notify_runtime.GTK_UI_UNIT,
-            notify_runtime.ui_unit_required(settings)
-            and local_unit(notify_runtime.GTK_UI_UNIT),
+            local_unit(notify_runtime.GTK_UI_UNIT),
         )
     add("peel-dock.service", dock and local_unit("peel-dock.service"))
     launcher = ((settings.get("launcher") or {}).get("backend") or "fuzzel")
@@ -131,7 +128,6 @@ def stage_services(ctx: BootstrapContext) -> None:
         return
     settings = ctx.load_settings()
     backend = notify_runtime.backend_of(settings)
-    runtime = notify_runtime.runtime_of(settings)
     user_dir = ctx.home / ".config/systemd/user"
     swaync_link = user_dir / notify_runtime.SWAYNC_UNIT
     swaync_masked = False
@@ -152,7 +148,7 @@ def stage_services(ctx: BootstrapContext) -> None:
     disable_names: list[str] = []
     if backend == notify_runtime.SWAYNC_BACKEND:
         disable_names.append(notify_runtime.GTK_UNIT)
-    if not notify_runtime.overlay_required(runtime, backend):
+    if not notify_runtime.overlay_required(backend):
         disable_names.append(notify_runtime.GTK_UI_UNIT)
     for name in disable_names:
         old_unit = user_dir / name

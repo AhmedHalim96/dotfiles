@@ -125,12 +125,11 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
         title="Bar",
         icon="view-grid-symbolic",
         category="Desktop",
-        comment="Bar runtime, modules, layout, opacity and appearance",
+        comment="Bar modules, layout, opacity and appearance",
         keywords=(
             "bar",
             "status bar",
             "eww",
-            "gtk bar",
             "modules",
             "widgets",
             "layout",
@@ -139,11 +138,6 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
             "tray",
             "settings",
             "peel",
-        ),
-        subtabs=(
-            ("general", "General"),
-            ("appearance", "Appearance"),
-            ("layout", "Layout"),
         ),
     ),
     SettingsPage(
@@ -163,11 +157,6 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
             "items",
             "settings",
             "peel",
-        ),
-        subtabs=(
-            ("behaviour", "Behaviour"),
-            ("appearance", "Appearance"),
-            ("items", "Items"),
         ),
     ),
     SettingsPage(

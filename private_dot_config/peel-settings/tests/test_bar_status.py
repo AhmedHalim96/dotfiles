@@ -16,17 +16,6 @@ from peelbar.status.mpris_dbus import MprisWatcher
 from peelgen.generators.bar_gtk import bar_style
 from tests.support import minimal_settings
 
-try:
-    from peelbar.control_center import ControlCenter
-    from peelbar.control_center.constants import PAGE_HOME
-
-    HAVE_GTK_BINDINGS = True
-except Exception:  # noqa: BLE001 - optional GI dependency in the pipx venv
-    ControlCenter = None
-    PAGE_HOME = 0
-    HAVE_GTK_BINDINGS = False
-
-
 class StatusParserTests(unittest.TestCase):
     def test_split_nmcli_terse_handles_escaped_colons(self) -> None:
         self.assertEqual(
@@ -492,101 +481,21 @@ class StatusParserTests(unittest.TestCase):
         self.assertEqual(monitor._last_state["audio"]["volume"], 42)
 
 
-@unittest.skipUnless(HAVE_GTK_BINDINGS, "GTK bindings unavailable")
-class ControlCenterUpdateTests(unittest.TestCase):
-    def _center(self):
-        center = object.__new__(ControlCenter)
-        center.state = status.empty_status()
-        center.page = PAGE_HOME
-        return center
-
-    def test_home_signature_ignores_mpris_progress_and_clock(self) -> None:
-        center = self._center()
-        initial = center._signature()
-        mpris = status.empty_mpris()
-        mpris.update(
-            {
-                "visible": True,
-                "title": "Song",
-                "artist": "Artist",
-                "status": "playing",
-                "position": 10.0,
-                "length": 180.0,
-                "position_text": "0:10",
-            }
-        )
-        center.state["mpris"] = mpris
-        # MPRIS progress and status are updated in place in the slot, so they
-        # must not trigger a full panel rebuild/flash.
-        self.assertEqual(center._signature(), initial)
-        mpris["position"] = 42.0
-        mpris["status"] = "paused"
-        self.assertEqual(center._signature(), initial)
-        # Real tile data changes still invalidate the page signature.
-        center.state["wifi"]["ssid"] = "Home"
-        center.state["wifi"]["connected"] = True
-        self.assertNotEqual(center._signature(), initial)
-
-    def test_mpris_slot_signature_ignores_progress_but_tracks_track(self) -> None:
-        mpris = status.empty_mpris()
-        mpris.update(
-            {
-                "visible": True,
-                "title": "Song",
-                "artist": "Artist",
-                "art": "/tmp/art.png",
-                "position": 10.0,
-                "status": "playing",
-            }
-        )
-        signature = ControlCenter._mpris_signature_for(mpris)
-        changed = dict(mpris, position=55.0, status="paused")
-        self.assertEqual(ControlCenter._mpris_signature_for(changed), signature)
-        self.assertNotEqual(
-            ControlCenter._mpris_signature_for(dict(mpris, title="Next")),
-            signature,
-        )
-        self.assertNotEqual(
-            ControlCenter._mpris_signature_for(dict(mpris, art="/tmp/next.png")),
-            signature,
-        )
-
-    def test_notifications_detail_page_removed_and_controls_open_drawer(self) -> None:
-        from peelbar.control_center import constants
-
-        self.assertFalse(hasattr(constants, "PAGE_NOTIFICATIONS"))
-        center = self._center()
-        center.monitor_name = "HDMI-A-1"
-        opened: list[str] = []
-
-        class FakeApp:
-            def open_notification_drawer(self, monitor_name):
-                opened.append(monitor_name)
-
-        center.app = FakeApp()
-        center._open_notification_center()
-        self.assertEqual(opened, ["HDMI-A-1"])
-
-
-class BarPopupStyleTests(unittest.TestCase):
-    def test_popup_and_control_center_styles_are_emitted(self) -> None:
+class NotificationOverlayStyleTests(unittest.TestCase):
+    def test_notification_overlay_styles_are_emitted(self) -> None:
         settings = minimal_settings()
         style = bar_style(settings)
         for token in (
-            ".peel-popup-panel",
-            ".peel-calendar",
-            ".peel-layout-item",
-            "button.peel-cc-bar",
-            ".peel-cc-tile",
-            ".peel-cc-slider-block",
-            ".peel-cc-scale",
-            ".peel-cc-mpris",
-            "button.peel-cc-power-action",
+            "window.peel-toast-window",
+            ".peel-toast-stack",
+            ".peel-drawer",
+            ".peel-notify-bell-icon",
+            ".peel-hud",
+            ".peel-hud-progress",
         ):
             self.assertIn(token, style)
-        self.assertIn("border-radius: 999px", style)
 
-    def test_popup_style_follows_font_and_radius_scale(self) -> None:
+    def test_overlay_style_follows_font_and_radius_scale(self) -> None:
         base = minimal_settings()
         scaled = minimal_settings()
         scaled["appearance"]["font_scale"] = 1.25

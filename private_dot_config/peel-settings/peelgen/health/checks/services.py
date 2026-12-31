@@ -14,25 +14,14 @@ from ...schema import TargetDirs
 
 
 def _expected_units(settings: dict, dirs: TargetDirs) -> list[_ExpectedUnit]:
-    runtime = ((settings.get("bar") or {}).get("runtime") or "eww")
-    if runtime == "gtk":
-        units = [
-            _ExpectedUnit(
-                name="peel-bar.service",
-                unit_path=dirs.systemd_user / "peel-bar.service",
-                title="GTK bar service",
-                description="Generated unit that runs the experimental GTK bar",
-            )
-        ]
-    else:
-        units = [
-            _ExpectedUnit(
-                name="eww-bar.service",
-                unit_path=dirs.systemd_user / "eww-bar.service",
-                title="EWW bar service",
-                description="Hand-written unit that supervises eww and the bar",
-            )
-        ]
+    units = [
+        _ExpectedUnit(
+            name="eww-bar.service",
+            unit_path=dirs.systemd_user / "eww-bar.service",
+            title="EWW bar service",
+            description="Hand-written unit that supervises eww and the bar",
+        )
+    ]
     if notify_runtime.backend_of(settings) == notify_runtime.SWAYNC_BACKEND:
         units.append(
             _ExpectedUnit(
@@ -292,13 +281,7 @@ def _notification_overlay_conflict(
         and state.get("UnitFileState") != "enabled"
     ):
         return None
-    runtime = notify_runtime.runtime_of(ctx.settings)
-    backend = notify_runtime.backend_of(ctx.settings)
-    reason = (
-        "the GTK bar embeds its own notification overlay"
-        if runtime == notify_runtime.GTK_RUNTIME
-        else "SwayNC owns notifications"
-    )
+    reason = "SwayNC owns notifications"
     return _check(
         "services.notifications_overlay_conflict",
         "services",
@@ -321,7 +304,6 @@ def _service_unit_check(
         generated = unit.name in (
             "peel-dock.service",
             "peel-lock.service",
-            "peel-bar.service",
             "peel-notify.service",
             "peel-notify-ui.service",
             "peel-launcher.service",

@@ -412,16 +412,6 @@ def sanitize(settings: dict) -> dict:
         key: color(colors.get(key), DEFAULTS["colors"][key]) for key in DEFAULTS["colors"]
     }
 
-    raw_bar = settings.get("bar") or {}
-    clean["bar"] = {
-        "runtime": (
-            raw_bar.get("runtime")
-            if isinstance(raw_bar, dict)
-            and raw_bar.get("runtime") in ("eww", "gtk")
-            else "eww"
-        )
-    }
-
     raw_notifications = settings.get("notifications") or {}
     clean["notifications"] = {
         "backend": (

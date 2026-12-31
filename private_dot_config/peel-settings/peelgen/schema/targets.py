@@ -21,6 +21,7 @@ class TargetDirs:
     )
     copyq: Path = field(default_factory=lambda: Path.home() / ".config/copyq")
     swaync: Path = field(default_factory=lambda: Path.home() / ".config/swaync")
+    # Notification overlay config/style generated for peel-notify-ui.service.
     bar: Path = field(default_factory=lambda: Path.home() / ".config/peel-bar")
     dock: Path = field(default_factory=lambda: Path.home() / ".config/peel-dock")
     launcher: Path = field(
