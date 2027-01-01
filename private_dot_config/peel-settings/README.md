@@ -259,6 +259,9 @@ existing commands and imports working. The implementation is split by concern:
   `peel-notify.service` and `peel-notify-ui.service` units.
 - `peelgen/dock_entries.py` — freedesktop `.desktop` entry parser shared by the
   dock daemon and for resolving installed applications and their icons.
+- `peelgen/games.py` — GTK-free reader/writer for the `launch-game`
+  `~/.config/game-launcher/config.json` options and the game `.desktop`
+  entries it manages, preserving unrelated config keys and desktop metadata.
 - `peelgen/notifications.py` — stdlib notification history store (title/body,
   icons/images, actions, timeouts, replacement, DND, paused expiry deadlines,
   history cap and image cleanup), status snapshots and grouping/time helpers
@@ -354,7 +357,7 @@ existing commands and imports working. The implementation is split by concern:
   and sends an update-reminder desktop notification while reminders are
   enabled.
 - `peelui/pages/` — one mixin per page (`appearance`, `bar`, `mango`,
-  `displays`, `apps`, `commands`, `droidcam`, `dock`, `wallpaper`,
+  `displays`, `apps`, `commands`, `droidcam`, `games`, `dock`, `wallpaper`,
   `notifications`, `system`, `packages`, `launcher`) with its `build_*`,
   `populate_*` and `collect_*` methods.
 - `peelui/assets/hicolor/` — the Peel Settings application icon in standard
@@ -370,9 +373,10 @@ existing commands and imports working. The implementation is split by concern:
 
 The app uses a GNOME Settings-style vertical sidebar grouped into sections.
 On narrow windows it collapses into a page list with back navigation, while
-the Apply and Reset buttons stay in the page header. The Bar, Dock and
-Wallpaper pages show all of their sections on one scrolling page. Pages with
-several modules expand their subtab list vertically under the active main tab
+the Apply and Reset buttons stay in the page header. The Bar, Dock,
+Wallpaper and Games pages show all of their sections on one scrolling page.
+Pages with several modules expand their subtab list vertically under the
+active main tab
 in the sidebar (Mango: Layout/Colors/Effects/Keybindings; App integrations:
 Terminal/Editors/Desktop/Browser; Tools: Screenshot/Recording/Tools; System:
 Status/Lock screen/Login screen/Boot menu), and remember the last subtab when
@@ -384,7 +388,7 @@ settings for SwayNC.
 Sidebar sections:
 - **Appearance** — Wallpaper, Palette & theme, GTK & Qt, App integrations.
 - **Desktop** — Bar, Dock, Launcher, Notifications, Mango, Displays.
-- **Apps & Tools** — DroidCam, Tools.
+- **Apps & Tools** — DroidCam, Games, Tools.
 - **System** — System health, lock screen, login screen and boot menu, plus
   Hardware for read-only hardware health checks and periodic reports, and
   Packages for maintenance, package search/install/pin/uninstall,
@@ -452,6 +456,20 @@ Sidebar sections:
   feed status rows show the live device, listener wait/errors and elapsed
   recording time, and closing the window stops all managed processes and saves
   an active recording.
+- **Games** — lists games managed through `~/.local/bin/launch-game`, combining
+  `.desktop` entries in `~/.local/share/applications` with per-game entries in
+  `~/.config/game-launcher/config.json`. Each row shows the icon, executable,
+  enabled wrappers (`prime-run`, MangoHud, GameMode, `--skip-launcher`) and a
+  warning when the executable is missing. **Add Game** and **Edit** open a
+  dialog for the name, executable path with a file picker, Wine prefix, Wine
+  binary, icon and launch switches; saving creates or renames the `.desktop`
+  entry and updates only that game's `paths`/`features` in `config.json`
+  while preserving unrelated fields (SteamGridDB metadata, extra desktop keys,
+  IGDB credentials, display settings and other games). **Remove** deletes the
+  desktop entry and its config entry when no other desktop entry references the
+  same executable. The play button launches through `launch-game` in the
+  background. Changes are saved immediately and do not edit `settings.json`,
+  so Apply and Reset are hidden on this page.
 - **Notifications** — selects the notification backend: **Peel (native)**
   (`"notifications": {"backend": "gtk"}`, native `peel-notify.service`) or
   **SwayNC** (`"notifications": {"backend": "swaync"}`, `swaync.service`).
@@ -740,6 +758,11 @@ stops the timer and removes the generated units.
   load their section from it at invocation time. The legacy
   `~/.config/peel/screenshot.toml` is still used as a fallback until the
   generated config exists, and is never modified by Peel Settings.
+- **Games** — changes are written immediately to
+  `~/.config/game-launcher/config.json` and
+  `~/.local/share/applications/*.desktop`; the page does not use
+  `settings.json`, generated fragments or services, so Apply and Reset are
+  hidden and no reload is needed.
 - **DroidCam** — connection fields, recording folder, rotation and automatic
   listener switches are stored under `settings.json` `droidcam`; Apply only
   saves them

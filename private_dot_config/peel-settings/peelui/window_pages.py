@@ -71,6 +71,7 @@ class _WindowPagesMixin:
         self.populate_mango(settings)
         self.populate_displays(settings)
         self.populate_droidcam(settings)
+        self.populate_games(settings)
         self.populate_apps(settings)
         self.populate_system(settings)
         self.populate_launcher(settings)

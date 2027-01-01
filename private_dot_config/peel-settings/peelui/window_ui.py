@@ -176,6 +176,7 @@ button.peel-nav-toggle:hover {
             "displays": self.build_displays_page,
             "apps": self.build_apps_page,
             "droidcam": self.build_droidcam_page,
+            "games": self.build_games_page,
             "commands": self.build_commands_page,
             "system": self.build_system_page,
             "hardware": self.build_hardware_page,
@@ -761,6 +762,6 @@ button.peel-nav-toggle:hover {
         title = self._page_titles.get(name, "Peel Settings")
         self.page_title.set_title(title)
         self.content_page.set_title(title)
-        settings_page = name not in ("packages", "hardware")
+        settings_page = name not in ("packages", "hardware", "games")
         self.apply_button.set_visible(settings_page)
         self.reset_button.set_visible(settings_page)
